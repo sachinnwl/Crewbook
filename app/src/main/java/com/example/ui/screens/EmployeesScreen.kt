@@ -2,12 +2,21 @@ package com.example.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,22 +30,34 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -47,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
@@ -57,8 +79,11 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EmploymentStatusPill
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
+import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.EmployeeFilter
+
+private const val UNASSIGNED_SITE_SENTINEL = "__UNASSIGNED_SITE__"
 
 @Composable
 fun EmployeesScreen(
@@ -76,9 +101,43 @@ fun EmployeesScreen(
     onAddEmployee: () -> Unit,
     onImportEcr: () -> Unit,
     onOpenRateSheets: () -> Unit,
-    onGenerateSlipForEmployee: (String) -> Unit
+    onGenerateSlipForEmployee: (String) -> Unit,
+    isSaving: Boolean = false,
+    onMoveEmployeesToSite: (
+        employeeIds: List<String>,
+        targetSite: String,
+        targetFirm: BusinessProfile?,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showMoveDialog by remember { mutableStateOf(false) }
+
+    val allLoadedEmployees = (employeesState as? UiState.Success)?.data.orEmpty()
+
+    LaunchedEffect(allLoadedEmployees) {
+        if (selectedIds.isNotEmpty()) {
+            val validIds = allLoadedEmployees.mapTo(HashSet()) { it.id }
+            val pruned = selectedIds.intersect(validIds)
+            if (pruned.size != selectedIds.size) {
+                selectedIds = pruned
+                if (pruned.isEmpty()) selectionMode = false
+            }
+        }
+    }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    val allKnownSites = remember(firms, allLoadedEmployees) {
+        (firms.flatMap { it.sitesList } + allLoadedEmployees.map { it.siteLocation.trim() })
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+    }
 
     Column(
         modifier = Modifier
@@ -91,19 +150,16 @@ fun EmployeesScreen(
             onSelectFirm = onSelectFirm
         )
         val activeFirmForSites = firms.firstOrNull { it.id == selectedFirmId }
-        val allLoadedEmployees = (employeesState as? UiState.Success)?.data.orEmpty()
-        val availableSites = remember(activeFirmForSites, allLoadedEmployees, selectedFirmId) {
+        val availableSites = remember(activeFirmForSites, allLoadedEmployees, selectedFirmId, allKnownSites) {
             if (activeFirmForSites != null) {
-                com.example.data.model.DefaultSites.sitesForFirm(activeFirmForSites, allLoadedEmployees)
+                DefaultSites.sitesForFirm(activeFirmForSites, allLoadedEmployees)
             } else {
-                (firms.flatMap { it.sitesList } + allLoadedEmployees.map { it.siteLocation.trim() })
-                    .filter { it.isNotEmpty() }
-                    .distinctBy { it.lowercase() }
+                allKnownSites
             }
         }
         if (availableSites.isNotEmpty()) {
             Spacer(modifier = Modifier.height(6.dp))
-            com.example.ui.components.SiteSwitcherBar(
+            SiteSwitcherBar(
                 sites = availableSites,
                 selectedSite = selectedSite,
                 onSelectSite = onSelectSite
@@ -166,7 +222,7 @@ fun EmployeesScreen(
                     val q = searchQuery.trim().lowercase()
                     all.filter { emp ->
                         val matchesFirm = selectedFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == selectedFirmId
-                        val matchesSite = selectedSite == com.example.data.model.DefaultSites.ALL_SITES ||
+                        val matchesSite = selectedSite == DefaultSites.ALL_SITES ||
                             emp.siteLocation.equals(selectedSite, ignoreCase = true)
                         val matchesFilter = when (activeFilter) {
                             EmployeeFilter.ALL -> true
@@ -207,39 +263,176 @@ fun EmployeesScreen(
                         onActionClick = onAddEmployee
                     )
                 } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    val filteredIds = remember(filtered) { filtered.mapTo(HashSet()) { it.id } }
+                    val allFilteredSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedIds }
+
+                    AnimatedVisibility(
+                        visible = selectionMode,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
                     ) {
-                        Text(
-                            text = "${filtered.size} ${if (filtered.size == 1) "employee" else "employees"}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row {
-                            TextButton(onClick = onOpenRateSheets) {
-                                Text("Rate Excel")
-                            }
-                            TextButton(onClick = onImportEcr) {
-                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            tonalElevation = 2.dp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("selection_action_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        selectionMode = false
+                                        selectedIds = emptySet()
+                                    },
+                                    modifier = Modifier.testTag("exit_selection_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Exit selection mode",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                                Text(
+                                    text = "${selectedIds.size} selected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = {
+                                        selectedIds = if (allFilteredSelected) {
+                                            selectedIds - filteredIds
+                                        } else {
+                                            selectedIds + filteredIds
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
+                                    modifier = Modifier.testTag("select_all_employees_button")
+                                ) {
+                                    Text(
+                                        text = if (allFilteredSelected) "Clear" else "All",
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("ECR")
+                                Button(
+                                    onClick = { showMoveDialog = true },
+                                    enabled = selectedIds.isNotEmpty() && !isSaving,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("move_selected_site_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DriveFileMove,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Move Site", maxLines = 1)
+                                }
                             }
                         }
                     }
+
+                    AnimatedVisibility(
+                        visible = !selectionMode,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 20.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${filtered.size} ${if (filtered.size == 1) "employee" else "employees"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        selectionMode = true
+                                        selectedIds = emptySet()
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.testTag("select_employees_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Checklist,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Select", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = onOpenRateSheets,
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("Rates", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = onImportEcr,
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.UploadFile,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("ECR", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(filtered, key = { it.id }) { employee ->
+                            val isSelected = employee.id in selectedIds
                             EmployeeListCard(
                                 employee = employee,
                                 showFirmBadge = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
-                                onClick = { onEmployeeClick(employee.id) },
+                                selectionMode = selectionMode,
+                                isSelected = isSelected,
+                                onClick = {
+                                    if (selectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - employee.id else selectedIds + employee.id
+                                    } else {
+                                        onEmployeeClick(employee.id)
+                                    }
+                                },
+                                onLongClick = {
+                                    if (!selectionMode) {
+                                        selectionMode = true
+                                        selectedIds = setOf(employee.id)
+                                    } else {
+                                        selectedIds = if (isSelected) selectedIds - employee.id else selectedIds + employee.id
+                                    }
+                                },
                                 onCall = {
                                     if (employee.mobileNumber.isNotBlank()) {
                                         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${employee.mobileNumber}"))
@@ -254,28 +447,77 @@ fun EmployeesScreen(
             }
         }
     }
+
+    if (showMoveDialog) {
+        val selectedEmployees = remember(allLoadedEmployees, selectedIds) {
+            allLoadedEmployees.filter { it.id in selectedIds }
+        }
+        MoveEmployeesSiteDialog(
+            selectedCount = selectedEmployees.size,
+            firms = firms,
+            defaultFirmId = selectedFirmId,
+            existingSites = allKnownSites,
+            isSaving = isSaving,
+            onDismiss = { if (!isSaving) showMoveDialog = false },
+            onConfirm = { targetSite, targetFirm ->
+                val ids = selectedIds.toList()
+                onMoveEmployeesToSite(ids, targetSite, targetFirm) {
+                    showMoveDialog = false
+                    selectionMode = false
+                    selectedIds = emptySet()
+                }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EmployeeListCard(
     employee: Employee,
     showFirmBadge: Boolean,
+    selectionMode: Boolean,
+    isSelected: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onCall: () -> Unit,
     onGenerateSlip: () -> Unit
 ) {
+    val containerColor = if (selectionMode && isSelected) {
+        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.32f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val borderStroke = if (selectionMode && isSelected) {
+        BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+    } else {
+        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    }
+
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp,
+        color = containerColor,
+        border = borderStroke,
+        tonalElevation = if (selectionMode && isSelected) 2.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
             .testTag("employee_card_${employee.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onClick() },
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .testTag("select_checkbox_${employee.id}")
+                    )
+                }
                 EmployeeAvatar(
                     fullName = employee.fullName,
                     photoBase64 = employee.photoBase64,
@@ -382,27 +624,187 @@ private fun EmployeeListCard(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (employee.mobileNumber.isNotBlank()) {
-                        IconButton(onClick = onCall) {
+                if (!selectionMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (employee.mobileNumber.isNotBlank()) {
+                            IconButton(onClick = onCall) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Call,
+                                    contentDescription = "Call ${employee.fullName}",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        IconButton(onClick = onGenerateSlip) {
                             Icon(
-                                imageVector = Icons.Rounded.Call,
-                                contentDescription = "Call ${employee.fullName}",
-                                tint = MaterialTheme.colorScheme.tertiary,
+                                imageVector = Icons.Rounded.ReceiptLong,
+                                contentDescription = "Generate salary slip for ${employee.fullName}",
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                    }
-                    IconButton(onClick = onGenerateSlip) {
-                        Icon(
-                            imageVector = Icons.Rounded.ReceiptLong,
-                            contentDescription = "Generate salary slip for ${employee.fullName}",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
                     }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MoveEmployeesSiteDialog(
+    selectedCount: Int,
+    firms: List<BusinessProfile>,
+    defaultFirmId: String,
+    existingSites: List<String>,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (targetSite: String, targetFirm: BusinessProfile?) -> Unit
+) {
+    var chosenSiteKey by remember { mutableStateOf(existingSites.firstOrNull() ?: UNASSIGNED_SITE_SENTINEL) }
+    var customSiteName by remember { mutableStateOf("") }
+    var targetFirmId by remember { mutableStateOf<String?>(null) }
+
+    val resolvedTargetFirm = remember(targetFirmId, firms) {
+        targetFirmId?.let { id -> firms.firstOrNull { it.id == id } }
+    }
+    val firmSites = remember(resolvedTargetFirm, defaultFirmId, firms, existingSites) {
+        val activeFirm = resolvedTargetFirm ?: firms.firstOrNull { it.id == defaultFirmId }
+        if (activeFirm != null && activeFirm.sitesList.isNotEmpty()) {
+            (activeFirm.sitesList + existingSites).distinctBy { it.lowercase() }
+        } else {
+            existingSites
+        }
+    }
+
+    val effectiveSite = if (customSiteName.isNotBlank()) {
+        customSiteName.trim()
+    } else if (chosenSiteKey == UNASSIGNED_SITE_SENTINEL) {
+        ""
+    } else {
+        chosenSiteKey
+    }
+
+    val canConfirm = !isSaving && (customSiteName.isNotBlank() || chosenSiteKey.isNotEmpty())
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "Move $selectedCount ${if (selectedCount == 1) "employee" else "employees"}",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Choose destination site. Rates, attendance, and KYC records remain unchanged.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Destination site",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        firmSites.forEach { site ->
+                            FilterChip(
+                                selected = customSiteName.isBlank() && chosenSiteKey.equals(site, ignoreCase = true),
+                                onClick = {
+                                    chosenSiteKey = site
+                                    customSiteName = ""
+                                },
+                                label = { Text(site) },
+                                modifier = Modifier.testTag("move_site_chip_${site.lowercase().replace(" ", "_")}")
+                            )
+                        }
+                        FilterChip(
+                            selected = customSiteName.isBlank() && chosenSiteKey == UNASSIGNED_SITE_SENTINEL,
+                            onClick = {
+                                chosenSiteKey = UNASSIGNED_SITE_SENTINEL
+                                customSiteName = ""
+                            },
+                            label = { Text("Unassigned") },
+                            modifier = Modifier.testTag("move_site_chip_unassigned")
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = customSiteName,
+                    onValueChange = { customSiteName = it },
+                    label = { Text("Or enter new site name") },
+                    placeholder = { Text("e.g., Birlanu Plant 2") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("move_new_site_input")
+                )
+
+                if (firms.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Firm (optional)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = targetFirmId == null,
+                                onClick = { targetFirmId = null },
+                                label = { Text("Keep current") }
+                            )
+                            firms.forEach { firm ->
+                                FilterChip(
+                                    selected = targetFirmId == firm.id,
+                                    onClick = { targetFirmId = firm.id },
+                                    label = { Text(DefaultFirms.shortLabelFor(firm)) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(effectiveSite, resolvedTargetFirm) },
+                enabled = canConfirm,
+                modifier = Modifier.testTag("confirm_move_site_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Moving...")
+                } else {
+                    Text(if (effectiveSite.isEmpty()) "Clear Site" else "Move to $effectiveSite")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
+                Text("Cancel")
+            }
+        }
+    )
 }

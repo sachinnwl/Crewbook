@@ -289,6 +289,48 @@ class CrewBookViewModel(
         }
     }
 
+    fun assignSiteToEmployees(
+        employeeIds: List<String>,
+        targetSite: String,
+        targetFirm: BusinessProfile? = null,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val cleanSite = targetSite.trim()
+            _isSaving.value = true
+            val res = repository.assignSiteBatch(
+                userId = currentUserId,
+                employeeIds = employeeIds,
+                targetSite = cleanSite,
+                targetFirm = targetFirm
+            )
+            if (res.isSuccess && cleanSite.isNotEmpty()) {
+                val activeFirm = targetFirm ?: firmsState.value.firstOrNull { it.id == _selectedFirmId.value }
+                if (activeFirm != null && activeFirm.sitesList.none { it.equals(cleanSite, ignoreCase = true) }) {
+                    repository.addSiteToFirm(currentUserId, activeFirm, cleanSite)
+                }
+            }
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    val label = if (count == 1) "1 employee" else "$count employees"
+                    val firmSuffix = targetFirm?.let { " (${DefaultFirms.shortLabelFor(it)})" }.orEmpty()
+                    val msg = if (cleanSite.isEmpty()) {
+                        if (targetFirm != null) "Moved $label to ${DefaultFirms.shortLabelFor(targetFirm)} (Unassigned)"
+                        else "Cleared site for $label"
+                    } else {
+                        "Moved $label to $cleanSite$firmSuffix"
+                    }
+                    _events.emit(CrewBookEvent.ShowMessage(msg))
+                    onDone()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to move employees"))
+                }
+            )
+        }
+    }
+
     fun saveDeductionConfig(config: DeductionConfig, onDone: () -> Unit = {}) {
         viewModelScope.launch {
             _isSaving.value = true

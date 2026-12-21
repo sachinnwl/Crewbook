@@ -395,7 +395,9 @@ fun CrewBookApp(
                             onOpenRateSheets = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
                             },
-                            onGenerateSlipForEmployee = { empId -> navController.navigate(Routes.slipGenerator(empId)) }
+                            onGenerateSlipForEmployee = { empId -> navController.navigate(Routes.slipGenerator(empId)) },
+                            isSaving = isSaving,
+                            onMoveEmployeesToSite = viewModel::assignSiteToEmployees
                         )
                     }
 

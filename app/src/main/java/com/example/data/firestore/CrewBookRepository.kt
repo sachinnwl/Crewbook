@@ -1088,6 +1088,45 @@ class CrewBookRepository(
         }
     }
 
+    suspend fun assignSiteBatch(
+        userId: String,
+        employeeIds: List<String>,
+        targetSite: String,
+        targetFirm: BusinessProfile? = null
+    ): Result<Int> {
+        val uniqueIds = employeeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one employee."))
+        }
+        val cleanSite = targetSite.trim().take(120)
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val collectionRef = db.collection("users").document(uid).collection("employees")
+            val updates = mutableMapOf<String, Any>(
+                "siteLocation" to cleanSite,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (targetFirm != null) {
+                updates["firmId"] = targetFirm.id.trim().take(128)
+                updates["firmName"] = targetFirm.companyName.trim().take(120)
+            }
+            uniqueIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { empId ->
+                    batch.update(collectionRef.document(empId), updates)
+                }
+                batch.commit().await()
+            }
+            Result.success(uniqueIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveSalarySlip(userId: String, slip: SalarySlip): Result<SalarySlip> {
         val isCreate = slip.id.isBlank()
         var docPath = "users/$userId/salary_slips/${slip.id}"
