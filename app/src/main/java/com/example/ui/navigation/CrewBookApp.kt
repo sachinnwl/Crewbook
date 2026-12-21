@@ -66,12 +66,16 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.auth.signOutUser
 import com.example.data.firestore.CrewBookRepository
+import com.example.data.model.Candidate
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.PpeStatus
+import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
 import com.example.ui.screens.AdvancesScreen
+import com.example.ui.screens.BankPayoutScreen
 import com.example.ui.screens.ChallanSummaryScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeductionConfigScreen
@@ -79,6 +83,8 @@ import com.example.ui.screens.EcrImportScreen
 import com.example.ui.screens.EmployeeDetailScreen
 import com.example.ui.screens.EmployeeFormScreen
 import com.example.ui.screens.EmployeesScreen
+import com.example.ui.screens.HiringBoardScreen
+import com.example.ui.screens.PpeLogScreen
 import com.example.ui.screens.RateSheetScreen
 import com.example.ui.screens.SalarySheetsScreen
 import com.example.ui.screens.SalarySlipGeneratorScreen
@@ -93,6 +99,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
 import com.example.ui.components.VersionChangelogDialog
 import com.example.util.AppUpdaterController
+import com.example.util.BankTransferEngine
 import com.example.util.LocalizedText
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
@@ -115,6 +122,9 @@ private object Routes {
     const val ADVANCES = "advances?employeeId={employeeId}"
     const val CHALLAN = "challan"
     const val SITE_PROFIT = "site_profit"
+    const val PPE_LOG = "ppe_log?employeeId={employeeId}"
+    const val HIRING_BOARD = "hiring_board"
+    const val BANK_PAYOUT = "bank_payout"
 
     fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
     fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
@@ -126,6 +136,8 @@ private object Routes {
         if (employeeId.isNullOrBlank()) "slip_generator" else "slip_generator?employeeId=$employeeId"
     fun advances(employeeId: String? = null) =
         if (employeeId.isNullOrBlank()) "advances" else "advances?employeeId=$employeeId"
+    fun ppeLog(employeeId: String? = null) =
+        if (employeeId.isNullOrBlank()) "ppe_log" else "ppe_log?employeeId=$employeeId"
 }
 
 private enum class TopTab(
@@ -181,6 +193,9 @@ fun CrewBookApp(
     val advances by viewModel.advancesState.collectAsStateWithLifecycle()
     val siteExpenses by viewModel.siteExpensesState.collectAsStateWithLifecycle()
     val employeeDocs by viewModel.employeeDocsState.collectAsStateWithLifecycle()
+    val ppeIssues by viewModel.ppeIssuesState.collectAsStateWithLifecycle()
+    val jobRequisitions by viewModel.jobRequisitionsState.collectAsStateWithLifecycle()
+    val candidates by viewModel.candidatesState.collectAsStateWithLifecycle()
     val selectedFirmId by viewModel.selectedFirmId.collectAsStateWithLifecycle()
     val selectedSite by viewModel.selectedSite.collectAsStateWithLifecycle()
     val employeesState by viewModel.employeesState.collectAsStateWithLifecycle()
@@ -190,6 +205,7 @@ fun CrewBookApp(
     val employeeFilter by viewModel.employeeFilter.collectAsStateWithLifecycle()
     val slipMonthFilter by viewModel.slipMonthFilter.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    var pendingHireCandidate by remember { mutableStateOf<Candidate?>(null) }
 
     val employeesList = (employeesState as? UiState.Success)?.data.orEmpty()
     val slipsList = (slipsState as? UiState.Success)?.data.orEmpty()
@@ -260,6 +276,9 @@ fun CrewBookApp(
                 is CrewBookEvent.XlsxReady -> {
                     XlsxEngine.shareXlsxFile(context, event.file, event.subject, event.body)
                 }
+                is CrewBookEvent.FileReady -> {
+                    BankTransferEngine.shareExportedFile(context, event.file, event.mimeType, event.subject)
+                }
             }
         }
     }
@@ -325,7 +344,10 @@ fun CrewBookApp(
                 when (currentTab) {
                     TopTab.CREW -> {
                         ExtendedFloatingActionButton(
-                            onClick = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            onClick = {
+                                pendingHireCandidate = null
+                                navController.navigate(Routes.EMPLOYEE_ADD)
+                            },
                             icon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
                             text = { Text("Add Crew") },
                             containerColor = MaterialTheme.colorScheme.primary,
@@ -393,7 +415,10 @@ fun CrewBookApp(
                             selectedFirmId = selectedFirmId,
                             userDisplayName = userDisplayName,
                             onSelectFirm = viewModel::setSelectedFirm,
-                            onAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            onAddEmployee = {
+                                pendingHireCandidate = null
+                                navController.navigate(Routes.EMPLOYEE_ADD)
+                            },
                             onGenerateSlip = { navController.navigate(Routes.slipGenerator()) },
                             onImportEcr = { navController.navigate(Routes.ECR_IMPORT) },
                             onOpenSalarySheets = {
@@ -475,7 +500,10 @@ fun CrewBookApp(
                             onSearchChange = viewModel::setEmployeeSearch,
                             onFilterChange = viewModel::setEmployeeFilter,
                             onEmployeeClick = { empId -> navController.navigate(Routes.employeeDetail(empId)) },
-                            onAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            onAddEmployee = {
+                                pendingHireCandidate = null
+                                navController.navigate(Routes.EMPLOYEE_ADD)
+                            },
                             onImportEcr = { navController.navigate(Routes.ECR_IMPORT) },
                             onOpenRateSheets = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
@@ -551,6 +579,25 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.SETTINGS) {
+                        val unreturnedPpeCount = remember(ppeIssues) {
+                            ppeIssues.filter { it.statusEnum == PpeStatus.ISSUED }.sumOf { it.quantity.coerceAtLeast(1) }
+                        }
+                        val openHeadcountCount = remember(jobRequisitions) {
+                            jobRequisitions.filter { it.statusEnum == RequisitionStatus.OPEN }.sumOf { it.remainingCount }
+                        }
+                        val pendingBankIssuesCount = remember(slipsList, employeesList) {
+                            val empMap = employeesList.associateBy { it.id }
+                            slipsList.count { slip ->
+                                slip.paymentStatusEnum == com.example.data.model.PaymentStatus.PENDING && run {
+                                    val emp = empMap[slip.employeeId]
+                                    BankTransferEngine.validateForPayout(
+                                        emp?.bankAccountNumber.orEmpty(),
+                                        emp?.ifscCode.orEmpty(),
+                                        slip.netPay
+                                    ) != null
+                                }
+                            }
+                        }
                         SettingsScreen(
                             firms = firms,
                             userEmail = userEmail,
@@ -565,6 +612,12 @@ fun CrewBookApp(
                             },
                             onOpenAdvances = { navController.navigate(Routes.advances()) },
                             onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
+                            onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
+                            onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
+                            onOpenBankPayout = { navController.navigate(Routes.BANK_PAYOUT) },
+                            unreturnedPpeCount = unreturnedPpeCount,
+                            openHeadcountCount = openHeadcountCount,
+                            pendingBankIssuesCount = pendingBankIssuesCount,
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,
@@ -670,11 +723,13 @@ fun CrewBookApp(
                             slips = empSlips,
                             advances = advances,
                             employeeDocs = empDocs,
+                            ppeIssues = ppeIssues.filter { it.employeeId == empId },
                             onBack = { navController.popBackStack() },
                             onEdit = { navController.navigate(Routes.employeeEdit(empId)) },
                             onTogglePin = viewModel::toggleEmployeePinned,
                             onGenerateSlip = { navController.navigate(Routes.slipGenerator(empId)) },
                             onOpenAdvances = { navController.navigate(Routes.advances(empId)) },
+                            onOpenPpeLog = { navController.navigate(Routes.ppeLog(empId)) },
                             onSaveDoc = { docType, b64 -> viewModel.saveEmployeeDoc(empId, docType, b64) },
                             onDeleteDoc = { docType -> viewModel.deleteEmployeeDoc(empId, docType) },
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
@@ -683,16 +738,25 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.EMPLOYEE_ADD) {
+                        val candidateForHire = pendingHireCandidate
                         EmployeeFormScreen(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = null,
                             existingEmployees = employeesList,
+                            prefillCandidate = candidateForHire,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
-                            onBack = { navController.popBackStack() },
+                            onBack = {
+                                pendingHireCandidate = null
+                                navController.popBackStack()
+                            },
                             onSave = { emp ->
-                                viewModel.saveEmployee(emp) {
+                                viewModel.saveEmployee(emp) { savedId ->
+                                    if (candidateForHire != null) {
+                                        viewModel.markCandidateHired(candidateForHire, savedId)
+                                        pendingHireCandidate = null
+                                    }
                                     navController.popBackStack()
                                 }
                             },
@@ -825,6 +889,68 @@ fun CrewBookApp(
                             onBack = { navController.popBackStack() },
                             onSaveExpense = { exp -> viewModel.saveSiteExpense(exp) },
                             onDeleteExpense = { id -> viewModel.deleteSiteExpense(id) }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.PPE_LOG,
+                        arguments = listOf(
+                            navArgument("employeeId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val preEmpId = backStackEntry.arguments?.getString("employeeId")
+                        PpeLogScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            issues = ppeIssues,
+                            initialFirmId = selectedFirmId,
+                            preselectedEmployeeId = preEmpId,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSaveIssue = { issue -> viewModel.savePpeIssue(issue) },
+                            onDeleteIssue = { id -> viewModel.deletePpeIssue(id) }
+                        )
+                    }
+
+                    composable(Routes.HIRING_BOARD) {
+                        HiringBoardScreen(
+                            firms = firms,
+                            requisitions = jobRequisitions,
+                            candidates = candidates,
+                            initialFirmId = selectedFirmId,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSaveRequisition = { req -> viewModel.saveJobRequisition(req) },
+                            onDeleteRequisition = { id -> viewModel.deleteJobRequisition(id) },
+                            onSaveCandidate = { cand -> viewModel.saveCandidate(cand) },
+                            onDeleteCandidate = { id -> viewModel.deleteCandidate(id) },
+                            onHireCandidateToCrew = { cand ->
+                                pendingHireCandidate = cand
+                                navController.navigate(Routes.EMPLOYEE_ADD)
+                            }
+                        )
+                    }
+
+                    composable(Routes.BANK_PAYOUT) {
+                        BankPayoutScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            slips = slipsList,
+                            initialFirmId = selectedFirmId,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onOpenEmployeeEdit = { empId -> navController.navigate(Routes.employeeEdit(empId)) },
+                            onExportTemplate = { label, emps -> viewModel.exportBankTemplate(context, label, emps) },
+                            onExportPayout = { firm, monthYear, sheetType, format, rows ->
+                                viewModel.exportBankPayout(context, firm, monthYear, sheetType, format, rows)
+                            },
+                            onImportBankRows = { firmId, rows, onlyFillBlanks, onDone ->
+                                viewModel.importBankDetails(firmId, rows, onlyFillBlanks, onDone)
+                            }
                         )
                     }
                 }

@@ -9,6 +9,8 @@ import com.example.data.model.AdvanceEntry
 import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
+import com.example.data.model.Candidate
+import com.example.data.model.CandidateStage
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -16,13 +18,21 @@ import com.example.data.model.Employee
 import com.example.data.model.EmployeeDoc
 import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
+import com.example.data.model.JobRequisition
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.PpeIssue
+import com.example.data.model.PpeStatus
+import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
 import com.example.data.model.UiState
+import com.example.util.BankExportFormat
+import com.example.util.BankPayoutRow
+import com.example.util.BankTransferEngine
+import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
 import com.example.util.SalarySheetPdfGenerator
@@ -111,6 +121,11 @@ sealed interface CrewBookEvent {
         val file: File,
         val subject: String,
         val body: String
+    ) : CrewBookEvent
+    data class FileReady(
+        val file: File,
+        val mimeType: String,
+        val subject: String
     ) : CrewBookEvent
 }
 
@@ -207,6 +222,42 @@ class CrewBookViewModel(
         repository.observeEmployeeDocs(currentUserId)
             .catch { error ->
                 handleStreamError("employee_docs", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val ppeIssuesState: StateFlow<List<PpeIssue>> =
+        repository.observePpeIssues(currentUserId)
+            .catch { error ->
+                handleStreamError("ppe_issues", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val jobRequisitionsState: StateFlow<List<JobRequisition>> =
+        repository.observeJobRequisitions(currentUserId)
+            .catch { error ->
+                handleStreamError("job_requisitions", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val candidatesState: StateFlow<List<Candidate>> =
+        repository.observeCandidates(currentUserId)
+            .catch { error ->
+                handleStreamError("candidates", error)
                 emit(emptyList())
             }
             .stateIn(
@@ -943,6 +994,198 @@ class CrewBookViewModel(
             res.fold(
                 onSuccess = { _events.emit(CrewBookEvent.ShowMessage("${docType.label} removed")) },
                 onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to remove document")) }
+            )
+        }
+    }
+
+    // ---- PPE & Uniform Issue Log ----
+
+    fun savePpeIssue(issue: PpeIssue, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.savePpeIssue(currentUserId, issue)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { saved ->
+                    val statusLabel = PpeStatus.fromRaw(saved.status).label
+                    _events.emit(CrewBookEvent.ShowMessage("${saved.category} marked $statusLabel"))
+                    onSaved()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save PPE entry")) }
+            )
+        }
+    }
+
+    fun deletePpeIssue(issueId: String) {
+        viewModelScope.launch {
+            val res = repository.deletePpeIssue(currentUserId, issueId)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("PPE record deleted")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to delete PPE record")) }
+            )
+        }
+    }
+
+    // ---- Client Hiring Board ----
+
+    fun saveJobRequisition(req: JobRequisition, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveJobRequisition(currentUserId, req)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { saved ->
+                    _events.emit(CrewBookEvent.ShowMessage("Need saved: ${saved.roleTrade}"))
+                    onSaved()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save requirement")) }
+            )
+        }
+    }
+
+    fun deleteJobRequisition(reqId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteJobRequisition(currentUserId, reqId)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Requirement deleted")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to delete requirement")) }
+            )
+        }
+    }
+
+    fun saveCandidate(candidate: Candidate, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveCandidate(currentUserId, candidate)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { saved ->
+                    _events.emit(CrewBookEvent.ShowMessage("${saved.fullName} (${saved.stageEnum.label}) saved"))
+                    onSaved()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save candidate")) }
+            )
+        }
+    }
+
+    fun deleteCandidate(candidateId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteCandidate(currentUserId, candidateId)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Candidate removed")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to remove candidate")) }
+            )
+        }
+    }
+
+    fun markCandidateHired(candidate: Candidate, employeeId: String) {
+        viewModelScope.launch {
+            repository.saveCandidate(
+                currentUserId,
+                candidate.copy(stage = CandidateStage.HIRED.name, hiredEmployeeId = employeeId)
+            )
+            if (candidate.requisitionId.isNotBlank()) {
+                val req = jobRequisitionsState.value.firstOrNull { it.id == candidate.requisitionId }
+                if (req != null) {
+                    val newFilled = (req.headcountFilled + 1).coerceAtMost(5000)
+                    val newStatus = if (newFilled >= req.headcountNeeded) RequisitionStatus.FILLED.name else req.status
+                    repository.saveJobRequisition(
+                        currentUserId,
+                        req.copy(headcountFilled = newFilled, status = newStatus)
+                    )
+                }
+            }
+        }
+    }
+
+    // ---- Bank NEFT Payout & Excel Import ----
+
+    fun exportBankTemplate(context: Context, firmLabel: String, employees: List<Employee>) {
+        viewModelScope.launch {
+            if (employees.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("No employees found to include in bank template."))
+                return@launch
+            }
+            val res = BankTransferEngine.exportBankTemplateXlsx(context, firmLabel, employees)
+            res.fold(
+                onSuccess = { file ->
+                    _events.emit(
+                        CrewBookEvent.FileReady(
+                            file = file,
+                            mimeType = XlsxEngine.MIME_XLSX,
+                            subject = "$firmLabel — Bank Details Import Template"
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to export bank template")) }
+            )
+        }
+    }
+
+    fun exportBankPayout(
+        context: Context,
+        firm: BusinessProfile,
+        monthYear: String,
+        sheetType: SalarySheetType,
+        format: BankExportFormat,
+        rows: List<BankPayoutRow>
+    ) {
+        viewModelScope.launch {
+            if (rows.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("Select at least one ready employee to export."))
+                return@launch
+            }
+            val res = BankTransferEngine.exportPayoutFile(context, firm, monthYear, sheetType, format, rows)
+            res.fold(
+                onSuccess = { file ->
+                    _events.emit(
+                        CrewBookEvent.FileReady(
+                            file = file,
+                            mimeType = format.mimeType,
+                            subject = "${firm.companyName} — ${format.label} (${PayrollFormatters.monthLabelFromKey(monthYear)})"
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to export bank payout file")) }
+            )
+        }
+    }
+
+    fun importBankDetails(
+        targetFirmId: String,
+        rows: List<ParsedBankRow>,
+        onlyFillBlanks: Boolean,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.importBankDetailsBatch(
+                userId = currentUserId,
+                targetFirmId = targetFirmId,
+                rows = rows,
+                existingEmployees = currentEmployees(),
+                onlyFillBlanks = onlyFillBlanks
+            )
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { stats ->
+                    if (stats.updatedCount == 0 && stats.unmatchedCount > 0 && stats.skippedNoChangeCount == 0) {
+                        _events.emit(
+                            CrewBookEvent.ShowError(
+                                "0 rows matched this firm (${stats.unmatchedCount} unmatched). Try selecting All Firms or check Employee Names/Codes."
+                            )
+                        )
+                    } else {
+                        val parts = buildList {
+                            add("${stats.updatedCount} updated")
+                            if (stats.skippedNoChangeCount > 0) add("${stats.skippedNoChangeCount} unchanged")
+                            if (stats.unmatchedCount > 0) add("${stats.unmatchedCount} unmatched")
+                        }.joinToString(", ")
+                        _events.emit(CrewBookEvent.ShowMessage("Bank sync: $parts"))
+                        if (stats.updatedCount > 0) onComplete()
+                    }
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Bank details import failed")) }
             )
         }
     }

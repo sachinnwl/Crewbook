@@ -656,7 +656,7 @@ object XlsxEngine {
         else -> null
     }
 
-    private fun parseCsvRows(text: String): List<List<String>> {
+    internal fun parseCsvRows(text: String): List<List<String>> {
         val lines = text.lines().map { it.trimEnd('\r') }.filter { it.isNotBlank() }
         if (lines.isEmpty()) return emptyList()
         val sample = lines.take(10)
@@ -817,7 +817,7 @@ object XlsxEngine {
         }
     }
 
-    private fun readAllSheetsFromXlsx(inputStream: InputStream): List<ParsedSheetOption> {
+    internal fun readAllSheetsFromXlsx(inputStream: InputStream): List<ParsedSheetOption> {
         val entries = mutableMapOf<String, ByteArray>()
         ZipInputStream(inputStream).use { zip ->
             var entry = zip.nextEntry

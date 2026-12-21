@@ -1,13 +1,14 @@
 {
-  "versionCode": 10,
-  "versionName": "2.2",
+  "versionCode": 11,
+  "versionName": "2.3",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.2: Restored the Statutory Rules (PF, ESIC, PTRC & MLWF) section with 2026 defaults and reset button, removed Challan from Firms & Settings, and renamed Kharchi to Advance throughout the app while keeping v2.1 Rate Sync in Salary Slip Generator.",
+  "releaseNotes": "CrewBook v2.3: Added Manager Tools in More featuring PPE & Uniform Issue Log, Client Hiring Board with Hire to Crew onboarding, Bulk Bank NEFT Payout Export (Universal Excel/CSV, HDFC, ICICI, SBI), and Bank Details Excel/CSV Import with auto-matching.",
   "changes": [
-    "Kept Statutory Rules Section: Restored PF, ESIC, PTRC & MLWF Rules editing in Firms & Settings and Salary Sheets with 2026 default values and a one-tap Reset to 2026 Defaults button.",
-    "Cleaner Firms & Settings: Removed the Challan button from Firms & Settings while keeping Rate Excel, Statutory Rules, Advance, and Site Profit.",
-    "Renamed Kharchi to Advance Everywhere: Updated all buttons, ledger titles, balance labels, and English/Marathi/Hindi slip & WhatsApp receipt text from Kharchi to Advance.",
-    "Kept v2.1 Rate Sync: Direct Sync Rates button in Salary Slip Generator and clean Daily & OT Excel rate import/export remain active."
+    "Manager Tools in More: Added a clean Manager Tools section with live badges for PPE & Uniform Log, Hiring Board, and Bank NEFT Payout.",
+    "PPE & Uniform Issue Log: Track helmets, safety shoes, jackets, gloves, uniforms, ID badges, and tools per worker with return, lost, and damaged status plus unreturned badges inside worker profiles.",
+    "Client Hiring Board: Track open manpower needs (headcount filled vs needed, urgency, daily rate budget) and candidate pipeline with Call/WhatsApp shortcuts and one-tap Hire to Crew onboarding.",
+    "Bulk Bank NEFT Payout Export: Export monthly payouts in Universal Excel (.xlsx), Universal CSV, HDFC Bank NEFT, ICICI Bank NEFT, or SBI Bulk NEFT formats with pre-flight account & IFSC validation.",
+    "Bank Details Excel / CSV Import: Export a blank firm-wise template, upload filled Excel/CSV sheets (or paste rows), auto-match by Emp Code/UAN/ESI/Name with old → new preview, and protect existing fields with Only fill blank fields."
   ],
   "publishedAt": "2026-12-21"
 }

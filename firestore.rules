@@ -385,5 +385,105 @@ service cloud.firestore {
                        ]);
       allow delete: if isOwner(userId) && isValidId(docId);
     }
+
+    // ---- PPE & Uniform Issue Log ----
+    match /users/{userId}/ppe_issues/{issueId} {
+      allow get: if isOwner(userId) && isValidId(issueId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(issueId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       incoming().category is string && incoming().category.size() >= 1 &&
+                       incoming().status in ['ISSUED', 'RETURNED', 'LOST', 'DAMAGED'] &&
+                       optNum(incoming(), 'quantity', 1, 1000) &&
+                       optNum(incoming(), 'unitCost', 0, 1000000) &&
+                       optStr(incoming(), 'itemLabel', 120) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'employeeId', 'employeeName', 'siteLocation',
+                         'category', 'itemLabel', 'quantity', 'unitCost', 'issueDate',
+                         'returnDate', 'status', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(issueId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().status in ['ISSUED', 'RETURNED', 'LOST', 'DAMAGED'] &&
+                       optNum(incoming(), 'quantity', 1, 1000) &&
+                       optNum(incoming(), 'unitCost', 0, 1000000) &&
+                       optStr(incoming(), 'itemLabel', 120) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'employeeId', 'employeeName', 'siteLocation',
+                         'category', 'itemLabel', 'quantity', 'unitCost', 'issueDate',
+                         'returnDate', 'status', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(issueId);
+    }
+
+    // ---- Client Hiring Board: Job Requisitions ----
+    match /users/{userId}/job_requisitions/{reqId} {
+      allow get: if isOwner(userId) && isValidId(reqId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(reqId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().roleTrade is string && incoming().roleTrade.size() >= 1 &&
+                       incoming().urgency in ['NORMAL', 'URGENT'] &&
+                       incoming().status in ['OPEN', 'FILLED', 'CLOSED'] &&
+                       optNum(incoming(), 'headcountNeeded', 1, 5000) &&
+                       optNum(incoming(), 'headcountFilled', 0, 5000) &&
+                       optNum(incoming(), 'dailyRateBudget', 0, 500000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'roleTrade', 'headcountNeeded',
+                         'headcountFilled', 'dailyRateBudget', 'urgency', 'targetDate',
+                         'status', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(reqId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().urgency in ['NORMAL', 'URGENT'] &&
+                       incoming().status in ['OPEN', 'FILLED', 'CLOSED'] &&
+                       optNum(incoming(), 'headcountNeeded', 1, 5000) &&
+                       optNum(incoming(), 'headcountFilled', 0, 5000) &&
+                       optNum(incoming(), 'dailyRateBudget', 0, 500000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'roleTrade', 'headcountNeeded',
+                         'headcountFilled', 'dailyRateBudget', 'urgency', 'targetDate',
+                         'status', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(reqId);
+    }
+
+    // ---- Client Hiring Board: Candidates ----
+    match /users/{userId}/candidates/{candidateId} {
+      allow get: if isOwner(userId) && isValidId(candidateId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(candidateId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().fullName is string && incoming().fullName.size() >= 1 &&
+                       incoming().fullName.size() <= 100 &&
+                       incoming().stage in ['NEW', 'SCREENED', 'SELECTED', 'HIRED', 'REJECTED'] &&
+                       optNum(incoming(), 'expectedDailyRate', 0, 500000) &&
+                       optBool(incoming(), 'kycReady') &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'requisitionId', 'fullName', 'mobileNumber',
+                         'skillTrade', 'preferredSite', 'expectedDailyRate', 'kycReady',
+                         'stage', 'hiredEmployeeId', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(candidateId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().fullName is string && incoming().fullName.size() >= 1 &&
+                       incoming().fullName.size() <= 100 &&
+                       incoming().stage in ['NEW', 'SCREENED', 'SELECTED', 'HIRED', 'REJECTED'] &&
+                       optNum(incoming(), 'expectedDailyRate', 0, 500000) &&
+                       optBool(incoming(), 'kycReady') &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'requisitionId', 'fullName', 'mobileNumber',
+                         'skillTrade', 'preferredSite', 'expectedDailyRate', 'kycReady',
+                         'stage', 'hiredEmployeeId', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(candidateId);
+    }
   }
 }

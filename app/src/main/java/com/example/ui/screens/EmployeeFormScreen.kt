@@ -59,6 +59,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
+import com.example.data.model.Candidate
 import com.example.data.model.DefaultFirms
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
@@ -76,6 +77,7 @@ fun EmployeeFormScreen(
     defaultFirmId: String,
     existingEmployee: Employee?,
     existingEmployees: List<Employee> = emptyList(),
+    prefillCandidate: Candidate? = null,
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -94,27 +96,36 @@ fun EmployeeFormScreen(
     val isEdit = existingEmployee != null
     var addMode by remember { mutableStateOf(0) } // 0 = Single, 1 = Bulk CSV
 
-    var selectedFirmId by remember(existingEmployee, defaultFirmId, firms) {
+    var selectedFirmId by remember(existingEmployee, prefillCandidate, defaultFirmId, firms) {
         mutableStateOf(
             existingEmployee?.firmId?.takeIf { it.isNotBlank() }
+                ?: prefillCandidate?.firmId?.takeIf { it.isNotBlank() }
                 ?: firms.firstOrNull { it.id == defaultFirmId }?.id
                 ?: firms.firstOrNull()?.id
                 ?: DefaultFirms.UTILITY_ID
         )
     }
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: DefaultFirms.list.first()
-    var fullName by remember(existingEmployee) { mutableStateOf(existingEmployee?.fullName.orEmpty()) }
+    var fullName by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(existingEmployee?.fullName ?: prefillCandidate?.fullName.orEmpty())
+    }
     var empCode by remember(existingEmployee) { mutableStateOf(existingEmployee?.empCode?.ifBlank { suggestedEmpCode } ?: suggestedEmpCode) }
-    var designation by remember(existingEmployee) { mutableStateOf(existingEmployee?.designation.orEmpty()) }
+    var designation by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(existingEmployee?.designation ?: prefillCandidate?.skillTrade.orEmpty())
+    }
     var department by remember(existingEmployee) { mutableStateOf(existingEmployee?.department.orEmpty()) }
-    var siteLocation by remember(existingEmployee) { mutableStateOf(existingEmployee?.siteLocation.orEmpty()) }
+    var siteLocation by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(existingEmployee?.siteLocation ?: prefillCandidate?.preferredSite.orEmpty())
+    }
     var status by remember(existingEmployee) { mutableStateOf(existingEmployee?.statusEnum ?: EmploymentStatus.ACTIVE) }
     var dateOfJoining by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfJoining.orEmpty()) }
     var dateOfBirth by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfBirth.orEmpty()) }
     var gender by remember(existingEmployee) { mutableStateOf(existingEmployee?.gender.orEmpty()) }
     var fatherOrSpouseName by remember(existingEmployee) { mutableStateOf(existingEmployee?.fatherOrSpouseName.orEmpty()) }
     var bloodGroup by remember(existingEmployee) { mutableStateOf(existingEmployee?.bloodGroup.orEmpty()) }
-    var mobileNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.mobileNumber.orEmpty()) }
+    var mobileNumber by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(existingEmployee?.mobileNumber ?: prefillCandidate?.mobileNumber.orEmpty())
+    }
     var emergencyContact by remember(existingEmployee) { mutableStateOf(existingEmployee?.emergencyContact.orEmpty()) }
     var aadhaarNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.aadhaarNumber.orEmpty()) }
     var panNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.panNumber.orEmpty()) }
@@ -133,8 +144,13 @@ fun EmployeeFormScreen(
     var otherAllowance by remember(existingEmployee) {
         mutableStateOf(existingEmployee?.otherAllowance?.takeIf { it > 0 }?.toLong()?.toString().orEmpty())
     }
-    var actualDailyRate by remember(existingEmployee) {
-        mutableStateOf(existingEmployee?.actualDailyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    var actualDailyRate by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(
+            (existingEmployee?.actualDailyRate ?: prefillCandidate?.expectedDailyRate)
+                ?.takeIf { it > 0 }
+                ?.let { PayrollFormatters.formatNumber(it) }
+                .orEmpty()
+        )
     }
     var actualOtHourlyRate by remember(existingEmployee) {
         mutableStateOf(existingEmployee?.actualOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
@@ -150,7 +166,9 @@ fun EmployeeFormScreen(
     var ptrcApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.ptrcApplicable ?: true) }
     var mlwfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.mlwfApplicable ?: true) }
     var photoBase64 by remember(existingEmployee) { mutableStateOf(existingEmployee?.photoBase64.orEmpty()) }
-    var notes by remember(existingEmployee) { mutableStateOf(existingEmployee?.notes.orEmpty()) }
+    var notes by remember(existingEmployee, prefillCandidate) {
+        mutableStateOf(existingEmployee?.notes ?: prefillCandidate?.note.orEmpty())
+    }
 
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -210,7 +228,7 @@ fun EmployeeFormScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            if (!isEdit && onImportCsv != null) {
+            if (!isEdit && prefillCandidate == null && onImportCsv != null) {
                 SingleChoiceSegmentedButtonRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -235,7 +253,7 @@ fun EmployeeFormScreen(
                 }
             }
 
-            if (!isEdit && onImportCsv != null && addMode == 1) {
+            if (!isEdit && prefillCandidate == null && onImportCsv != null && addMode == 1) {
                 BulkCsvImporterContent(
                     firms = firms,
                     initialFirmId = defaultFirmId,

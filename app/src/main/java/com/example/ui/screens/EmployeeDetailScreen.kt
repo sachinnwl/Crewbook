@@ -84,7 +84,10 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeDoc
 import com.example.data.model.EmployeeDocType
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.PpeIssue
+import com.example.data.model.PpeStatus
 import com.example.data.model.SalarySlip
 import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.EmployeeShareSheet
@@ -107,11 +110,13 @@ fun EmployeeDetailScreen(
     slips: List<SalarySlip>,
     advances: List<AdvanceEntry> = emptyList(),
     employeeDocs: List<EmployeeDoc> = emptyList(),
+    ppeIssues: List<PpeIssue> = emptyList(),
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onTogglePin: (Employee) -> Unit = {},
     onGenerateSlip: () -> Unit,
     onOpenAdvances: () -> Unit = {},
+    onOpenPpeLog: () -> Unit = {},
     onSaveDoc: (EmployeeDocType, String) -> Unit = { _, _ -> },
     onDeleteDoc: (EmployeeDocType) -> Unit = {},
     onShareSlip: (SalarySlip) -> Unit,
@@ -511,6 +516,52 @@ fun EmployeeDetailScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 4.dp)
                                 )
+                            }
+                        }
+                    }
+
+                    val unreturnedPpe = ppeIssues.filter { it.statusEnum == PpeStatus.ISSUED }
+                    if (unreturnedPpe.isNotEmpty()) {
+                        item {
+                            val totalQty = unreturnedPpe.sumOf { it.quantity.coerceAtLeast(1) }
+                            val totalVal = unreturnedPpe.sumOf { it.totalCost }
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.HealthAndSafety,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Unreturned PPE / Gear",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                        Text(
+                                            text = "$totalQty ${if (totalQty == 1) "item" else "items"}" +
+                                                if (totalVal > 0.0) " • ${PayrollFormatters.formatInr(totalVal)}" else "",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onOpenPpeLog,
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("detail_ppe_log_button")
+                                    ) {
+                                        Text("View", maxLines = 1)
+                                    }
+                                }
                             }
                         }
                     }

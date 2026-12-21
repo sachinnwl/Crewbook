@@ -6,6 +6,8 @@ import com.example.data.model.AdvanceEntry
 import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
+import com.example.data.model.Candidate
+import com.example.data.model.CandidateStage
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -13,12 +15,20 @@ import com.example.data.model.Employee
 import com.example.data.model.EmployeeDoc
 import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
+import com.example.data.model.JobRequisition
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PpeIssue
+import com.example.data.model.PpeStatus
+import com.example.data.model.RequisitionStatus
+import com.example.data.model.RequisitionUrgency
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.util.BankImportResult
+import com.example.util.BankTransferEngine
 import com.example.util.EcrParser
+import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
 import com.google.firebase.Firebase
@@ -1202,6 +1212,321 @@ class CrewBookRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- PPE & Uniform Issue Log ----
+
+    fun observePpeIssues(userId: String): Flow<List<PpeIssue>> =
+        db.collection("users").document(userId).collection("ppe_issues")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(PpeIssue::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(compareByDescending<PpeIssue> { it.issueDate }.thenBy { it.employeeName })
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/ppe_issues", userId)
+                throw error
+            }
+
+    suspend fun savePpeIssue(userId: String, issue: PpeIssue): Result<PpeIssue> {
+        val isCreate = issue.id.isBlank()
+        var docPath = "users/$userId/ppe_issues"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(issue.employeeId.isNotBlank()) { "Please select an employee." }
+            require(issue.category.trim().isNotEmpty()) { "Please choose an item category." }
+            val safeQty = issue.quantity.coerceIn(1, 1000)
+            val safeCost = issue.unitCost.coerceIn(0.0, 1_000_000.0)
+            val safeStatus = PpeStatus.fromRaw(issue.status).name
+            val col = db.collection("users").document(uid).collection("ppe_issues")
+            val docRef = if (isCreate) col.document() else col.document(issue.id)
+            docPath = docRef.path
+            val fields = mapOf(
+                "firmId" to issue.firmId.trim().take(128).ifBlank { DefaultFirms.UTILITY_ID },
+                "employeeId" to issue.employeeId.trim().take(128),
+                "employeeName" to issue.employeeName.trim().take(100),
+                "siteLocation" to issue.siteLocation.trim().take(120),
+                "category" to issue.category.trim().take(60),
+                "itemLabel" to issue.itemLabel.trim().take(120),
+                "quantity" to safeQty,
+                "unitCost" to safeCost,
+                "issueDate" to issue.issueDate.trim().take(20),
+                "returnDate" to issue.returnDate.trim().take(20),
+                "status" to safeStatus,
+                "note" to issue.note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(issue.copy(id = docRef.id, userId = uid, quantity = safeQty, unitCost = safeCost, status = safeStatus))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePpeIssue(userId: String, issueId: String): Result<Unit> {
+        val docPath = "users/$userId/ppe_issues/$issueId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("ppe_issues").document(issueId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Client Hiring Board: Job Requisitions ----
+
+    fun observeJobRequisitions(userId: String): Flow<List<JobRequisition>> =
+        db.collection("users").document(userId).collection("job_requisitions")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(JobRequisition::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareBy<JobRequisition> {
+                            when (it.statusEnum) {
+                                RequisitionStatus.OPEN -> 0
+                                RequisitionStatus.FILLED -> 1
+                                RequisitionStatus.CLOSED -> 2
+                            }
+                        }.thenBy { if (it.urgencyEnum == RequisitionUrgency.URGENT) 0 else 1 }
+                            .thenBy { it.targetDate.ifBlank { "9999-99-99" } }
+                    )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/job_requisitions", userId)
+                throw error
+            }
+
+    suspend fun saveJobRequisition(userId: String, req: JobRequisition): Result<JobRequisition> {
+        val isCreate = req.id.isBlank()
+        var docPath = "users/$userId/job_requisitions"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(req.roleTrade.trim().isNotEmpty()) { "Role / trade is required." }
+            val safeNeeded = req.headcountNeeded.coerceIn(1, 5000)
+            val safeFilled = req.headcountFilled.coerceIn(0, 5000)
+            val safeBudget = req.dailyRateBudget.coerceIn(0.0, 500_000.0)
+            val safeUrgency = RequisitionUrgency.fromRaw(req.urgency).name
+            val safeStatus = RequisitionStatus.fromRaw(req.status).name
+            val col = db.collection("users").document(uid).collection("job_requisitions")
+            val docRef = if (isCreate) col.document() else col.document(req.id)
+            docPath = docRef.path
+            val fields = mapOf(
+                "firmId" to req.firmId.trim().take(128).ifBlank { DefaultFirms.UTILITY_ID },
+                "siteLocation" to req.siteLocation.trim().take(120),
+                "roleTrade" to req.roleTrade.trim().take(100),
+                "headcountNeeded" to safeNeeded,
+                "headcountFilled" to safeFilled,
+                "dailyRateBudget" to safeBudget,
+                "urgency" to safeUrgency,
+                "targetDate" to req.targetDate.trim().take(20),
+                "status" to safeStatus,
+                "note" to req.note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(
+                req.copy(
+                    id = docRef.id,
+                    userId = uid,
+                    headcountNeeded = safeNeeded,
+                    headcountFilled = safeFilled,
+                    dailyRateBudget = safeBudget,
+                    urgency = safeUrgency,
+                    status = safeStatus
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteJobRequisition(userId: String, reqId: String): Result<Unit> {
+        val docPath = "users/$userId/job_requisitions/$reqId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("job_requisitions").document(reqId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Client Hiring Board: Candidates ----
+
+    fun observeCandidates(userId: String): Flow<List<Candidate>> =
+        db.collection("users").document(userId).collection("candidates")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(Candidate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareBy<Candidate> {
+                            when (it.stageEnum) {
+                                CandidateStage.SELECTED -> 0
+                                CandidateStage.SCREENED -> 1
+                                CandidateStage.NEW -> 2
+                                CandidateStage.HIRED -> 3
+                                CandidateStage.REJECTED -> 4
+                            }
+                        }.thenBy { it.fullName.lowercase(Locale.US) }
+                    )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/candidates", userId)
+                throw error
+            }
+
+    suspend fun saveCandidate(userId: String, candidate: Candidate): Result<Candidate> {
+        val isCreate = candidate.id.isBlank()
+        var docPath = "users/$userId/candidates"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(candidate.fullName.trim().isNotEmpty()) { "Candidate name is required." }
+            val safeStage = CandidateStage.fromRaw(candidate.stage).name
+            val safeRate = candidate.expectedDailyRate.coerceIn(0.0, 500_000.0)
+            val col = db.collection("users").document(uid).collection("candidates")
+            val docRef = if (isCreate) col.document() else col.document(candidate.id)
+            docPath = docRef.path
+            val fields = mapOf(
+                "firmId" to candidate.firmId.trim().take(128).ifBlank { DefaultFirms.UTILITY_ID },
+                "requisitionId" to candidate.requisitionId.trim().take(128),
+                "fullName" to candidate.fullName.trim().take(100),
+                "mobileNumber" to candidate.mobileNumber.trim().take(20),
+                "skillTrade" to candidate.skillTrade.trim().take(80),
+                "preferredSite" to candidate.preferredSite.trim().take(120),
+                "expectedDailyRate" to safeRate,
+                "kycReady" to candidate.kycReady,
+                "stage" to safeStage,
+                "hiredEmployeeId" to candidate.hiredEmployeeId.trim().take(128),
+                "note" to candidate.note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(candidate.copy(id = docRef.id, userId = uid, stage = safeStage, expectedDailyRate = safeRate))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCandidate(userId: String, candidateId: String): Result<Unit> {
+        val docPath = "users/$userId/candidates/$candidateId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("candidates").document(candidateId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Bulk Bank Details Excel / CSV Import ----
+
+    suspend fun importBankDetailsBatch(
+        userId: String,
+        targetFirmId: String,
+        rows: List<ParsedBankRow>,
+        existingEmployees: List<Employee>,
+        onlyFillBlanks: Boolean = true
+    ): Result<BankImportResult> {
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+            val pool = existingEmployees.filter {
+                targetFirmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == targetFirmId
+            }
+            val byCode = pool.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
+            val byUan = pool.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
+            val byEsi = pool.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
+            val byName = pool.associateBy { EcrParser.normalizeName(it.fullName) }
+
+            var updated = 0
+            var skippedNoChange = 0
+            var unmatched = 0
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+
+            rows.filter { it.selected }.forEach { r ->
+                val emp = (if (r.empCode.isNotBlank()) byCode[r.empCode.trim().uppercase(Locale.US)] else null)
+                    ?: (if (r.uanNumber.isNotBlank()) byUan[r.uanNumber.trim()] else null)
+                    ?: (if (r.esiNumber.isNotBlank()) byEsi[r.esiNumber.trim()] else null)
+                    ?: (if (r.fullName.isNotBlank()) byName[EcrParser.normalizeName(r.fullName)] else null)
+
+                if (emp == null) {
+                    unmatched++
+                    return@forEach
+                }
+
+                val updates = mutableMapOf<String, Any>()
+                fun applyIfAllowed(field: String, incoming: String, existing: String) {
+                    if (incoming.isBlank()) return
+                    if (onlyFillBlanks && existing.isNotBlank()) return
+                    if (incoming == existing.trim()) return
+                    updates[field] = incoming
+                }
+
+                applyIfAllowed("bankName", r.bankName.trim().take(100), emp.bankName)
+                applyIfAllowed("bankAccountNumber", BankTransferEngine.cleanAccountNumber(r.accountNumber).take(32), emp.bankAccountNumber)
+                val cleanIfsc = BankTransferEngine.cleanIfsc(r.ifscCode)
+                if (cleanIfsc.isNotBlank() && BankTransferEngine.isValidIfsc(cleanIfsc)) {
+                    applyIfAllowed("ifscCode", cleanIfsc, emp.ifscCode)
+                }
+                applyIfAllowed("mobileNumber", r.mobileNumber.filter { it.isDigit() }.takeLast(10), emp.mobileNumber)
+                applyIfAllowed("panNumber", r.panNumber.trim().uppercase(Locale.US).take(15), emp.panNumber)
+                applyIfAllowed("aadhaarNumber", r.aadhaarNumber.filter { it.isDigit() }.take(12), emp.aadhaarNumber)
+
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    val docRef = empCol.document(emp.id)
+                    ops.add { batch -> batch.update(docRef, updates) }
+                    updated++
+                } else {
+                    skippedNoChange++
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(BankImportResult(updatedCount = updated, skippedNoChangeCount = skippedNoChange, unmatchedCount = unmatched))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

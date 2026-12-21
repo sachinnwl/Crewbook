@@ -533,6 +533,143 @@ data class EmployeeDoc(
     }
 }
 
+enum class PpeStatus(val label: String) {
+    ISSUED("Issued"),
+    RETURNED("Returned"),
+    LOST("Lost"),
+    DAMAGED("Damaged");
+
+    companion object {
+        fun fromRaw(raw: String): PpeStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ISSUED
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PpeIssue(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val siteLocation: String = "",
+    val category: String = "Helmet",
+    val itemLabel: String = "",
+    val quantity: Int = 1,
+    val unitCost: Double = 0.0,
+    val issueDate: String = "",
+    val returnDate: String = "",
+    val status: String = PpeStatus.ISSUED.name,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val statusEnum: PpeStatus
+        get() = PpeStatus.fromRaw(status)
+
+    val totalCost: Double
+        get() = quantity.coerceAtLeast(1) * unitCost.coerceAtLeast(0.0)
+
+    companion object {
+        val CATEGORIES = listOf(
+            "Helmet",
+            "Safety Shoes",
+            "Jacket",
+            "Gloves",
+            "Uniform",
+            "ID Badge",
+            "Tool",
+            "Other"
+        )
+    }
+}
+
+enum class RequisitionUrgency(val label: String) {
+    NORMAL("Normal"),
+    URGENT("Urgent");
+
+    companion object {
+        fun fromRaw(raw: String): RequisitionUrgency =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+enum class RequisitionStatus(val label: String) {
+    OPEN("Open"),
+    FILLED("Filled"),
+    CLOSED("Closed");
+
+    companion object {
+        fun fromRaw(raw: String): RequisitionStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OPEN
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class JobRequisition(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val siteLocation: String = "",
+    val roleTrade: String = "",
+    val headcountNeeded: Int = 1,
+    val headcountFilled: Int = 0,
+    val dailyRateBudget: Double = 0.0,
+    val urgency: String = RequisitionUrgency.NORMAL.name,
+    val targetDate: String = "",
+    val status: String = RequisitionStatus.OPEN.name,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val urgencyEnum: RequisitionUrgency
+        get() = RequisitionUrgency.fromRaw(urgency)
+
+    val statusEnum: RequisitionStatus
+        get() = RequisitionStatus.fromRaw(status)
+
+    val remainingCount: Int
+        get() = (headcountNeeded - headcountFilled).coerceAtLeast(0)
+}
+
+enum class CandidateStage(val label: String) {
+    NEW("New"),
+    SCREENED("Screened"),
+    SELECTED("Selected"),
+    HIRED("Hired"),
+    REJECTED("Rejected");
+
+    companion object {
+        fun fromRaw(raw: String): CandidateStage =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NEW
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Candidate(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val requisitionId: String = "",
+    val fullName: String = "",
+    val mobileNumber: String = "",
+    val skillTrade: String = "",
+    val preferredSite: String = "",
+    val expectedDailyRate: Double = 0.0,
+    val kycReady: Boolean = false,
+    val stage: String = CandidateStage.NEW.name,
+    val hiredEmployeeId: String = "",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val stageEnum: CandidateStage
+        get() = CandidateStage.fromRaw(stage)
+}
+
 object PayrollFormatters {
     private val inrFormat: NumberFormat by lazy {
         NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
@@ -600,13 +737,15 @@ object PayrollFormatters {
         }
     }
 
-    fun previousMonthKey(monthYear: String): String {
+    fun previousMonthKey(monthYear: String): String = shiftMonthKey(monthYear, -1)
+
+    fun shiftMonthKey(monthYear: String, deltaMonths: Int): String {
         return try {
             val parser = SimpleDateFormat("yyyy-MM", Locale.US)
             val date = parser.parse(monthYear) ?: return monthYear
             val cal = Calendar.getInstance()
             cal.time = date
-            cal.add(Calendar.MONTH, -1)
+            cal.add(Calendar.MONTH, deltaMonths)
             parser.format(cal.time)
         } catch (_: Exception) {
             monthYear

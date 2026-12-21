@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.3",
+            versionCode = 11,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Manager Tools in More: Added a clean Manager Tools section with live badges for PPE & Uniform Log, Hiring Board, and Bank NEFT Payout.",
+                "PPE & Uniform Issue Log: Track helmets, safety shoes, jackets, gloves, uniforms, ID badges, and tools per worker with return, lost, and damaged status plus unreturned badges inside worker profiles.",
+                "Client Hiring Board: Track open manpower needs (headcount filled vs needed, urgency, daily rate budget) and candidate pipeline with Call/WhatsApp shortcuts and one-tap Hire to Crew onboarding.",
+                "Bulk Bank NEFT Payout Export: Export monthly payouts in Universal Excel (.xlsx), Universal CSV, HDFC Bank NEFT, ICICI Bank NEFT, or SBI Bulk NEFT formats with pre-flight account & IFSC validation.",
+                "Bank Details Excel / CSV Import: Export a blank firm-wise template, upload filled Excel/CSV sheets (or paste rows), auto-match by Emp Code/UAN/ESI/Name with old → new preview, and protect existing fields with Only fill blank fields."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.2",
             versionCode = 10,
             date = "21 Dec 2026",

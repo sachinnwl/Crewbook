@@ -16,11 +16,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,6 +67,12 @@ fun SettingsScreen(
     onOpenDeductions: () -> Unit,
     onOpenAdvances: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
+    onOpenPpeLog: () -> Unit = {},
+    onOpenHiringBoard: () -> Unit = {},
+    onOpenBankPayout: () -> Unit = {},
+    unreturnedPpeCount: Int = 0,
+    openHeadcountCount: Int = 0,
+    pendingBankIssuesCount: Int = 0,
     onSignOut: () -> Unit,
     updateConfig: UpdateConfig = UpdateConfig(),
     updateState: UpdateState = UpdateState.NotConfigured,
@@ -165,6 +177,58 @@ fun SettingsScreen(
                         .testTag("settings_site_profit_button")
                 ) {
                     Text("Site Profit", maxLines = 1)
+                }
+            }
+        }
+
+        // Manager Tools Card (PPE Log, Hiring Board, Bank NEFT Payout & Excel Import)
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        text = "Manager Tools",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.HealthAndSafety,
+                        title = "PPE & Uniform Log",
+                        subtitle = "Track helmets, shoes, uniforms & returns",
+                        badgeText = if (unreturnedPpeCount > 0) "$unreturnedPpeCount out" else null,
+                        testTag = "settings_ppe_log_row",
+                        onClick = onOpenPpeLog
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.WorkOutline,
+                        title = "Hiring Board",
+                        subtitle = "Client manpower needs & candidate pipeline",
+                        badgeText = if (openHeadcountCount > 0) "$openHeadcountCount open" else null,
+                        testTag = "settings_hiring_board_row",
+                        onClick = onOpenHiringBoard
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.AccountBalance,
+                        title = "Bank NEFT Payout",
+                        subtitle = "HDFC, ICICI, SBI export & Excel bank import",
+                        badgeText = if (pendingBankIssuesCount > 0) "$pendingBankIssuesCount missing" else null,
+                        badgeIsWarning = pendingBankIssuesCount > 0,
+                        testTag = "settings_bank_payout_row",
+                        onClick = onOpenBankPayout
+                    )
                 }
             }
         }
@@ -441,6 +505,67 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showSignOutDialog = false }) { Text("Cancel") }
             }
+        )
+    }
+}
+
+@Composable
+private fun ManagerToolRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String,
+    badgeText: String?,
+    badgeIsWarning: Boolean = false,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .testTag(testTag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(24.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (badgeText != null) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (badgeIsWarning) MaterialTheme.colorScheme.errorContainer
+                else MaterialTheme.colorScheme.secondaryContainer
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (badgeIsWarning) MaterialTheme.colorScheme.onErrorContainer
+                    else MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
+            }
+        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
 }
