@@ -1,0 +1,51 @@
+package com.example.util
+
+data class AppReleaseNote(
+    val versionName: String,
+    val versionCode: Int,
+    val date: String,
+    val changes: List<String>
+)
+
+object AppChangelog {
+    val history: List<AppReleaseNote> = listOf(
+        AppReleaseNote(
+            versionName = "1.3",
+            versionCode = 4,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Added clickable version badge (v1.3) in the top bar on every tab for quick update checks.",
+                "Added full Changelog / What's New history in the top-bar popup and More → In-App Updates.",
+                "Shows bulleted release changes from GitHub before installing future updates."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "1.2",
+            versionCode = 3,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "OT Days and OT Hours now auto-convert and autofill each other with zero double-counting.",
+                "Synced verified EPFO Active Members DOB, DOJ, gender, mobile, and IFSC for Utility (32 Active / 13 Inactive) and Vedant (37 Active / 23 Inactive) with no extra inactive bloat.",
+                "Fixed Akhilesh Prajapati's DOB to 13-08-1988, kept 15 Birlanu site DOJs in notes, and flagged Lalesh Sonawane's IFSC (MHAB0000187)."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "1.1",
+            versionCode = 2,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Added inbuilt GitHub updater with live download progress, APK verification, and one-tap installer.",
+                "Added multi-select bulk site transfer to the Crew list (Select button or long-press any employee)."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "1.0",
+            versionCode = 1,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Initial CrewBook release for Utility Engineering & Vedant Engineering with cloud sync.",
+                "Salary sheets, PF/ESIC/PTRC rules, Molding piece-rate pay, carry-forward advances, PDF/Excel export, and client billing summary."
+            )
+        )
+    )
+}

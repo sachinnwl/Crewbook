@@ -1,7 +1,12 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2",
+  "versionCode": 4,
+  "versionName": "1.3",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "Auto-syncs OT Days and OT Hours both ways without double counting. Synced verified EPFO Active Members DOB, DOJ, gender, mobile, and IFSC for both Utility (32 active, 13 inactive) and Vedant (37 active, 23 inactive) without adding extra inactive records.",
+  "releaseNotes": "Added top-bar version badge (v1.3), full What's New changelog in Settings and popup, and bulleted release notes for every future update.",
+  "changes": [
+    "Added clickable version badge (v1.3) in the top bar on every tab for quick update checks.",
+    "Added full Changelog / What's New history in the top-bar popup and More → In-App Updates.",
+    "Shows bulleted release changes from GitHub before installing future updates."
+  ],
   "publishedAt": "2026-12-21"
 }

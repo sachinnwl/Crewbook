@@ -1,21 +1,31 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.InstallMobile
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
@@ -25,6 +35,7 @@ import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +53,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -49,9 +63,203 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.JetBrainsMono
+import com.example.util.AppChangelog
+import com.example.util.AppReleaseNote
 import com.example.util.AppUpdater
 import com.example.util.UpdateConfig
 import com.example.util.UpdateState
+
+@Composable
+fun AppVersionBadgeButton(
+    hasUpdate: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (hasUpdate) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        border = if (hasUpdate) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+        modifier = modifier
+            .padding(end = 8.dp)
+            .testTag("topbar_version_badge")
+    ) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = 34.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (hasUpdate) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
+            Text(
+                text = "v${AppUpdater.currentVersionName}",
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                fontWeight = FontWeight.Bold,
+                color = if (hasUpdate) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun VersionChangelogDialog(
+    config: UpdateConfig,
+    state: UpdateState,
+    onCheckNow: () -> Unit,
+    onOpenUpdateFlow: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val hasUpdate = state is UpdateState.UpdateAvailable || state is UpdateState.ReadyToInstall || state is UpdateState.Downloading
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = if (hasUpdate) Icons.Rounded.SystemUpdate else Icons.Rounded.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "CrewBook v${AppUpdater.currentVersionName} (Build ${AppUpdater.currentVersionCode})",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                when (state) {
+                    is UpdateState.UpToDate -> StatusStrip(
+                        icon = Icons.Rounded.CheckCircle,
+                        text = "Latest version installed (checked ${AppUpdater.formatTimestamp(state.checkedAtMs)}).",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    is UpdateState.UpdateAvailable -> StatusStrip(
+                        icon = Icons.Rounded.SystemUpdate,
+                        text = "Update available: v${state.metadata.versionName} (Build ${state.metadata.versionCode})!",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    )
+                    is UpdateState.ReadyToInstall -> StatusStrip(
+                        icon = Icons.Rounded.InstallMobile,
+                        text = "v${state.metadata.versionName} is downloaded and ready to install.",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                    is UpdateState.Checking -> StatusStrip(
+                        icon = Icons.Rounded.Refresh,
+                        text = "Checking GitHub for a newer version...",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    is UpdateState.Error -> StatusStrip(
+                        icon = Icons.Rounded.ErrorOutline,
+                        text = state.message,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    is UpdateState.NotConfigured -> StatusStrip(
+                        icon = Icons.Rounded.SystemUpdate,
+                        text = "Set your GitHub repo once in More → In-App Updates to enable one-tap updates.",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    else -> Unit
+                }
+
+                if (state is UpdateState.UpdateAvailable) {
+                    val bullets = state.metadata.changes.ifEmpty {
+                        listOfNotNull(state.metadata.releaseNotes.takeIf { it.isNotBlank() })
+                    }
+                    if (bullets.isNotEmpty()) {
+                        ReleaseBlock(
+                            versionName = state.metadata.versionName,
+                            versionCode = state.metadata.versionCode,
+                            date = state.metadata.publishedAt.ifBlank { "New Release" },
+                            badge = "New",
+                            changes = bullets
+                        )
+                        HorizontalDivider()
+                    }
+                }
+
+                Text(
+                    text = "What's New / Version History",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                AppChangelog.history.forEachIndexed { idx, entry ->
+                    ReleaseBlock(
+                        versionName = entry.versionName,
+                        versionCode = entry.versionCode,
+                        date = entry.date,
+                        badge = if (entry.versionCode == AppUpdater.currentVersionCode) "Installed" else null,
+                        changes = entry.changes
+                    )
+                    if (idx < AppChangelog.history.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                hasUpdate -> Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenUpdateFlow()
+                    },
+                    modifier = Modifier.testTag("changelog_update_now_button")
+                ) {
+                    Text(if (state is UpdateState.ReadyToInstall) "Install Now" else "Update Now")
+                }
+                config.isConfigured -> Button(
+                    onClick = onCheckNow,
+                    enabled = state !is UpdateState.Checking,
+                    modifier = Modifier.testTag("changelog_check_updates_button")
+                ) {
+                    Text(if (state is UpdateState.Checking) "Checking..." else "Check for Updates")
+                }
+                else -> Button(
+                    onClick = {
+                        onDismiss()
+                        onOpenSettings()
+                    },
+                    modifier = Modifier.testTag("changelog_setup_updater_button")
+                ) {
+                    Text("Set Up Updates")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
 
 @Composable
 fun AppUpdateDialog(
@@ -63,6 +271,9 @@ fun AppUpdateDialog(
 ) {
     when (state) {
         is UpdateState.UpdateAvailable -> {
+            val bullets = state.metadata.changes.ifEmpty {
+                listOfNotNull(state.metadata.releaseNotes.takeIf { it.isNotBlank() })
+            }
             AlertDialog(
                 onDismissRequest = onDismiss,
                 icon = {
@@ -79,20 +290,33 @@ fun AppUpdateDialog(
                     )
                 },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
                             text = "Installed: v${AppUpdater.currentVersionName} (build ${AppUpdater.currentVersionCode}) → New: v${state.metadata.versionName} (build ${state.metadata.versionCode})",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary
                         )
-                        if (state.metadata.releaseNotes.isNotBlank()) {
+                        if (bullets.isNotEmpty()) {
                             Text(
-                                text = state.metadata.releaseNotes,
-                                style = MaterialTheme.typography.bodyMedium
+                                text = "What's new in v${state.metadata.versionName}:",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold
                             )
+                            bullets.forEach { change ->
+                                Row(verticalAlignment = Alignment.Top) {
+                                    Text("• ", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                                    Text(text = change, style = MaterialTheme.typography.bodyMedium)
+                                }
+                            }
                         }
                         Text(
-                            text = "All your login info, firms, crew records, and salary slips stay untouched when updating.",
+                            text = "Your login, firms, crew records, and salary slips stay untouched when updating.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -105,7 +329,7 @@ fun AppUpdateDialog(
                     ) {
                         Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Download & Update")
+                        Text("Update Now")
                     }
                 },
                 dismissButton = {
@@ -265,6 +489,7 @@ fun AppUpdateSettingsCard(
     var autoCheck by remember(config.autoCheckOnLaunch) { mutableStateOf(config.autoCheckOnLaunch) }
     var showTokenField by remember { mutableStateOf(config.githubToken.isNotBlank()) }
     var tokenVisible by remember { mutableStateOf(false) }
+    var showChangelog by remember { mutableStateOf(true) }
 
     val isBusy = state is UpdateState.Checking || state is UpdateState.Downloading
 
@@ -292,14 +517,14 @@ fun AppUpdateSettingsCard(
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
-                            text = "In-App Updates",
+                            text = "In-App Updates & Version",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = "Installed: v${AppUpdater.currentVersionName} (build ${AppUpdater.currentVersionCode})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.primary
                         )
                     }
                 }
@@ -312,12 +537,11 @@ fun AppUpdateSettingsCard(
                 }
             }
 
-            // Live status banner
             when (state) {
                 is UpdateState.UpToDate -> {
                     StatusStrip(
                         icon = Icons.Rounded.CheckCircle,
-                        text = "You're up to date on v${state.currentVersionName} (build ${state.currentVersionCode}).",
+                        text = "You're on the latest version: v${state.currentVersionName} (build ${state.currentVersionCode}).",
                         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -325,7 +549,7 @@ fun AppUpdateSettingsCard(
                 is UpdateState.UpdateAvailable -> {
                     StatusStrip(
                         icon = Icons.Rounded.SystemUpdate,
-                        text = "New version v${state.metadata.versionName} is ready to download!",
+                        text = "New version v${state.metadata.versionName} (build ${state.metadata.versionCode}) is ready!",
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
@@ -333,7 +557,7 @@ fun AppUpdateSettingsCard(
                 is UpdateState.ReadyToInstall -> {
                     StatusStrip(
                         icon = Icons.Rounded.InstallMobile,
-                        text = "v${state.metadata.versionName} downloaded — tap Install below.",
+                        text = "v${state.metadata.versionName} downloaded — tap Install Update below.",
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
@@ -438,6 +662,7 @@ fun AppUpdateSettingsCard(
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
+                            .height(48.dp)
                             .testTag("updater_open_dialog_button")
                     ) {
                         Text(
@@ -452,7 +677,8 @@ fun AppUpdateSettingsCard(
                     OutlinedButton(
                         onClick = onCheckNow,
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Re-check", modifier = Modifier.size(18.dp))
                     }
@@ -484,6 +710,7 @@ fun AppUpdateSettingsCard(
                     }
                 }
             }
+
             if (AppUpdater.normalizeGitHubRepo(repoInput) == null && repoInput.isNotBlank()) {
                 Text(
                     text = "Format should be username/repo (for example: sachin/CrewBook).",
@@ -498,16 +725,123 @@ fun AppUpdateSettingsCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "What's New (Changelog)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                TextButton(
+                    onClick = { showChangelog = !showChangelog },
+                    modifier = Modifier.testTag("toggle_changelog_button")
+                ) {
+                    Text(if (showChangelog) "Hide" else "Show")
+                    Icon(
+                        imageVector = if (showChangelog) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (showChangelog) "Hide changelog" else "Show changelog",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            AnimatedVisibility(visible = showChangelog) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AppChangelog.history.forEachIndexed { idx, entry ->
+                        ReleaseBlock(
+                            versionName = entry.versionName,
+                            versionCode = entry.versionCode,
+                            date = entry.date,
+                            badge = if (entry.versionCode == AppUpdater.currentVersionCode) "Installed" else null,
+                            changes = entry.changes
+                        )
+                        if (idx < AppChangelog.history.lastIndex) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReleaseBlock(
+    versionName: String,
+    versionCode: Int,
+    date: String,
+    badge: String?,
+    changes: List<String>
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "v$versionName (Build $versionCode)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!badge.isNullOrBlank()) {
+                    StatusPill(
+                        text = badge,
+                        containerColor = if (badge == "New") MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = if (badge == "New") MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+            Text(
+                text = date,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        changes.forEach { line ->
+            Row(verticalAlignment = Alignment.Top) {
+                Text(
+                    text = "• ",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
 
 @Composable
 private fun StatusStrip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     text: String,
-    containerColor: androidx.compose.ui.graphics.Color,
-    contentColor: androidx.compose.ui.graphics.Color
+    containerColor: Color,
+    contentColor: Color
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),

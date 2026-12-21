@@ -49,7 +49,8 @@ data class UpdateMetadata(
     val versionName: String,
     val apkUrl: String,
     val releaseNotes: String,
-    val publishedAt: String
+    val publishedAt: String,
+    val changes: List<String> = emptyList()
 )
 
 sealed interface UpdateState {
@@ -218,6 +219,15 @@ object AppUpdater {
                     val apkUrl = json.optString("apkUrl", "CrewBook.apk").trim()
                     val releaseNotes = json.optString("releaseNotes", "").trim()
                     val publishedAt = json.optString("publishedAt", "").trim()
+                    val changesArray = json.optJSONArray("changes")
+                    val changes = buildList {
+                        if (changesArray != null) {
+                            for (i in 0 until changesArray.length()) {
+                                val item = changesArray.optString(i, "").trim()
+                                if (item.isNotEmpty()) add(item)
+                            }
+                        }
+                    }
                     if (versionCode <= 0 || versionName.isEmpty()) {
                         return@withContext Result.failure(
                             IllegalStateException("Invalid version.json format on GitHub.")
@@ -229,7 +239,8 @@ object AppUpdater {
                             versionName = versionName,
                             apkUrl = apkUrl,
                             releaseNotes = releaseNotes,
-                            publishedAt = publishedAt
+                            publishedAt = publishedAt,
+                            changes = changes
                         )
                     )
                 } finally {

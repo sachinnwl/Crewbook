@@ -38,8 +38,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -84,6 +86,8 @@ import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
 import com.example.ui.viewmodel.PdfAction
 import com.example.ui.components.AppUpdateDialog
+import com.example.ui.components.AppVersionBadgeButton
+import com.example.ui.components.VersionChangelogDialog
 import com.example.util.AppUpdaterController
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
@@ -187,6 +191,7 @@ fun CrewBookApp(
     val updateConfig by updater.config.collectAsStateWithLifecycle()
     val updateState by updater.state.collectAsStateWithLifecycle()
     val showUpdateDialog by updater.showDialog.collectAsStateWithLifecycle()
+    var showChangelogDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(updater) {
         updater.autoCheckIfEnabled()
@@ -256,6 +261,15 @@ fun CrewBookApp(
                                 text = currentTab.topTitle,
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold
+                            )
+                        },
+                        actions = {
+                            val hasUpdate = updateState is com.example.util.UpdateState.UpdateAvailable ||
+                                updateState is com.example.util.UpdateState.ReadyToInstall ||
+                                updateState is com.example.util.UpdateState.Downloading
+                            AppVersionBadgeButton(
+                                hasUpdate = hasUpdate,
+                                onClick = { showChangelogDialog = true }
                             )
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -720,6 +734,23 @@ fun CrewBookApp(
             onInstallOrPermission = { updater.installOrGrantPermission(context) },
             onCancelDownload = updater::cancelDownload,
             onDismiss = updater::dismissDialog
+        )
+    }
+
+    if (showChangelogDialog) {
+        VersionChangelogDialog(
+            config = updateConfig,
+            state = updateState,
+            onCheckNow = { updater.checkForUpdates(manual = true) },
+            onOpenUpdateFlow = updater::reopenDialog,
+            onOpenSettings = {
+                navController.navigate(Routes.SETTINGS) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            },
+            onDismiss = { showChangelogDialog = false }
         )
     }
 }
