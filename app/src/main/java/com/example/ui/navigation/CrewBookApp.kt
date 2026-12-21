@@ -71,6 +71,8 @@ import com.example.data.model.DefaultSites
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
+import com.example.ui.screens.AdvancesScreen
+import com.example.ui.screens.ChallanSummaryScreen
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeductionConfigScreen
 import com.example.ui.screens.EcrImportScreen
@@ -82,6 +84,7 @@ import com.example.ui.screens.SalarySheetsScreen
 import com.example.ui.screens.SalarySlipGeneratorScreen
 import com.example.ui.screens.SalarySlipsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SiteProfitScreen
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
@@ -90,6 +93,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
 import com.example.ui.components.VersionChangelogDialog
 import com.example.util.AppUpdaterController
+import com.example.util.LocalizedText
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
 import com.example.util.XlsxEngine
@@ -108,6 +112,9 @@ private object Routes {
     const val RATE_SHEETS = "rate_sheets?firmId={firmId}&sheetType={sheetType}"
     const val DEDUCTIONS = "deductions?firmId={firmId}&sheetType={sheetType}"
     const val SLIP_GENERATOR = "slip_generator?employeeId={employeeId}"
+    const val ADVANCES = "advances?employeeId={employeeId}"
+    const val CHALLAN = "challan"
+    const val SITE_PROFIT = "site_profit"
 
     fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
     fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
@@ -117,6 +124,8 @@ private object Routes {
         "deductions?firmId=$firmId&sheetType=${sheetType.name}"
     fun slipGenerator(employeeId: String? = null) =
         if (employeeId.isNullOrBlank()) "slip_generator" else "slip_generator?employeeId=$employeeId"
+    fun advances(employeeId: String? = null) =
+        if (employeeId.isNullOrBlank()) "advances" else "advances?employeeId=$employeeId"
 }
 
 private enum class TopTab(
@@ -169,6 +178,9 @@ fun CrewBookApp(
     val deductionConfigs by viewModel.deductionConfigsState.collectAsStateWithLifecycle()
     val attendanceRecords by viewModel.attendanceState.collectAsStateWithLifecycle()
     val monthlyBillings by viewModel.monthlyBillingState.collectAsStateWithLifecycle()
+    val advances by viewModel.advancesState.collectAsStateWithLifecycle()
+    val siteExpenses by viewModel.siteExpensesState.collectAsStateWithLifecycle()
+    val employeeDocs by viewModel.employeeDocsState.collectAsStateWithLifecycle()
     val selectedFirmId by viewModel.selectedFirmId.collectAsStateWithLifecycle()
     val selectedSite by viewModel.selectedSite.collectAsStateWithLifecycle()
     val employeesState by viewModel.employeesState.collectAsStateWithLifecycle()
@@ -215,6 +227,7 @@ fun CrewBookApp(
                 is CrewBookEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
                 is CrewBookEvent.ShowError -> snackbarHostState.showSnackbar(event.message)
                 is CrewBookEvent.PdfReady -> {
+                    val localizedCaption = LocalizedText.whatsappSlipMessage(event.slip)
                     when (event.action) {
                         PdfAction.PREVIEW -> SalarySlipPdfGenerator.previewPdfFile(context, event.file)
                         PdfAction.SHARE -> SalarySlipPdfGenerator.sharePdfFile(
@@ -223,7 +236,8 @@ fun CrewBookApp(
                             employeeName = event.slip.employeeName,
                             periodLabel = event.slip.periodLabel,
                             employeeMobile = event.slip.employeeMobile,
-                            preferWhatsApp = false
+                            preferWhatsApp = false,
+                            messageText = localizedCaption
                         )
                         PdfAction.WHATSAPP -> SalarySlipPdfGenerator.sharePdfFile(
                             context = context,
@@ -231,7 +245,8 @@ fun CrewBookApp(
                             employeeName = event.slip.employeeName,
                             periodLabel = event.slip.periodLabel,
                             employeeMobile = event.slip.employeeMobile,
-                            preferWhatsApp = true
+                            preferWhatsApp = true,
+                            messageText = localizedCaption
                         )
                     }
                 }
@@ -391,6 +406,9 @@ fun CrewBookApp(
                             onOpenRateSheets = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
                             },
+                            onOpenAdvances = { navController.navigate(Routes.advances()) },
+                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
+                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
                             onOpenEmployees = { filterKycPending ->
                                 viewModel.setEmployeeFilter(
                                     if (filterKycPending) EmployeeFilter.KYC_PENDING else EmployeeFilter.ALL
@@ -477,6 +495,7 @@ fun CrewBookApp(
                             attendanceRecords = attendanceRecords,
                             deductionConfigs = deductionConfigs,
                             monthlyBillings = monthlyBillings,
+                            advances = advances,
                             isSaving = isSaving,
                             onSelectFirm = viewModel::setSelectedFirm,
                             onSelectSite = viewModel::setSelectedSite,
@@ -487,6 +506,9 @@ fun CrewBookApp(
                             onOpenRateSheets = { firmId, sheetType ->
                                 navController.navigate(Routes.rateSheets(firmId, sheetType))
                             },
+                            onOpenAdvances = { navController.navigate(Routes.advances()) },
+                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
+                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
                             onSaveAttendance = { entries -> viewModel.saveAttendanceEntries(entries) },
                             onSaveBilling = viewModel::saveMonthlyBilling,
                             onExportExcel = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
@@ -541,6 +563,9 @@ fun CrewBookApp(
                             onOpenDeductions = {
                                 navController.navigate(Routes.deductions(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE))
                             },
+                            onOpenAdvances = { navController.navigate(Routes.advances()) },
+                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
+                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,
@@ -639,14 +664,20 @@ fun CrewBookApp(
                         val empId = backStackEntry.arguments?.getString("employeeId").orEmpty()
                         val employee = employeesList.firstOrNull { it.id == empId }
                         val empSlips = slipsList.filter { it.employeeId == empId }
+                        val empDocs = employeeDocs.filter { it.employeeId == empId }
                         EmployeeDetailScreen(
                             employee = employee,
                             firms = firms,
                             slips = empSlips,
+                            advances = advances,
+                            employeeDocs = empDocs,
                             onBack = { navController.popBackStack() },
                             onEdit = { navController.navigate(Routes.employeeEdit(empId)) },
                             onTogglePin = viewModel::toggleEmployeePinned,
                             onGenerateSlip = { navController.navigate(Routes.slipGenerator(empId)) },
+                            onOpenAdvances = { navController.navigate(Routes.advances(empId)) },
+                            onSaveDoc = { docType, b64 -> viewModel.saveEmployeeDoc(empId, docType, b64) },
+                            onDeleteDoc = { docType -> viewModel.deleteEmployeeDoc(empId, docType) },
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
                             onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) }
                         )
@@ -730,6 +761,7 @@ fun CrewBookApp(
                             employees = slipCandidates,
                             preselectedEmployeeId = preselectedId,
                             deductionConfigs = deductionConfigs,
+                            advances = advances,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onAddEmployeeFirst = {
@@ -742,6 +774,55 @@ fun CrewBookApp(
                                     navController.popBackStack()
                                 }
                             }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.ADVANCES,
+                        arguments = listOf(
+                            navArgument("employeeId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val preEmpId = backStackEntry.arguments?.getString("employeeId")
+                        AdvancesScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            advances = advances,
+                            initialFirmId = selectedFirmId,
+                            preselectedEmployeeId = preEmpId,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSaveEntry = { entry -> viewModel.saveAdvanceEntry(entry) },
+                            onDeleteEntry = { id -> viewModel.deleteAdvanceEntry(id) }
+                        )
+                    }
+
+                    composable(Routes.CHALLAN) {
+                        ChallanSummaryScreen(
+                            firms = firms,
+                            slips = slipsList,
+                            initialFirmId = selectedFirmId,
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable(Routes.SITE_PROFIT) {
+                        SiteProfitScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            slips = slipsList,
+                            monthlyBillings = monthlyBillings,
+                            siteExpenses = siteExpenses,
+                            initialFirmId = selectedFirmId,
+                            initialSite = selectedSite,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSaveExpense = { exp -> viewModel.saveSiteExpense(exp) },
+                            onDeleteExpense = { id -> viewModel.deleteSiteExpense(id) }
                         )
                     }
                 }

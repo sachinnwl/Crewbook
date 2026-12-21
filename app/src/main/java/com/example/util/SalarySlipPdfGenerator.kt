@@ -160,7 +160,9 @@ object SalarySlipPdfGenerator {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("SALARY SLIP", pillRect.centerX(), 68f, slipTagPaint)
+        val lang = SlipLanguage.fromCode(slip.languageCode)
+        val lbl = LocalizedText.slipLabels(lang)
+        canvas.drawText(lbl.salarySlipTitle, pillRect.centerX(), 68f, slipTagPaint)
         canvas.drawText(slip.periodLabel.uppercase(Locale.US), pillRect.centerX(), 90f, periodPaint)
 
         var y = 142f
@@ -176,7 +178,7 @@ object SalarySlipPdfGenerator {
             textSize = 9.5f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val statusLabel = if (isPaid) "STATUS: PAID" else "STATUS: PENDING DISBURSEMENT"
+        val statusLabel = if (isPaid) lbl.statusPaid else lbl.statusPending
         canvas.drawText("$statusLabel   •   ${slip.sheetTypeEnum.label.uppercase(Locale.US)}", contentLeft + 12f, y + 18f, statusTextPaint)
 
         val dateInfoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -203,13 +205,13 @@ object SalarySlipPdfGenerator {
 
         val midX = contentLeft + contentWidth / 2f
         val leftRows = listOf(
-            "EMPLOYEE NAME" to slip.employeeName,
-            "DESIGNATION" to slip.designation.ifBlank { "—" },
-            "SITE / LOCATION" to slip.siteLocation.ifBlank { "—" },
-            "MOBILE NUMBER" to slip.employeeMobile.ifBlank { "—" }
+            lbl.employeeName to slip.employeeName,
+            lbl.designation to slip.designation.ifBlank { "—" },
+            lbl.site to slip.siteLocation.ifBlank { "—" },
+            lbl.mobile to slip.employeeMobile.ifBlank { "—" }
         )
         val rightRows = listOf(
-            "EMP CODE" to slip.empCode.ifBlank { "—" },
+            lbl.empCode to slip.empCode.ifBlank { "—" },
             "AADHAAR NO." to slip.aadhaarMasked.ifBlank { "—" },
             "PAN NUMBER" to slip.panNumber.ifBlank { "—" },
             "BANK DETAILS" to slip.bankSummary.ifBlank { "—" }
@@ -238,9 +240,9 @@ object SalarySlipPdfGenerator {
             if (slip.overtimeHours > 0.0) add("${formatDayValue(slip.overtimeHours)}h")
         }.joinToString(" ").ifEmpty { "0 hrs" }
         val attendanceItems = listOf(
-            "WORKING DAYS" to formatDayValue(slip.totalWorkingDays),
-            "PAID DAYS PRESENT" to formatDayValue(slip.daysPresent),
-            "OVERTIME" to otSummary
+            lbl.workingDays to formatDayValue(slip.totalWorkingDays),
+            lbl.presentDays to formatDayValue(slip.daysPresent),
+            lbl.overtime to otSummary
         )
         val centerLabel = Paint(labelPaint).apply { textAlign = Paint.Align.CENTER }
         val centerVal = Paint(monoBoldPaint).apply {
@@ -258,21 +260,22 @@ object SalarySlipPdfGenerator {
 
         // Earnings & Deductions Table
         val earnings = listOf(
-            (if (slip.dailyRateUsed > 0.0) "Wages (${formatPlainRs(slip.dailyRateUsed)}/day)" else "Basic Salary") to slip.basicSalary,
+            (if (slip.dailyRateUsed > 0.0) "${lbl.basicWages} (${formatPlainRs(slip.dailyRateUsed)}/d)" else lbl.basicWages) to slip.basicSalary,
             "House Rent Allowance (HRA)" to slip.hra,
             "Conveyance / Site Allowance" to slip.conveyanceAllowance,
-            "Overtime Pay" to slip.overtimePay,
+            lbl.otPay to slip.overtimePay,
             "Bonus / Incentive" to slip.bonus,
             "Other Earnings" to slip.otherEarnings
-        ).filter { it.second > 0.0 || it.first.startsWith("Basic") || it.first.startsWith("Wages") }
+        ).filterIndexed { idx, pair -> pair.second > 0.0 || idx == 0 }
 
         val deductions = listOf(
-            "Provident Fund (PF)" to slip.pfDeduction,
-            "ESI Contribution" to slip.esiDeduction,
-            "Professional Tax (PTRC)" to slip.ptrcDeduction,
-            "Advance / Loan Recovery" to slip.advanceDeduction,
-            "Other Deductions" to slip.otherDeductions
-        ).filter { it.second > 0.0 }.ifEmpty { listOf("No Deductions" to 0.0) }
+            lbl.pf to slip.pfDeduction,
+            lbl.esic to slip.esiDeduction,
+            lbl.ptrc to slip.ptrcDeduction,
+            lbl.mlwf to slip.mlwfDeduction,
+            lbl.advanceRecovery to slip.advanceDeduction,
+            lbl.otherDeduction to slip.otherDeductions
+        ).filter { it.second > 0.0 }.ifEmpty { listOf(lbl.noDeductions to 0.0) }
 
         val rowCount = maxOf(earnings.size, deductions.size)
         val tableHeaderH = 30f
@@ -289,10 +292,10 @@ object SalarySlipPdfGenerator {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
         val thRight = Paint(thPaint).apply { textAlign = Paint.Align.RIGHT }
-        canvas.drawText("EARNINGS", contentLeft + 14f, y + 19f, thPaint)
-        canvas.drawText("AMOUNT (INR)", midX - 12f, y + 19f, thRight)
-        canvas.drawText("DEDUCTIONS", midX + 14f, y + 19f, thPaint)
-        canvas.drawText("AMOUNT (INR)", contentRight - 14f, y + 19f, thRight)
+        canvas.drawText(lbl.earnings, contentLeft + 14f, y + 19f, thPaint)
+        canvas.drawText(lbl.amount, midX - 12f, y + 19f, thRight)
+        canvas.drawText(lbl.deductions, midX + 14f, y + 19f, thPaint)
+        canvas.drawText(lbl.amount, contentRight - 14f, y + 19f, thRight)
 
         val amountRight = Paint(monoPaint).apply { textAlign = Paint.Align.RIGHT }
         val amountBoldRight = Paint(monoBoldPaint).apply { textAlign = Paint.Align.RIGHT }
@@ -317,9 +320,9 @@ object SalarySlipPdfGenerator {
         val totY = y + tableHeaderH + rowCount * rowH
         fillPaint.color = LIGHT_NAVY
         canvas.drawRect(contentLeft, totY, contentRight, totY + totalH, fillPaint)
-        canvas.drawText("GROSS EARNINGS", contentLeft + 14f, totY + 20f, boldValuePaint)
+        canvas.drawText(lbl.grossEarnings, contentLeft + 14f, totY + 20f, boldValuePaint)
         canvas.drawText(formatPlainRs(slip.grossEarnings), midX - 12f, totY + 20f, amountBoldRight)
-        canvas.drawText("TOTAL DEDUCTIONS", midX + 14f, totY + 20f, boldValuePaint)
+        canvas.drawText(lbl.totalDeductions, midX + 14f, totY + 20f, boldValuePaint)
         canvas.drawText(formatPlainRs(slip.totalDeductions), contentRight - 14f, totY + 20f, amountBoldRight)
 
         // Vertical divider + outer frame
@@ -348,15 +351,27 @@ object SalarySlipPdfGenerator {
             textAlign = Paint.Align.RIGHT
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
         }
-        canvas.drawText("NET SALARY PAYABLE", contentLeft + 18f, y + 24f, netLabel)
+        canvas.drawText(lbl.netSalaryPayable, contentLeft + 18f, y + 24f, netLabel)
         val wordsText = PayrollFormatters.amountInWordsIndian(slip.netPay)
         canvas.drawText(wordsText.take(62), contentLeft + 18f, y + 48f, netWords)
         canvas.drawText(formatPlainRs(slip.netPay), contentRight - 18f, y + 40f, netAmount)
 
-        y += netBoxH + 18f
+        y += netBoxH + 16f
+
+        if (slip.carryForwardAdvance > 0.0) {
+            fillPaint.color = LIGHT_AMBER
+            canvas.drawRoundRect(RectF(contentLeft, y, contentRight, y + 28f), 6f, 6f, fillPaint)
+            canvas.drawText(
+                "${lbl.carryForwardNote}: ${formatPlainRs(slip.carryForwardAdvance)}",
+                contentLeft + 12f,
+                y + 18f,
+                Paint(boldValuePaint).apply { color = AMBER; textSize = 9.5f }
+            )
+            y += 38f
+        }
 
         if (slip.remarks.isNotBlank()) {
-            canvas.drawText("REMARKS", contentLeft + 4f, y + 10f, labelPaint)
+            canvas.drawText(lbl.remarks, contentLeft + 4f, y + 10f, labelPaint)
             canvas.drawText(slip.remarks.take(90), contentLeft + 4f, y + 26f, valuePaint)
             y += 44f
         }
@@ -365,8 +380,8 @@ object SalarySlipPdfGenerator {
         val sigY = maxOf(y + 42f, PAGE_HEIGHT - 140f)
         canvas.drawLine(contentLeft + 8f, sigY, contentLeft + 168f, sigY, strokePaint)
         canvas.drawLine(contentRight - 168f, sigY, contentRight - 8f, sigY, strokePaint)
-        canvas.drawText("EMPLOYEE SIGNATURE", contentLeft + 8f, sigY + 15f, labelPaint)
-        canvas.drawText("AUTHORIZED SIGNATORY", contentRight - 168f, sigY + 15f, labelPaint)
+        canvas.drawText(lbl.employeeSign, contentLeft + 8f, sigY + 15f, labelPaint)
+        canvas.drawText(lbl.authSign, contentRight - 168f, sigY + 15f, labelPaint)
         val ownerText = profile?.ownerName?.takeIf { it.isNotBlank() } ?: companyName
         canvas.drawText(ownerText.take(28), contentRight - 168f, sigY + 30f, valuePaint)
 
@@ -398,14 +413,17 @@ object SalarySlipPdfGenerator {
         employeeName: String,
         periodLabel: String,
         employeeMobile: String = "",
-        preferWhatsApp: Boolean = false
+        preferWhatsApp: Boolean = false,
+        messageText: String = ""
     ) {
         val uri: Uri = FileProvider.getUriForFile(
             context,
             "${context.packageName}.fileprovider",
             pdfFile
         )
-        val message = "Dear $employeeName, please find attached your salary slip for $periodLabel."
+        val message = messageText.ifBlank {
+            "Dear $employeeName, please find attached your salary slip for $periodLabel."
+        }
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)

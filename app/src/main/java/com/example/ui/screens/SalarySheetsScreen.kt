@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.AdvanceEntry
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DeductionConfig
@@ -85,12 +86,16 @@ fun SalarySheetsScreen(
     attendanceRecords: List<AttendanceEntry>,
     deductionConfigs: List<DeductionConfig>,
     monthlyBillings: List<MonthlyBilling>,
+    advances: List<AdvanceEntry> = emptyList(),
     isSaving: Boolean,
     onSelectFirm: (String) -> Unit,
     onSelectSite: (String) -> Unit,
     onAddSite: (BusinessProfile, String) -> Unit,
     onOpenDeductions: (firmId: String, sheetType: SalarySheetType) -> Unit,
     onOpenRateSheets: (firmId: String, sheetType: SalarySheetType) -> Unit,
+    onOpenAdvances: () -> Unit = {},
+    onOpenChallan: () -> Unit = {},
+    onOpenProfit: () -> Unit = {},
     onSaveAttendance: (List<AttendanceEntry>) -> Unit,
     onSaveBilling: (MonthlyBilling) -> Unit,
     onExportExcel: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
@@ -178,12 +183,18 @@ fun SalarySheetsScreen(
         deductionConfigs.firstOrNull { it.id == docId } ?: DeductionConfig.defaultFor(effectiveFirmId, sheetType)
     }
 
+    val advanceBalances = remember(advances) {
+        PayrollCalculator.advanceBalancesByEmployee(advances)
+    }
+
     val computedRows = targetEmployees.map { emp ->
         PayrollCalculator.calculateRow(
             employee = emp,
             attendance = entryFor(emp),
             config = activeConfig,
-            sheetType = sheetType
+            sheetType = sheetType,
+            monthYear = selectedMonth,
+            pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0
         )
     }
     val totals = PayrollCalculator.calculateTotals(computedRows)
@@ -318,8 +329,33 @@ fun SalarySheetsScreen(
                             ) {
                                 Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("PF/ESI/PTRC", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("Statutory Rules", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
+                        }
+
+                        // Compact contractor tools row (Kharchi, Challan, Net Profit)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenAdvances,
+                                label = { Text("Kharchi", maxLines = 1) },
+                                modifier = Modifier.weight(1f).testTag("sheets_open_advances_chip")
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenChallan,
+                                label = { Text("Challan", maxLines = 1) },
+                                modifier = Modifier.weight(1f).testTag("sheets_open_challan_chip")
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = onOpenProfit,
+                                label = { Text("Site Profit", maxLines = 1) },
+                                modifier = Modifier.weight(1f).testTag("sheets_open_profit_chip")
+                            )
                         }
 
                         if (pendingPullCount > 0) {
@@ -343,9 +379,10 @@ fun SalarySheetsScreen(
 
                         // Active Deduction Rule Summary
                         val ruleHint = buildList {
-                            if (activeConfig.pfEnabled) add("PF ${PayrollFormatters.formatNumber(activeConfig.pfPercent)}%")
+                            if (activeConfig.pfEnabled) add("PF ${PayrollFormatters.formatNumber(activeConfig.pfPercent)}%/${PayrollFormatters.formatNumber(activeConfig.pfEmployerPercent)}% (cap ₹${(activeConfig.pfWageCap / 1000).toInt()}k)")
                             if (activeConfig.esicEnabled) add("ESIC ${PayrollFormatters.formatNumber(activeConfig.esicPercent)}%")
-                            if (activeConfig.ptrcEnabled) add("PTRC ${activeConfig.ptrcMode}")
+                            if (activeConfig.ptrcEnabled) add("PTRC MH")
+                            if (activeConfig.mlwfEnabled) add(if (PayrollCalculator.isMlwfMonth(selectedMonth)) "MLWF ₹${activeConfig.mlwfEmployeeAmount.toInt()}" else "MLWF Jun/Dec")
                             if (serviceChargePctDraft > 0.0) add("Svc ${PayrollFormatters.formatNumber(serviceChargePctDraft)}%")
                         }.joinToString(" • ").ifEmpty { "No statutory deductions enabled on ${sheetType.shortLabel}" }
                         Text(
@@ -803,7 +840,13 @@ private fun AttendanceSalaryCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "PF ${row.pfDeduction.toInt()} • ESI ${row.esicDeduction.toInt()} • PT ${row.ptrcDeduction.toInt()}",
+                    text = buildList {
+                        add("PF ${row.pfDeduction.toInt()}")
+                        add("ESI ${row.esicDeduction.toInt()}")
+                        add("PT ${row.ptrcDeduction.toInt()}")
+                        if (row.mlwfDeduction > 0.0) add("LW ${row.mlwfDeduction.toInt()}")
+                        if (row.advanceDeduction > 0.0) add("Adv ${row.advanceDeduction.toInt()}")
+                    }.joinToString(" • "),
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     color = MaterialTheme.colorScheme.error
                 )

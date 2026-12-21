@@ -2,17 +2,22 @@ package com.example.data.firestore
 
 import android.content.Context
 import com.example.R
+import com.example.data.model.AdvanceEntry
+import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeDoc
+import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
+import com.example.data.model.SiteExpense
 import com.example.util.EcrParser
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
@@ -270,10 +275,13 @@ class CrewBookRepository(
                 "sheetType" to config.sheetTypeEnum.name,
                 "pfEnabled" to config.pfEnabled,
                 "pfPercent" to config.pfPercent.coerceIn(0.0, 100.0),
+                "pfEmployerPercent" to config.pfEmployerPercent.coerceIn(0.0, 100.0),
                 "pfWageCap" to config.pfWageCap.coerceAtLeast(0.0),
                 "esicEnabled" to config.esicEnabled,
                 "esicPercent" to config.esicPercent.coerceIn(0.0, 100.0),
+                "esicEmployerPercent" to config.esicEmployerPercent.coerceIn(0.0, 100.0),
                 "esicWageCap" to config.esicWageCap.coerceAtLeast(0.0),
+                "esicDailyExemptWage" to config.esicDailyExemptWage.coerceAtLeast(0.0),
                 "ptrcEnabled" to config.ptrcEnabled,
                 "ptrcMode" to if (config.ptrcMode.equals("FIXED", ignoreCase = true)) "FIXED" else "SLAB",
                 "ptrcFixedAmount" to config.ptrcFixedAmount.coerceAtLeast(0.0),
@@ -281,6 +289,11 @@ class CrewBookRepository(
                 "ptrcSlabMid" to config.ptrcSlabMid.coerceAtLeast(0.0),
                 "ptrcSlabMidAmt" to config.ptrcSlabMidAmt.coerceAtLeast(0.0),
                 "ptrcSlabHighAmt" to config.ptrcSlabHighAmt.coerceAtLeast(0.0),
+                "ptrcFebAmount" to config.ptrcFebAmount.coerceAtLeast(0.0),
+                "ptrcFemaleExemption" to config.ptrcFemaleExemption.coerceAtLeast(0.0),
+                "mlwfEnabled" to config.mlwfEnabled,
+                "mlwfEmployeeAmount" to config.mlwfEmployeeAmount.coerceAtLeast(0.0),
+                "mlwfEmployerAmount" to config.mlwfEmployerAmount.coerceAtLeast(0.0),
                 "hoursPerDay" to config.hoursPerDay.coerceIn(1.0, 24.0),
                 "otMultiplier" to config.otMultiplier.coerceIn(0.1, 10.0),
                 "serviceChargePercent" to config.serviceChargePercent.coerceIn(0.0, 100.0),
@@ -447,12 +460,15 @@ class CrewBookRepository(
                 "pfApplicable" to employee.pfApplicable,
                 "esicApplicable" to employee.esicApplicable,
                 "ptrcApplicable" to employee.ptrcApplicable,
+                "mlwfApplicable" to employee.mlwfApplicable,
                 "actualPfPctOverride" to employee.actualPfPctOverride,
                 "actualEsicPctOverride" to employee.actualEsicPctOverride,
                 "actualPtrcOverride" to employee.actualPtrcOverride,
+                "actualMlwfOverride" to employee.actualMlwfOverride,
                 "compPfPctOverride" to employee.compPfPctOverride,
                 "compEsicPctOverride" to employee.compEsicPctOverride,
                 "compPtrcOverride" to employee.compPtrcOverride,
+                "compMlwfOverride" to employee.compMlwfOverride,
                 "photoBase64" to employee.photoBase64,
                 "notes" to employee.notes.trim().take(500),
                 "isPinned" to employee.isPinned,
@@ -915,7 +931,12 @@ class CrewBookRepository(
         "pfDeduction" to slip.pfDeduction.coerceIn(0.0, 10_000_000.0),
         "esiDeduction" to slip.esiDeduction.coerceIn(0.0, 10_000_000.0),
         "ptrcDeduction" to slip.ptrcDeduction.coerceIn(0.0, 100_000.0),
+        "mlwfDeduction" to slip.mlwfDeduction.coerceIn(0.0, 100_000.0),
+        "employerPf" to slip.employerPf.coerceIn(0.0, 10_000_000.0),
+        "employerEsic" to slip.employerEsic.coerceIn(0.0, 10_000_000.0),
+        "employerMlwf" to slip.employerMlwf.coerceIn(0.0, 100_000.0),
         "advanceDeduction" to slip.advanceDeduction.coerceIn(0.0, 10_000_000.0),
+        "carryForwardAdvance" to slip.carryForwardAdvance.coerceIn(0.0, 10_000_000.0),
         "otherDeductions" to slip.otherDeductions.coerceIn(0.0, 10_000_000.0),
         "grossEarnings" to slip.grossEarnings.coerceIn(0.0, 50_000_000.0),
         "totalDeductions" to slip.totalDeductions.coerceIn(0.0, 50_000_000.0),
@@ -923,6 +944,7 @@ class CrewBookRepository(
         "paymentStatus" to status,
         "paymentMode" to slip.paymentMode.trim().take(30),
         "paymentDate" to slip.paymentDate.trim().take(20),
+        "languageCode" to slip.languageCode.trim().uppercase(Locale.US).take(5).ifBlank { "EN" },
         "remarks" to slip.remarks.trim().take(300),
         "updatedAt" to FieldValue.serverTimestamp()
     )
@@ -993,6 +1015,197 @@ class CrewBookRepository(
             db.collection("users").document(uid)
                 .collection("salary_slips").document(slipId)
                 .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Advance / Kharchi Ledger ----
+
+    fun observeAdvances(userId: String): Flow<List<AdvanceEntry>> =
+        db.collection("users").document(userId).collection("advances")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(AdvanceEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(compareByDescending<AdvanceEntry> { it.entryDate }.thenBy { it.employeeName })
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/advances", userId)
+                throw error
+            }
+
+    suspend fun saveAdvanceEntry(userId: String, entry: AdvanceEntry): Result<AdvanceEntry> {
+        val isCreate = entry.id.isBlank()
+        var docPath = "users/$userId/advances"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(entry.employeeId.isNotBlank()) { "Please select an employee." }
+            require(entry.amount in 0.01..10_000_000.0) { "Amount must be greater than zero." }
+            val col = db.collection("users").document(uid).collection("advances")
+            val docRef = if (isCreate) col.document() else col.document(entry.id)
+            docPath = docRef.path
+            val safeType = AdvanceType.fromRaw(entry.type).name
+            val fields = mapOf(
+                "employeeId" to entry.employeeId.trim().take(128),
+                "employeeName" to entry.employeeName.trim().take(100),
+                "firmId" to entry.firmId.trim().take(128),
+                "siteLocation" to entry.siteLocation.trim().take(120),
+                "monthYear" to entry.monthYear.trim().take(20),
+                "entryDate" to entry.entryDate.trim().take(20),
+                "type" to safeType,
+                "amount" to entry.amount,
+                "paymentMode" to entry.paymentMode.trim().take(30).ifBlank { "Cash" },
+                "sourceSlipId" to entry.sourceSlipId.trim().take(128),
+                "note" to entry.note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(entry.copy(id = docRef.id, userId = uid, type = safeType))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAdvanceEntry(userId: String, advanceId: String): Result<Unit> {
+        val docPath = "users/$userId/advances/$advanceId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("advances").document(advanceId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Site Expenses (for true Net Profit tracking) ----
+
+    fun observeSiteExpenses(userId: String): Flow<List<SiteExpense>> =
+        db.collection("users").document(userId).collection("site_expenses")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(SiteExpense::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedByDescending { it.expenseDate }
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/site_expenses", userId)
+                throw error
+            }
+
+    suspend fun saveSiteExpense(userId: String, expense: SiteExpense): Result<Unit> {
+        val isCreate = expense.id.isBlank()
+        var docPath = "users/$userId/site_expenses"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(expense.amount in 0.01..100_000_000.0) { "Amount must be greater than zero." }
+            val col = db.collection("users").document(uid).collection("site_expenses")
+            val docRef = if (isCreate) col.document() else col.document(expense.id)
+            docPath = docRef.path
+            val fields = mapOf(
+                "firmId" to expense.firmId.trim().take(128).ifBlank { DefaultFirms.UTILITY_ID },
+                "siteLocation" to expense.siteLocation.trim().take(120),
+                "monthYear" to expense.monthYear.trim().take(20),
+                "expenseDate" to expense.expenseDate.trim().take(20),
+                "category" to expense.category.trim().take(40).ifBlank { "Misc" },
+                "amount" to expense.amount,
+                "note" to expense.note.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSiteExpense(userId: String, expenseId: String): Result<Unit> {
+        val docPath = "users/$userId/site_expenses/$expenseId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("site_expenses").document(expenseId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Worker Document Vault (Aadhaar, PAN, Bank Passbook) ----
+
+    fun observeEmployeeDocs(userId: String): Flow<List<EmployeeDoc>> =
+        db.collection("users").document(userId).collection("employee_docs")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(EmployeeDoc::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/employee_docs", userId)
+                throw error
+            }
+
+    suspend fun saveEmployeeDoc(
+        userId: String,
+        employeeId: String,
+        docType: EmployeeDocType,
+        imageBase64: String,
+        note: String = ""
+    ): Result<Unit> {
+        val docId = EmployeeDoc.docIdFor(employeeId, docType)
+        val docPath = "users/$userId/employee_docs/$docId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(imageBase64.length <= 250_000) { "Document image is too large. Please try another photo." }
+            val ref = db.collection("users").document(uid).collection("employee_docs").document(docId)
+            val existing = ref.get().await()
+            val fields = mapOf(
+                "employeeId" to employeeId.trim().take(128),
+                "docType" to docType.name,
+                "imageBase64" to imageBase64,
+                "note" to note.trim().take(200),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                ref.update(fields).await()
+            } else {
+                ref.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEmployeeDoc(userId: String, employeeId: String, docType: EmployeeDocType): Result<Unit> {
+        val docId = EmployeeDoc.docIdFor(employeeId, docType)
+        val docPath = "users/$userId/employee_docs/$docId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("employee_docs").document(docId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

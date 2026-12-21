@@ -77,11 +77,14 @@ fun DeductionConfigScreen(
 
     var pfEnabled by remember(existingConfig) { mutableStateOf(existingConfig.pfEnabled) }
     var pfPercent by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.pfPercent)) }
+    var pfEmployerPercent by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.pfEmployerPercent)) }
     var pfCap by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.pfWageCap)) }
 
     var esicEnabled by remember(existingConfig) { mutableStateOf(existingConfig.esicEnabled) }
     var esicPercent by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.esicPercent)) }
+    var esicEmployerPercent by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.esicEmployerPercent)) }
     var esicCap by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.esicWageCap)) }
+    var esicDailyExempt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.esicDailyExemptWage)) }
 
     var ptrcEnabled by remember(existingConfig) { mutableStateOf(existingConfig.ptrcEnabled) }
     var ptrcMode by remember(existingConfig) { mutableStateOf(existingConfig.ptrcMode.ifBlank { "SLAB" }) }
@@ -90,6 +93,12 @@ fun DeductionConfigScreen(
     var ptrcMid by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.ptrcSlabMid)) }
     var ptrcMidAmt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.ptrcSlabMidAmt)) }
     var ptrcHighAmt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.ptrcSlabHighAmt)) }
+    var ptrcFebAmt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.ptrcFebAmount)) }
+    var ptrcFemaleExemption by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.ptrcFemaleExemption)) }
+
+    var mlwfEnabled by remember(existingConfig) { mutableStateOf(existingConfig.mlwfEnabled) }
+    var mlwfEmpAmt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.mlwfEmployeeAmount)) }
+    var mlwfErAmt by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.mlwfEmployerAmount)) }
 
     var hoursPerDay by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.hoursPerDay)) }
     var otMultiplier by remember(existingConfig) { mutableStateOf(PayrollFormatters.formatNumber(existingConfig.otMultiplier)) }
@@ -98,7 +107,7 @@ fun DeductionConfigScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PF, ESIC & PTRC Rules", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("PF, ESIC, PTRC & MLWF", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("deductions_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -157,9 +166,9 @@ fun DeductionConfigScreen(
                     }
                     Text(
                         text = if (selectedSheetType == SalarySheetType.ACTUAL) {
-                            "Rules for Actual Labour Payment sheets only. Does not affect Compliance."
+                            "Auto-deduction rules for Actual Labour Payment sheets (defaults to 2026 MH rules; customize freely)."
                         } else {
-                            "Rules for Compliance Salary Sheets (statutory PF/ESIC/PTRC)."
+                            "Statutory rules for Compliance Salary Sheets (2026 EPFO ₹25k, ESIC, MH PTRC & MLWF)."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -181,17 +190,26 @@ fun DeductionConfigScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Provident Fund (PF)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Calculated on earned basic wages up to wage cap (0 = no cap).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Provident Fund (EPFO 2026)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("12% emp + 12% employer up to ₹25,000 wage ceiling (max ₹3,000 each; 0 = no cap).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = pfEnabled, onCheckedChange = { pfEnabled = it })
                     }
                     if (pfEnabled) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = pfPercent,
                                 onValueChange = { pfPercent = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("PF %") },
+                                label = { Text("Emp %") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = pfEmployerPercent,
+                                onValueChange = { pfEmployerPercent = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Er %") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(14.dp),
@@ -200,12 +218,12 @@ fun DeductionConfigScreen(
                             OutlinedTextField(
                                 value = pfCap,
                                 onValueChange = { pfCap = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("Wage Cap (₹)") },
-                                placeholder = { Text("15000") },
+                                label = { Text("Cap (₹)") },
+                                placeholder = { Text("25000") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1.2f)
                             )
                         }
                     }
@@ -226,27 +244,48 @@ fun DeductionConfigScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("ESIC Deduction", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                            Text("Applied on gross pay when gross ≤ eligibility ceiling (0 = always).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("ESIC Contribution", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("0.75% emp + 3.25% employer up to ₹21,000 gross. Daily wage ≤ ₹176 exempts employee share.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(checked = esicEnabled, onCheckedChange = { esicEnabled = it })
                     }
                     if (esicEnabled) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = esicPercent,
                                 onValueChange = { esicPercent = it.filter { c -> c.isDigit() || c == '.' } },
-                                label = { Text("ESIC %") },
+                                label = { Text("Emp %") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
+                                value = esicEmployerPercent,
+                                onValueChange = { esicEmployerPercent = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Er %") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
                                 value = esicCap,
                                 onValueChange = { esicCap = it.filter { c -> c.isDigit() || c == '.' } },
                                 label = { Text("Ceiling (₹)") },
                                 placeholder = { Text("21000") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = esicDailyExempt,
+                                onValueChange = { esicDailyExempt = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Daily Exempt (₹)") },
+                                placeholder = { Text("176") },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 shape = RoundedCornerShape(14.dp),
@@ -340,6 +379,74 @@ fun DeductionConfigScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                             }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                OutlinedTextField(
+                                    value = ptrcFebAmt,
+                                    onValueChange = { ptrcFebAmt = it.filter { c -> c.isDigit() || c == '.' } },
+                                    label = { Text("Feb Slab (₹)") },
+                                    placeholder = { Text("300") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                OutlinedTextField(
+                                    value = ptrcFemaleExemption,
+                                    onValueChange = { ptrcFemaleExemption = it.filter { c -> c.isDigit() || c == '.' } },
+                                    label = { Text("Female Exempt ≤₹") },
+                                    placeholder = { Text("25000") },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // MLWF Card (Maharashtra Labour Welfare Fund — June & December only)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Maharashtra MLWF", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("Auto-applied in June & December only (₹25 emp + ₹75 employer; ₹0 in other months).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = mlwfEnabled, onCheckedChange = { mlwfEnabled = it })
+                    }
+                    if (mlwfEnabled) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = mlwfEmpAmt,
+                                onValueChange = { mlwfEmpAmt = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Employee (₹)") },
+                                placeholder = { Text("25") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedTextField(
+                                value = mlwfErAmt,
+                                onValueChange = { mlwfErAmt = it.filter { c -> c.isDigit() || c == '.' } },
+                                label = { Text("Employer (₹)") },
+                                placeholder = { Text("75") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -401,10 +508,13 @@ fun DeductionConfigScreen(
                         sheetType = selectedSheetType.name,
                         pfEnabled = pfEnabled,
                         pfPercent = pfPercent.toDoubleOrNull() ?: 12.0,
-                        pfWageCap = pfCap.toDoubleOrNull() ?: 0.0,
+                        pfEmployerPercent = pfEmployerPercent.toDoubleOrNull() ?: 12.0,
+                        pfWageCap = pfCap.toDoubleOrNull() ?: 25000.0,
                         esicEnabled = esicEnabled,
                         esicPercent = esicPercent.toDoubleOrNull() ?: 0.75,
-                        esicWageCap = esicCap.toDoubleOrNull() ?: 0.0,
+                        esicEmployerPercent = esicEmployerPercent.toDoubleOrNull() ?: 3.25,
+                        esicWageCap = esicCap.toDoubleOrNull() ?: 21000.0,
+                        esicDailyExemptWage = esicDailyExempt.toDoubleOrNull() ?: 176.0,
                         ptrcEnabled = ptrcEnabled,
                         ptrcMode = ptrcMode,
                         ptrcFixedAmount = ptrcFixed.toDoubleOrNull() ?: 200.0,
@@ -412,6 +522,11 @@ fun DeductionConfigScreen(
                         ptrcSlabMid = ptrcMid.toDoubleOrNull() ?: 10000.0,
                         ptrcSlabMidAmt = ptrcMidAmt.toDoubleOrNull() ?: 175.0,
                         ptrcSlabHighAmt = ptrcHighAmt.toDoubleOrNull() ?: 200.0,
+                        ptrcFebAmount = ptrcFebAmt.toDoubleOrNull() ?: 300.0,
+                        ptrcFemaleExemption = ptrcFemaleExemption.toDoubleOrNull() ?: 25000.0,
+                        mlwfEnabled = mlwfEnabled,
+                        mlwfEmployeeAmount = mlwfEmpAmt.toDoubleOrNull() ?: 25.0,
+                        mlwfEmployerAmount = mlwfErAmt.toDoubleOrNull() ?: 75.0,
                         hoursPerDay = hoursPerDay.toDoubleOrNull() ?: 8.0,
                         otMultiplier = otMultiplier.toDoubleOrNull() ?: 1.0,
                         serviceChargePercent = (serviceChargePercent.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 100.0)

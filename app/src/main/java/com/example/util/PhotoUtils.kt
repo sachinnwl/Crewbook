@@ -64,6 +64,48 @@ object PhotoUtils {
             }
         }
 
+    suspend fun encodeUriToDocumentBase64(context: Context, uri: Uri): Result<String> =
+        withContext(Dispatchers.IO) {
+            try {
+                val maxDim = 920
+                val maxBytes = 150_000
+                val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, boundsOpts)
+                }
+                val sampleSize = calculateInSampleSize(boundsOpts.outWidth, boundsOpts.outHeight, maxDim)
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val rawBitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return@withContext Result.failure(IllegalStateException("Unable to read selected document."))
+
+                val longest = maxOf(rawBitmap.width, rawBitmap.height).coerceAtLeast(1)
+                val scaled = if (longest > maxDim) {
+                    val ratio = maxDim.toFloat() / longest.toFloat()
+                    val matrix = Matrix().apply { postScale(ratio, ratio) }
+                    Bitmap.createBitmap(rawBitmap, 0, 0, rawBitmap.width, rawBitmap.height, matrix, true)
+                } else {
+                    rawBitmap
+                }
+
+                var quality = 80
+                var bytes: ByteArray
+                do {
+                    val out = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                    bytes = out.toByteArray()
+                    quality -= 10
+                } while (bytes.size > maxBytes && quality >= 30)
+
+                if (rawBitmap != scaled && !rawBitmap.isRecycled) rawBitmap.recycle()
+                if (!scaled.isRecycled) scaled.recycle()
+
+                Result.success(Base64.encodeToString(bytes, Base64.NO_WRAP))
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+
     fun decodeBase64ToImageBitmap(base64: String): ImageBitmap? {
         if (base64.isBlank()) return null
         return try {

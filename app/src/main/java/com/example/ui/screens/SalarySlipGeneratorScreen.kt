@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.AdvanceEntry
 import com.example.data.model.DeductionConfig
 import com.example.data.model.Employee
 import com.example.data.model.PaymentStatus
@@ -66,6 +67,8 @@ import com.example.ui.components.DatePickerField
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SteelEmerald
 import com.example.ui.viewmodel.PdfAction
+import com.example.util.PayrollCalculator
+import com.example.util.SlipLanguage
 import java.util.Calendar
 import java.util.Locale
 import kotlin.math.roundToLong
@@ -76,6 +79,7 @@ fun SalarySlipGeneratorScreen(
     employees: List<Employee>,
     preselectedEmployeeId: String?,
     deductionConfigs: List<DeductionConfig> = emptyList(),
+    advances: List<AdvanceEntry> = emptyList(),
     isSaving: Boolean,
     onBack: () -> Unit,
     onAddEmployeeFirst: () -> Unit,
@@ -88,6 +92,7 @@ fun SalarySlipGeneratorScreen(
         )
     }
     var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
+    var slipLanguage by remember { mutableStateOf(SlipLanguage.ENGLISH) }
     var employeeMenuExpanded by remember { mutableStateOf(false) }
     var monthMenuExpanded by remember { mutableStateOf(false) }
     var selectedMonthPair by remember { mutableStateOf(monthOptions.first()) }
@@ -158,10 +163,12 @@ fun SalarySlipGeneratorScreen(
     var basicOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
     var otPayOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
 
-    var pfDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
-    var esiDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
-    var ptrcDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
-    var advanceDeduction by remember { mutableStateOf("") }
+    // Manual override toggles for statutory deductions (null = live auto-calculate 2026 rules)
+    var pfOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
+    var esiOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
+    var ptrcOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
+    var mlwfOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
+    var advanceOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
     var otherDeductions by remember { mutableStateOf("") }
 
     var paymentStatus by remember { mutableStateOf(PaymentStatus.PAID) }
@@ -196,49 +203,43 @@ fun SalarySlipGeneratorScreen(
     val otherEarnVal = otherEarnings.toDoubleOrNull() ?: 0.0
     val grossEarnings = earnedBasic + earnedHra + earnedConv + otPayVal + bonusVal + otherEarnVal
 
-    val pfVal = pfDeduction.toDoubleOrNull() ?: 0.0
-    val esiVal = esiDeduction.toDoubleOrNull() ?: 0.0
-    val ptrcVal = ptrcDeduction.toDoubleOrNull() ?: 0.0
-    val advVal = advanceDeduction.toDoubleOrNull() ?: 0.0
-    val otherDedVal = otherDeductions.toDoubleOrNull() ?: 0.0
-    val totalDeductions = pfVal + esiVal + ptrcVal + advVal + otherDedVal
-    val netPay = grossEarnings - totalDeductions
-
-    // Helper: compute statutory defaults for Compliance sheet on tap
-    fun autoFillStatutory() {
-        val emp = selectedEmployee ?: return
-        val baseForPf = if (activeConfig.pfWageCap > 0.0) minOf(earnedBasic, activeConfig.pfWageCap) else earnedBasic
-        val pfPct = if (sheetType == SalarySheetType.COMPLIANCE && emp.compPfPctOverride >= 0.0) {
-            emp.compPfPctOverride
-        } else if (sheetType == SalarySheetType.ACTUAL && emp.actualPfPctOverride >= 0.0) {
-            emp.actualPfPctOverride
-        } else activeConfig.pfPercent
-        val pfAmt = if (activeConfig.pfEnabled && emp.pfApplicable) (baseForPf * pfPct / 100.0).roundToLong().toDouble() else 0.0
-
-        val esicPct = if (sheetType == SalarySheetType.COMPLIANCE && emp.compEsicPctOverride >= 0.0) {
-            emp.compEsicPctOverride
-        } else if (sheetType == SalarySheetType.ACTUAL && emp.actualEsicPctOverride >= 0.0) {
-            emp.actualEsicPctOverride
-        } else activeConfig.esicPercent
-        val esicCap = activeConfig.esicWageCap
-        val esiEligible = activeConfig.esicEnabled && emp.esicApplicable && (esicCap <= 0.0 || grossEarnings <= esicCap)
-        val esiAmt = if (esiEligible) Math.ceil(grossEarnings * esicPct / 100.0) else 0.0
-
-        val ptrcAmt = if (activeConfig.ptrcEnabled && emp.ptrcApplicable) {
-            val override = if (sheetType == SalarySheetType.COMPLIANCE) emp.compPtrcOverride else emp.actualPtrcOverride
-            when {
-                override >= 0.0 -> override
-                activeConfig.ptrcMode == "FIXED" -> activeConfig.ptrcFixedAmount
-                grossEarnings <= activeConfig.ptrcSlabLow -> 0.0
-                grossEarnings <= activeConfig.ptrcSlabMid -> activeConfig.ptrcSlabMidAmt
-                else -> activeConfig.ptrcSlabHighAmt
-            }
-        } else 0.0
-
-        pfDeduction = if (pfAmt > 0.0) pfAmt.roundToLong().toString() else ""
-        esiDeduction = if (esiAmt > 0.0) esiAmt.roundToLong().toString() else ""
-        ptrcDeduction = if (ptrcAmt > 0.0) ptrcAmt.roundToLong().toString() else ""
+    // Live 2026 Indian & Maharashtra statutory auto-calculation (BOTH Actual & Compliance sheets)
+    val autoStatutory = remember(
+        selectedEmployee, activeConfig, sheetType, selectedMonthPair.first,
+        earnedBasic, grossEarnings, dailyRateVal
+    ) {
+        val emp = selectedEmployee
+        if (emp == null) com.example.util.StatutoryBreakdown()
+        else PayrollCalculator.calculateStatutory(
+            employee = emp,
+            config = activeConfig,
+            sheetType = sheetType,
+            monthYear = selectedMonthPair.first,
+            earnedBasicWages = earnedBasic,
+            grossPay = grossEarnings,
+            effectiveDailyRate = dailyRateVal
+        )
     }
+
+    val pfVal = pfOverride?.toDoubleOrNull() ?: autoStatutory.pfEmployee
+    val esiVal = esiOverride?.toDoubleOrNull() ?: autoStatutory.esicEmployee
+    val ptrcVal = ptrcOverride?.toDoubleOrNull() ?: autoStatutory.ptrcEmployee
+    val mlwfVal = mlwfOverride?.toDoubleOrNull() ?: autoStatutory.mlwfEmployee
+    val hasCustomStatutory = pfOverride != null || esiOverride != null || ptrcOverride != null || mlwfOverride != null
+
+    val pendingAdvanceBalance = remember(selectedEmployee?.id, advances) {
+        val empId = selectedEmployee?.id.orEmpty()
+        PayrollCalculator.advanceBalanceFor(empId, advances)
+    }
+    val autoAdvanceRecovery = remember(pendingAdvanceBalance, grossEarnings, pfVal, esiVal, ptrcVal, mlwfVal) {
+        val available = (grossEarnings - (pfVal + esiVal + ptrcVal + mlwfVal)).coerceAtLeast(0.0)
+        minOf(pendingAdvanceBalance, available)
+    }
+    val advVal = advanceOverride?.toDoubleOrNull() ?: autoAdvanceRecovery
+    val carryForwardVal = (pendingAdvanceBalance - advVal).coerceAtLeast(0.0)
+    val otherDedVal = otherDeductions.toDoubleOrNull() ?: 0.0
+    val totalDeductions = pfVal + esiVal + ptrcVal + mlwfVal + advVal + otherDedVal
+    val netPay = grossEarnings - totalDeductions
 
     fun buildSlip(): SalarySlip? {
         val emp = selectedEmployee
@@ -276,7 +277,12 @@ fun SalarySlipGeneratorScreen(
             pfDeduction = pfVal,
             esiDeduction = esiVal,
             ptrcDeduction = ptrcVal,
+            mlwfDeduction = mlwfVal,
+            employerPf = autoStatutory.pfEmployer,
+            employerEsic = autoStatutory.esicEmployer,
+            employerMlwf = autoStatutory.mlwfEmployer,
             advanceDeduction = advVal,
+            carryForwardAdvance = carryForwardVal,
             otherDeductions = otherDedVal,
             grossEarnings = grossEarnings,
             totalDeductions = totalDeductions,
@@ -284,6 +290,7 @@ fun SalarySlipGeneratorScreen(
             paymentStatus = paymentStatus.name,
             paymentMode = paymentMode,
             paymentDate = paymentDate,
+            languageCode = slipLanguage.code,
             remarks = remarks.trim()
         )
     }
@@ -513,6 +520,24 @@ fun SalarySlipGeneratorScreen(
                         )
                     }
                 }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Slip Language:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    SlipLanguage.entries.forEach { lang ->
+                        FilterChip(
+                            selected = slipLanguage == lang,
+                            onClick = { slipLanguage = lang },
+                            label = { Text(lang.label, maxLines = 1) },
+                            modifier = Modifier.testTag("slip_lang_${lang.code.lowercase()}")
+                        )
+                    }
+                }
             }
 
             // Attendance & Overtime — EXACTLY TWO boxes + Flip Switch (OT Hours default)
@@ -635,35 +660,82 @@ fun SalarySlipGeneratorScreen(
                 }
             }
 
-            // Deductions
-            GeneratorCard("Deductions (INR)") {
+            // Deductions — 2026 auto-rules applied by default on both Actual & Compliance
+            GeneratorCard("Statutory & Advance Deductions (INR)") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Leave blank or tap auto-fill for PF / ESIC / PTRC.",
+                        text = if (hasCustomStatutory) {
+                            "Custom override active — tap Reset Auto to reapply 2026 rules."
+                        } else {
+                            buildList {
+                                add("Auto 2026 rules")
+                                if (autoStatutory.isFebruaryPtrc) add("Feb PTRC ₹300")
+                                if (autoStatutory.isMlwfCycle) add("MLWF cycle")
+                                if (autoStatutory.esicExemptLowWage) add("ESIC ≤₹176 exempt")
+                            }.joinToString(" • ")
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (hasCustomStatutory) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedButton(
-                        onClick = { autoFillStatutory() },
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.testTag("slip_autofill_deductions_button")
-                    ) {
-                        Text("Auto PF/ESI", maxLines = 1)
+                    if (hasCustomStatutory) {
+                        OutlinedButton(
+                            onClick = {
+                                pfOverride = null
+                                esiOverride = null
+                                ptrcOverride = null
+                                mlwfOverride = null
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.testTag("slip_autofill_deductions_button")
+                        ) {
+                            Text("Reset Auto", maxLines = 1)
+                        }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("PF", pfDeduction, { pfDeduction = it }, Modifier.weight(1f))
-                    NumberField("ESIC", esiDeduction, { esiDeduction = it }, Modifier.weight(1f))
-                    NumberField("PTRC", ptrcDeduction, { ptrcDeduction = it }, Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField("PF (Auto)", pfOverride ?: formatCompactDecimal(autoStatutory.pfEmployee), { pfOverride = it }, Modifier.weight(1f))
+                    NumberField("ESIC (Auto)", esiOverride ?: formatCompactDecimal(autoStatutory.esicEmployee), { esiOverride = it }, Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("Advance Recovery", advanceDeduction, { advanceDeduction = it }, Modifier.weight(1f))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField("PTRC (Auto)", ptrcOverride ?: formatCompactDecimal(autoStatutory.ptrcEmployee), { ptrcOverride = it }, Modifier.weight(1f))
+                    NumberField("MLWF (Jun/Dec)", mlwfOverride ?: formatCompactDecimal(autoStatutory.mlwfEmployee), { mlwfOverride = it }, Modifier.weight(1f))
+                }
+                if (autoStatutory.totalEmployerStatutory > 0.0) {
+                    Text(
+                        text = "Employer share (not deducted from worker): PF ₹${autoStatutory.pfEmployer.roundToLong()} • ESIC ₹${autoStatutory.esicEmployer.roundToLong()} • MLWF ₹${autoStatutory.mlwfEmployer.roundToLong()}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NumberField(
+                        label = "Advance Recovery",
+                        value = advanceOverride ?: formatCompactDecimal(autoAdvanceRecovery),
+                        onValueChange = { advanceOverride = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_advance_input")
+                    )
                     NumberField("Other Ded.", otherDeductions, { otherDeductions = it }, Modifier.weight(1f))
+                }
+                if (pendingAdvanceBalance > 0.0 || carryForwardVal > 0.0) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Kharchi ledger balance: ${PayrollFormatters.formatInr(pendingAdvanceBalance)}  •  Carry-forward: ${PayrollFormatters.formatInr(carryForwardVal)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
                 }
             }
 

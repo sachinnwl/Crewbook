@@ -64,8 +64,26 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.core.content.FileProvider
+import android.util.Base64
+import java.io.File
+import com.example.data.model.AdvanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeDoc
+import com.example.data.model.EmployeeDocType
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
 import com.example.ui.components.EmployeeAvatar
@@ -77,6 +95,8 @@ import com.example.ui.components.PaymentStatusPill
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.EmployeeShareExporter
+import com.example.util.PayrollCalculator
+import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -85,10 +105,15 @@ fun EmployeeDetailScreen(
     employee: Employee?,
     firms: List<BusinessProfile> = emptyList(),
     slips: List<SalarySlip>,
+    advances: List<AdvanceEntry> = emptyList(),
+    employeeDocs: List<EmployeeDoc> = emptyList(),
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onTogglePin: (Employee) -> Unit = {},
     onGenerateSlip: () -> Unit,
+    onOpenAdvances: () -> Unit = {},
+    onSaveDoc: (EmployeeDocType, String) -> Unit = { _, _ -> },
+    onDeleteDoc: (EmployeeDocType) -> Unit = {},
     onShareSlip: (SalarySlip) -> Unit,
     onPreviewSlip: (SalarySlip) -> Unit
 ) {
@@ -97,6 +122,32 @@ fun EmployeeDetailScreen(
     var showFullAadhaar by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(0) } // 0 = Overview, 1 = Pay & Bank, 2 = PF & Docs
+    var pendingDocType by remember { mutableStateOf<EmployeeDocType?>(null) }
+    var previewDoc by remember { mutableStateOf<EmployeeDoc?>(null) }
+
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val type = pendingDocType
+        pendingDocType = null
+        if (uri != null && type != null) {
+            scope.launch {
+                val res = PhotoUtils.encodeUriToDocumentBase64(context, uri)
+                res.onSuccess { encoded ->
+                    onSaveDoc(type, encoded)
+                }.onFailure { err ->
+                    Toast.makeText(context, err.message ?: "Could not load document photo", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    val pendingAdvanceBalance = remember(employee?.id, advances) {
+        if (employee == null) 0.0 else PayrollCalculator.advanceBalanceFor(employee.id, advances)
+    }
+    val docsByType = remember(employeeDocs) {
+        employeeDocs.associateBy { it.docTypeEnum }
+    }
 
     fun copyToClipboard(label: String, text: String) {
         if (text.isBlank()) return
@@ -490,6 +541,47 @@ fun EmployeeDetailScreen(
                         }
                     }
 
+                    // Live Advance / Kharchi Balance Card
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Payments,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Advance / Kharchi Balance",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Text(
+                                        text = PayrollFormatters.formatInr(pendingAdvanceBalance),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenAdvances,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.testTag("detail_log_advance_button")
+                                ) {
+                                    Text("Log / Ledger", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
                     if (employee.totalPackageMonthly > 0.0) {
                         item {
                             DetailSectionCard(title = "Monthly Salary Template") {
@@ -645,9 +737,109 @@ fun EmployeeDetailScreen(
                                 value = listOfNotNull(
                                     if (employee.pfApplicable) "PF ✓" else "PF Off",
                                     if (employee.esicApplicable) "ESI ✓" else "ESI Off",
-                                    if (employee.ptrcApplicable) "PTRC ✓" else "PTRC Off"
+                                    if (employee.ptrcApplicable) "PTRC ✓" else "PTRC Off",
+                                    if (employee.mlwfApplicable) "MLWF ✓" else "MLWF Off"
                                 ).joinToString("  •  ")
                             )
+                        }
+                    }
+
+                    // 3-Slot Zero-Permission Document Photo Vault
+                    item {
+                        DetailSectionCard(title = "Document Photo Vault") {
+                            Text(
+                                text = "Store Aadhaar, PAN, and Bank Passbook photos securely in the cloud.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            EmployeeDocType.entries.forEach { docType ->
+                                val existing = docsByType[docType]
+                                val thumb = remember(existing?.imageBase64) {
+                                    existing?.imageBase64?.takeIf { it.isNotBlank() }?.let {
+                                        PhotoUtils.decodeBase64ToImageBitmap(it)
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp)
+                                        .clickable {
+                                            if (existing != null) previewDoc = existing
+                                            else {
+                                                pendingDocType = docType
+                                                docPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                )
+                                            }
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        if (thumb != null) {
+                                            Image(
+                                                bitmap = thumb,
+                                                contentDescription = docType.label,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                            )
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    Icons.Rounded.AddAPhoto,
+                                                    contentDescription = "Add ${docType.label}",
+                                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(docType.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                            Text(
+                                                text = if (existing != null) "Tap to preview or share" else "Tap to attach photo",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            pendingDocType = docType
+                                            docPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
+                                        }) {
+                                            Icon(
+                                                Icons.Rounded.AddAPhoto,
+                                                contentDescription = "Upload ${docType.label}",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        if (existing != null) {
+                                            IconButton(onClick = { onDeleteDoc(docType) }) {
+                                                Icon(
+                                                    Icons.Rounded.DeleteOutline,
+                                                    contentDescription = "Delete ${docType.label}",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -728,6 +920,53 @@ fun EmployeeDetailScreen(
             firms = firms,
             title = "${employee.fullName} Details",
             onDismiss = { showShareSheet = false }
+        )
+    }
+
+    previewDoc?.let { doc ->
+        val bmp = remember(doc.imageBase64) { PhotoUtils.decodeBase64ToImageBitmap(doc.imageBase64) }
+        AlertDialog(
+            onDismissRequest = { previewDoc = null },
+            title = { Text("${doc.docTypeEnum.label}") },
+            text = {
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp,
+                        contentDescription = doc.docTypeEnum.label,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                    )
+                } else {
+                    Text("Unable to preview this document.")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    runCatching {
+                        val bytes = Base64.decode(doc.imageBase64, Base64.DEFAULT)
+                        val dir = File(context.cacheDir, "salary_slips").apply { mkdirs() }
+                        val file = File(dir, "${doc.docTypeEnum.name}_${employee?.empCode ?: "doc"}.jpg")
+                        file.writeBytes(bytes)
+                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                        val share = Intent(Intent.ACTION_SEND).apply {
+                            type = "image/jpeg"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(share, "Share ${doc.docTypeEnum.label}"))
+                    }.onFailure {
+                        Toast.makeText(context, "Could not share photo", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("Share")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { previewDoc = null }) { Text("Close") }
+            }
         )
     }
 }

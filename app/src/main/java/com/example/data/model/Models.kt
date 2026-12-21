@@ -163,10 +163,13 @@ data class DeductionConfig(
     val sheetType: String = SalarySheetType.COMPLIANCE.name,
     val pfEnabled: Boolean = true,
     val pfPercent: Double = 12.0,
-    val pfWageCap: Double = 15000.0,
+    val pfEmployerPercent: Double = 12.0,
+    val pfWageCap: Double = 25000.0,
     val esicEnabled: Boolean = true,
     val esicPercent: Double = 0.75,
+    val esicEmployerPercent: Double = 3.25,
     val esicWageCap: Double = 21000.0,
+    val esicDailyExemptWage: Double = 176.0,
     val ptrcEnabled: Boolean = true,
     val ptrcMode: String = "SLAB", // SLAB or FIXED
     val ptrcFixedAmount: Double = 200.0,
@@ -174,6 +177,11 @@ data class DeductionConfig(
     val ptrcSlabMid: Double = 10000.0,
     val ptrcSlabMidAmt: Double = 175.0,
     val ptrcSlabHighAmt: Double = 200.0,
+    val ptrcFebAmount: Double = 300.0,
+    val ptrcFemaleExemption: Double = 25000.0,
+    val mlwfEnabled: Boolean = true,
+    val mlwfEmployeeAmount: Double = 25.0,
+    val mlwfEmployerAmount: Double = 75.0,
     val hoursPerDay: Double = 8.0,
     val otMultiplier: Double = 1.0,
     val serviceChargePercent: Double = 0.0,
@@ -184,57 +192,52 @@ data class DeductionConfig(
         get() = SalarySheetType.fromRaw(sheetType)
 
     companion object {
+        const val DEFAULT_PF_WAGE_CAP_2026 = 25000.0
+        const val DEFAULT_ESIC_WAGE_CAP = 21000.0
+        const val DEFAULT_ESIC_DAILY_EXEMPT = 176.0
+        const val DEFAULT_PTRC_FEB_AMOUNT = 300.0
+        const val DEFAULT_PTRC_FEMALE_EXEMPT = 25000.0
+        const val DEFAULT_MLWF_EMPLOYEE = 25.0
+        const val DEFAULT_MLWF_EMPLOYER = 75.0
+
         fun docIdFor(firmId: String, sheetType: SalarySheetType): String =
             "${firmId.ifBlank { DefaultFirms.UTILITY_ID }}_${sheetType.name}"
 
+        /**
+         * 2026 Indian & Maharashtra statutory defaults applied to BOTH Actual and Compliance
+         * sheets unless the owner toggles them off or sets per-employee overrides.
+         */
         fun defaultFor(firmId: String, sheetType: SalarySheetType, userId: String = ""): DeductionConfig =
-            if (sheetType == SalarySheetType.COMPLIANCE) {
-                DeductionConfig(
-                    id = docIdFor(firmId, sheetType),
-                    userId = userId,
-                    firmId = firmId,
-                    sheetType = sheetType.name,
-                    pfEnabled = true,
-                    pfPercent = 12.0,
-                    pfWageCap = 15000.0,
-                    esicEnabled = true,
-                    esicPercent = 0.75,
-                    esicWageCap = 21000.0,
-                    ptrcEnabled = true,
-                    ptrcMode = "SLAB",
-                    ptrcFixedAmount = 200.0,
-                    ptrcSlabLow = 7500.0,
-                    ptrcSlabMid = 10000.0,
-                    ptrcSlabMidAmt = 175.0,
-                    ptrcSlabHighAmt = 200.0,
-                    hoursPerDay = 8.0,
-                    otMultiplier = 1.0,
-                    serviceChargePercent = if (firmId == DefaultFirms.UTILITY_ID) 8.0 else 0.0
-                )
-            } else {
-                DeductionConfig(
-                    id = docIdFor(firmId, sheetType),
-                    userId = userId,
-                    firmId = firmId,
-                    sheetType = sheetType.name,
-                    pfEnabled = false,
-                    pfPercent = 12.0,
-                    pfWageCap = 0.0,
-                    esicEnabled = false,
-                    esicPercent = 0.75,
-                    esicWageCap = 0.0,
-                    ptrcEnabled = false,
-                    ptrcMode = "FIXED",
-                    ptrcFixedAmount = 200.0,
-                    ptrcSlabLow = 7500.0,
-                    ptrcSlabMid = 10000.0,
-                    ptrcSlabMidAmt = 175.0,
-                    ptrcSlabHighAmt = 200.0,
-                    hoursPerDay = 8.0,
-                    otMultiplier = 1.0,
-                    serviceChargePercent = if (firmId == DefaultFirms.UTILITY_ID) 8.0 else 0.0
-                )
-            }
+            DeductionConfig(
+                id = docIdFor(firmId, sheetType),
+                userId = userId,
+                firmId = firmId,
+                sheetType = sheetType.name,
+                pfEnabled = true,
+                pfPercent = 12.0,
+                pfEmployerPercent = 12.0,
+                pfWageCap = DEFAULT_PF_WAGE_CAP_2026,
+                esicEnabled = true,
+                esicPercent = 0.75,
+                esicEmployerPercent = 3.25,
+                esicWageCap = DEFAULT_ESIC_WAGE_CAP,
+                esicDailyExemptWage = DEFAULT_ESIC_DAILY_EXEMPT,
+                ptrcEnabled = true,
+                ptrcMode = "SLAB",
+                ptrcFixedAmount = 200.0,
+                ptrcSlabLow = 7500.0,
+                ptrcSlabMid = 10000.0,
+                ptrcSlabMidAmt = 175.0,
+                ptrcSlabHighAmt = 200.0,
+                ptrcFebAmount = DEFAULT_PTRC_FEB_AMOUNT,
+                ptrcFemaleExemption = DEFAULT_PTRC_FEMALE_EXEMPT,
+                mlwfEnabled = true,
+                mlwfEmployeeAmount = DEFAULT_MLWF_EMPLOYEE,
+                mlwfEmployerAmount = DEFAULT_MLWF_EMPLOYER,
+                hoursPerDay = 8.0,
+                otMultiplier = 1.0,
+                serviceChargePercent = if (firmId == DefaultFirms.UTILITY_ID) 8.0 else 0.0
+            )
     }
 }
 
@@ -335,12 +338,15 @@ data class Employee(
     val pfApplicable: Boolean = true,
     val esicApplicable: Boolean = true,
     val ptrcApplicable: Boolean = true,
+    val mlwfApplicable: Boolean = true,
     val actualPfPctOverride: Double = -1.0,
     val actualEsicPctOverride: Double = -1.0,
     val actualPtrcOverride: Double = -1.0,
+    val actualMlwfOverride: Double = -1.0,
     val compPfPctOverride: Double = -1.0,
     val compEsicPctOverride: Double = -1.0,
     val compPtrcOverride: Double = -1.0,
+    val compMlwfOverride: Double = -1.0,
     val photoBase64: String = "",
     val notes: String = "",
     val isPinned: Boolean = false,
@@ -417,7 +423,12 @@ data class SalarySlip(
     val pfDeduction: Double = 0.0,
     val esiDeduction: Double = 0.0,
     val ptrcDeduction: Double = 0.0,
+    val mlwfDeduction: Double = 0.0,
+    val employerPf: Double = 0.0,
+    val employerEsic: Double = 0.0,
+    val employerMlwf: Double = 0.0,
     val advanceDeduction: Double = 0.0,
+    val carryForwardAdvance: Double = 0.0,
     val otherDeductions: Double = 0.0,
     val grossEarnings: Double = 0.0,
     val totalDeductions: Double = 0.0,
@@ -425,6 +436,7 @@ data class SalarySlip(
     val paymentStatus: String = PaymentStatus.PAID.name,
     val paymentMode: String = "Bank Transfer",
     val paymentDate: String = "",
+    val languageCode: String = "EN", // EN, MR, HI
     val remarks: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -434,6 +446,91 @@ data class SalarySlip(
 
     val sheetTypeEnum: SalarySheetType
         get() = SalarySheetType.fromRaw(sheetType)
+}
+
+enum class AdvanceType(val label: String) {
+    ADVANCE("Advance Given"),
+    RECOVERY("Recovered");
+
+    companion object {
+        fun fromRaw(raw: String): AdvanceType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ADVANCE
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AdvanceEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val firmId: String = "",
+    val siteLocation: String = "",
+    val monthYear: String = "",
+    val entryDate: String = "",
+    val type: String = AdvanceType.ADVANCE.name,
+    val amount: Double = 0.0,
+    val paymentMode: String = "Cash",
+    val sourceSlipId: String = "",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val typeEnum: AdvanceType
+        get() = AdvanceType.fromRaw(type)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SiteExpense(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val siteLocation: String = "",
+    val monthYear: String = "",
+    val expenseDate: String = "",
+    val category: String = "Misc",
+    val amount: Double = 0.0,
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        val CATEGORIES = listOf("Transport", "Safety / PPE", "Tools", "Lodging", "Food / Tea", "Misc")
+    }
+}
+
+enum class EmployeeDocType(val label: String) {
+    AADHAAR("Aadhaar Card"),
+    PAN("PAN Card"),
+    PASSBOOK("Bank Passbook");
+
+    companion object {
+        fun fromRaw(raw: String): EmployeeDocType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: AADHAAR
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class EmployeeDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val employeeId: String = "",
+    val docType: String = EmployeeDocType.AADHAAR.name,
+    val imageBase64: String = "",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val docTypeEnum: EmployeeDocType
+        get() = EmployeeDocType.fromRaw(docType)
+
+    companion object {
+        fun docIdFor(employeeId: String, docType: EmployeeDocType): String =
+            "${employeeId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")}_${docType.name}".take(128)
+    }
 }
 
 object PayrollFormatters {

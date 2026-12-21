@@ -10,6 +10,19 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.0",
+            versionCode = 8,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "2026 Statutory Auto-Deductions (Actual & Compliance): PF 12%+12% with ₹25,000 ceiling (max ₹3,000), ESIC 0.75%+3.25% (≤₹21k cap, ≤₹176/day emp exempt), Maharashtra PTRC (Male/Female + Feb ₹300), and MLWF (₹25+₹75 June & December) — with manual override on every employee & slip.",
+                "Advance / Kharchi Ledger: Full date-wise Cash/UPI/Bank payouts & recoveries, live carry-forward balance auto-pulled into Salary Sheets & Slips, and one-tap WhatsApp receipts.",
+                "Statutory Challan Summary: Monthly PF, ESIC, PTRC & MLWF employee + employer totals, eligible worker counts, due dates, and PDF/CSV export.",
+                "Site Expense & True Net Profit Tracker: Log Transport, Safety/PPE, Tools, Lodging, Food/Tea & Misc expenses for real net profit after wages and employer statutory shares.",
+                "Worker Document Photo Vault: Zero-permission photo picker storage for Aadhaar, PAN, and Bank Passbook with thumbnail preview, share, and delete.",
+                "Bilingual Slips & WhatsApp Receipts: Switch between English, मराठी, and हिन्दी on Salary Slip PDFs and WhatsApp slip/advance messages."
+            )
+        ),
+        AppReleaseNote(
             versionName = "1.6",
             versionCode = 7,
             date = "21 Dec 2026",

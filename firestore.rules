@@ -92,31 +92,39 @@ service cloud.firestore {
                        incoming().firmId is string &&
                        incoming().sheetType in ['ACTUAL', 'COMPLIANCE'] &&
                        optNum(incoming(), 'pfPercent', 0, 100) &&
+                       optNum(incoming(), 'pfEmployerPercent', 0, 100) &&
                        optNum(incoming(), 'esicPercent', 0, 100) &&
-                        optNum(incoming(), 'hoursPerDay', 1, 24) &&
-                        optNum(incoming(), 'otMultiplier', 0.1, 10) &&
-                        optNum(incoming(), 'serviceChargePercent', 0, 100) &&
-                        incoming().keys().hasOnly([
-                          'userId', 'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfWageCap',
-                          'esicEnabled', 'esicPercent', 'esicWageCap', 'ptrcEnabled', 'ptrcMode',
-                          'ptrcFixedAmount', 'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt',
-                          'ptrcSlabHighAmt', 'hoursPerDay', 'otMultiplier', 'serviceChargePercent',
-                          'createdAt', 'updatedAt'
-                        ]);
+                       optNum(incoming(), 'esicEmployerPercent', 0, 100) &&
+                       optNum(incoming(), 'hoursPerDay', 1, 24) &&
+                       optNum(incoming(), 'otMultiplier', 0.1, 10) &&
+                       optNum(incoming(), 'serviceChargePercent', 0, 100) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfEmployerPercent',
+                         'pfWageCap', 'esicEnabled', 'esicPercent', 'esicEmployerPercent', 'esicWageCap',
+                         'esicDailyExemptWage', 'ptrcEnabled', 'ptrcMode', 'ptrcFixedAmount',
+                         'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt', 'ptrcSlabHighAmt',
+                         'ptrcFebAmount', 'ptrcFemaleExemption', 'mlwfEnabled',
+                         'mlwfEmployeeAmount', 'mlwfEmployerAmount', 'hoursPerDay', 'otMultiplier',
+                         'serviceChargePercent', 'createdAt', 'updatedAt'
+                       ]);
        allow update: if isOwner(userId) && isValidId(configId) &&
                         isOwnerUpdate(incoming(), existing(), userId) &&
                         incoming().sheetType in ['ACTUAL', 'COMPLIANCE'] &&
                         optNum(incoming(), 'pfPercent', 0, 100) &&
+                        optNum(incoming(), 'pfEmployerPercent', 0, 100) &&
                         optNum(incoming(), 'esicPercent', 0, 100) &&
+                        optNum(incoming(), 'esicEmployerPercent', 0, 100) &&
                         optNum(incoming(), 'hoursPerDay', 1, 24) &&
                         optNum(incoming(), 'otMultiplier', 0.1, 10) &&
                         optNum(incoming(), 'serviceChargePercent', 0, 100) &&
                         incoming().diff(existing()).affectedKeys().hasOnly([
-                          'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfWageCap',
-                          'esicEnabled', 'esicPercent', 'esicWageCap', 'ptrcEnabled', 'ptrcMode',
-                          'ptrcFixedAmount', 'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt',
-                          'ptrcSlabHighAmt', 'hoursPerDay', 'otMultiplier', 'serviceChargePercent',
-                          'updatedAt'
+                          'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfEmployerPercent',
+                          'pfWageCap', 'esicEnabled', 'esicPercent', 'esicEmployerPercent', 'esicWageCap',
+                          'esicDailyExemptWage', 'ptrcEnabled', 'ptrcMode', 'ptrcFixedAmount',
+                          'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt', 'ptrcSlabHighAmt',
+                          'ptrcFebAmount', 'ptrcFemaleExemption', 'mlwfEnabled',
+                          'mlwfEmployeeAmount', 'mlwfEmployerAmount', 'hoursPerDay', 'otMultiplier',
+                          'serviceChargePercent', 'updatedAt'
                         ]);
        allow delete: if isOwner(userId) && isValidId(configId);
      }
@@ -203,7 +211,9 @@ service cloud.firestore {
              optNum(data, 'complianceDailyRate', 0, 500000) &&
              optBool(data, 'pfApplicable') &&
              optBool(data, 'esicApplicable') &&
-             optBool(data, 'ptrcApplicable');
+             optBool(data, 'ptrcApplicable') &&
+             optBool(data, 'mlwfApplicable') &&
+             optBool(data, 'isPinned');
     }
 
     match /users/{userId}/employees/{employeeId} {
@@ -220,10 +230,11 @@ service cloud.firestore {
                          'bankAccountNumber', 'ifscCode', 'address', 'baseMonthlySalary',
                          'hraAmount', 'otherAllowance', 'actualDailyRate', 'actualOtHourlyRate',
                          'complianceDailyRate', 'complianceOtHourlyRate', 'pfApplicable',
-                         'esicApplicable', 'ptrcApplicable', 'actualPfPctOverride',
-                         'actualEsicPctOverride', 'actualPtrcOverride', 'compPfPctOverride',
-                         'compEsicPctOverride', 'compPtrcOverride', 'photoBase64', 'notes',
-                         'createdAt', 'updatedAt'
+                         'esicApplicable', 'ptrcApplicable', 'mlwfApplicable', 'actualPfPctOverride',
+                         'actualEsicPctOverride', 'actualPtrcOverride', 'actualMlwfOverride',
+                         'compPfPctOverride', 'compEsicPctOverride', 'compPtrcOverride',
+                         'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
+                         'fatherOrSpouseName', 'createdAt', 'updatedAt'
                        ]);
       allow update: if isOwner(userId) && isValidId(employeeId) &&
                        isOwnerUpdate(incoming(), existing(), userId) &&
@@ -236,10 +247,11 @@ service cloud.firestore {
                          'bankAccountNumber', 'ifscCode', 'address', 'baseMonthlySalary',
                          'hraAmount', 'otherAllowance', 'actualDailyRate', 'actualOtHourlyRate',
                          'complianceDailyRate', 'complianceOtHourlyRate', 'pfApplicable',
-                         'esicApplicable', 'ptrcApplicable', 'actualPfPctOverride',
-                         'actualEsicPctOverride', 'actualPtrcOverride', 'compPfPctOverride',
-                         'compEsicPctOverride', 'compPtrcOverride', 'photoBase64', 'notes',
-                         'updatedAt'
+                         'esicApplicable', 'ptrcApplicable', 'mlwfApplicable', 'actualPfPctOverride',
+                         'actualEsicPctOverride', 'actualPtrcOverride', 'actualMlwfOverride',
+                         'compPfPctOverride', 'compEsicPctOverride', 'compPtrcOverride',
+                         'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
+                         'fatherOrSpouseName', 'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(employeeId);
     }
@@ -270,9 +282,11 @@ service cloud.firestore {
                          'panNumber', 'bankSummary', 'monthYear', 'periodLabel', 'totalWorkingDays',
                          'daysPresent', 'otDays', 'overtimeHours', 'dailyRateUsed', 'basicSalary',
                          'hra', 'conveyanceAllowance', 'overtimePay', 'bonus', 'otherEarnings',
-                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'advanceDeduction',
-                         'otherDeductions', 'grossEarnings', 'totalDeductions', 'netPay',
-                         'paymentStatus', 'paymentMode', 'paymentDate', 'remarks',
+                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'mlwfDeduction',
+                         'employerPf', 'employerEsic', 'employerMlwf',
+                         'advanceDeduction', 'carryForwardAdvance', 'otherDeductions',
+                         'grossEarnings', 'totalDeductions', 'netPay', 'paymentStatus',
+                         'paymentMode', 'paymentDate', 'languageCode', 'remarks',
                          'createdAt', 'updatedAt'
                        ]);
       allow update: if isOwner(userId) && isValidId(slipId) &&
@@ -284,12 +298,92 @@ service cloud.firestore {
                          'panNumber', 'bankSummary', 'monthYear', 'periodLabel', 'totalWorkingDays',
                          'daysPresent', 'otDays', 'overtimeHours', 'dailyRateUsed', 'basicSalary',
                          'hra', 'conveyanceAllowance', 'overtimePay', 'bonus', 'otherEarnings',
-                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'advanceDeduction',
-                         'otherDeductions', 'grossEarnings', 'totalDeductions', 'netPay',
-                         'paymentStatus', 'paymentMode', 'paymentDate', 'remarks',
+                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'mlwfDeduction',
+                         'employerPf', 'employerEsic', 'employerMlwf',
+                         'advanceDeduction', 'carryForwardAdvance', 'otherDeductions',
+                         'grossEarnings', 'totalDeductions', 'netPay', 'paymentStatus',
+                         'paymentMode', 'paymentDate', 'languageCode', 'remarks',
                          'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(slipId);
+    }
+
+    // ---- Advance / Kharchi Ledger (with automatic recovery & carry-forward) ----
+    match /users/{userId}/advances/{advanceId} {
+      allow get: if isOwner(userId) && isValidId(advanceId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(advanceId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       incoming().type in ['ADVANCE', 'RECOVERY'] &&
+                       optNum(incoming(), 'amount', 0.01, 10000000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'employeeId', 'employeeName', 'firmId', 'siteLocation',
+                         'monthYear', 'entryDate', 'type', 'amount', 'paymentMode',
+                         'sourceSlipId', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(advanceId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().type in ['ADVANCE', 'RECOVERY'] &&
+                       optNum(incoming(), 'amount', 0.01, 10000000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'employeeId', 'employeeName', 'firmId', 'siteLocation',
+                         'monthYear', 'entryDate', 'type', 'amount', 'paymentMode',
+                         'sourceSlipId', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(advanceId);
+    }
+
+    // ---- Site Expenses (for true site-wise Net Profit tracking) ----
+    match /users/{userId}/site_expenses/{expenseId} {
+      allow get: if isOwner(userId) && isValidId(expenseId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(expenseId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().firmId is string &&
+                       incoming().monthYear is string && incoming().monthYear.size() >= 4 &&
+                       optNum(incoming(), 'amount', 0.01, 100000000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'monthYear', 'expenseDate',
+                         'category', 'amount', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(expenseId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optNum(incoming(), 'amount', 0.01, 100000000) &&
+                       optStr(incoming(), 'note', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'monthYear', 'expenseDate',
+                         'category', 'amount', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(expenseId);
+    }
+
+    // ---- Worker Document Vault (Aadhaar, PAN, Bank Passbook thumbnails) ----
+    match /users/{userId}/employee_docs/{docId} {
+      allow get: if isOwner(userId) && isValidId(docId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(docId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       incoming().docType in ['AADHAAR', 'PAN', 'PASSBOOK'] &&
+                       optStr(incoming(), 'imageBase64', 250000) &&
+                       optStr(incoming(), 'note', 200) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'employeeId', 'docType', 'imageBase64', 'note',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(docId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().docType in ['AADHAAR', 'PAN', 'PASSBOOK'] &&
+                       optStr(incoming(), 'imageBase64', 250000) &&
+                       optStr(incoming(), 'note', 200) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'employeeId', 'docType', 'imageBase64', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(docId);
     }
   }
 }

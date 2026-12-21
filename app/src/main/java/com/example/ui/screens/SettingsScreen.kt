@@ -58,6 +58,9 @@ fun SettingsScreen(
     onOpenEcrImport: () -> Unit,
     onOpenRateSheets: () -> Unit,
     onOpenDeductions: () -> Unit,
+    onOpenAdvances: () -> Unit = {},
+    onOpenChallan: () -> Unit = {},
+    onOpenProfit: () -> Unit = {},
     onSignOut: () -> Unit,
     updateConfig: UpdateConfig = UpdateConfig(),
     updateState: UpdateState = UpdateState.NotConfigured,
@@ -131,7 +134,34 @@ fun SettingsScreen(
                         .weight(1f)
                         .height(48.dp)
                 ) {
-                    Text("PF / ESI / PTRC", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                    Text("Statutory Rules", maxLines = 1, fontWeight = FontWeight.SemiBold)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onOpenAdvances,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Kharchi", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenChallan,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Challan", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onOpenProfit,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text("Site Profit", maxLines = 1)
                 }
             }
         }

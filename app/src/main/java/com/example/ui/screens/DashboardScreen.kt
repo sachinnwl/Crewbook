@@ -107,6 +107,9 @@ fun DashboardScreen(
     onImportEcr: () -> Unit,
     onOpenSalarySheets: () -> Unit,
     onOpenRateSheets: () -> Unit,
+    onOpenAdvances: () -> Unit = {},
+    onOpenChallan: () -> Unit = {},
+    onOpenProfit: () -> Unit = {},
     onOpenEmployees: (filterKycPending: Boolean) -> Unit,
     onOpenEmployee: (String) -> Unit = {},
     onOpenSite: (String) -> Unit = {},
@@ -592,6 +595,41 @@ fun DashboardScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+
+        // Contractor All-in-One Quick Row: Kharchi | Challan | Site Profit
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenAdvances,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_advances_button")
+                ) {
+                    Text("Kharchi", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onOpenChallan,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_challan_button")
+                ) {
+                    Text("Challan", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onOpenProfit,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_profit_button")
+                ) {
+                    Text("Site Profit", maxLines = 1, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

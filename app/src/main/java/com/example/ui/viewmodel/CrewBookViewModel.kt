@@ -5,18 +5,23 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.firestore.CrewBookRepository
+import com.example.data.model.AdvanceEntry
+import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeDoc
+import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
+import com.example.data.model.SiteExpense
 import com.example.data.model.UiState
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
@@ -166,6 +171,42 @@ class CrewBookViewModel(
         repository.observeMonthlyBilling(currentUserId)
             .catch { error ->
                 handleStreamError("monthly_billing", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val advancesState: StateFlow<List<AdvanceEntry>> =
+        repository.observeAdvances(currentUserId)
+            .catch { error ->
+                handleStreamError("advances", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val siteExpensesState: StateFlow<List<SiteExpense>> =
+        repository.observeSiteExpenses(currentUserId)
+            .catch { error ->
+                handleStreamError("site_expenses", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val employeeDocsState: StateFlow<List<EmployeeDoc>> =
+        repository.observeEmployeeDocs(currentUserId)
+            .catch { error ->
+                handleStreamError("employee_docs", error)
                 emit(emptyList())
             }
             .stateIn(
@@ -728,6 +769,30 @@ class CrewBookViewModel(
             val result = repository.saveSalarySlip(currentUserId, slip)
             result.fold(
                 onSuccess = { savedSlip ->
+                    // Auto-log advance recovery cleanly without double-counting on re-save
+                    if (savedSlip.advanceDeduction > 0.0) {
+                        val recId = "rec_${savedSlip.id}".replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+                        val existingRec = advancesState.value.firstOrNull { it.id == recId }
+                        val recEntry = AdvanceEntry(
+                            id = if (existingRec != null) recId else "",
+                            employeeId = savedSlip.employeeId,
+                            employeeName = savedSlip.employeeName,
+                            firmId = savedSlip.firmId,
+                            siteLocation = savedSlip.siteLocation,
+                            monthYear = savedSlip.monthYear,
+                            entryDate = savedSlip.paymentDate.ifBlank { PayrollFormatters.todayIso() },
+                            type = AdvanceType.RECOVERY.name,
+                            amount = savedSlip.advanceDeduction,
+                            paymentMode = "Salary Deduction",
+                            sourceSlipId = savedSlip.id,
+                            note = "Recovered via ${savedSlip.periodLabel} slip"
+                        )
+                        if (existingRec == null && advancesState.value.none { it.sourceSlipId == savedSlip.id && it.typeEnum == AdvanceType.RECOVERY }) {
+                            repository.saveAdvanceEntry(currentUserId, recEntry)
+                        } else if (existingRec != null) {
+                            repository.saveAdvanceEntry(currentUserId, recEntry)
+                        }
+                    }
                     _isSaving.value = false
                     _events.emit(CrewBookEvent.ShowMessage("Salary slip saved for ${savedSlip.employeeName}"))
                     onSaved(savedSlip)
@@ -797,6 +862,87 @@ class CrewBookViewModel(
                 onFailure = { error ->
                     _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to save firm details"))
                 }
+            )
+        }
+    }
+
+    // ---- Advances / Kharchi ----
+
+    fun saveAdvanceEntry(entry: AdvanceEntry, onSaved: (AdvanceEntry) -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveAdvanceEntry(currentUserId, entry)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { saved ->
+                    val label = if (saved.typeEnum == AdvanceType.RECOVERY) "Recovery logged" else "Advance logged"
+                    _events.emit(CrewBookEvent.ShowMessage("$label for ${saved.employeeName}"))
+                    onSaved(saved)
+                },
+                onFailure = {
+                    _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save advance"))
+                }
+            )
+        }
+    }
+
+    fun deleteAdvanceEntry(advanceId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteAdvanceEntry(currentUserId, advanceId)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Advance entry deleted")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to delete entry")) }
+            )
+        }
+    }
+
+    // ---- Site Expenses ----
+
+    fun saveSiteExpense(expense: SiteExpense, onSaved: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveSiteExpense(currentUserId, expense)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("Site expense saved"))
+                    onSaved()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save expense")) }
+            )
+        }
+    }
+
+    fun deleteSiteExpense(expenseId: String) {
+        viewModelScope.launch {
+            val res = repository.deleteSiteExpense(currentUserId, expenseId)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Expense deleted")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to delete expense")) }
+            )
+        }
+    }
+
+    // ---- Worker Document Vault ----
+
+    fun saveEmployeeDoc(employeeId: String, docType: EmployeeDocType, imageBase64: String, note: String = "") {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveEmployeeDoc(currentUserId, employeeId, docType, imageBase64, note)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("${docType.label} saved")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save document")) }
+            )
+        }
+    }
+
+    fun deleteEmployeeDoc(employeeId: String, docType: EmployeeDocType) {
+        viewModelScope.launch {
+            val res = repository.deleteEmployeeDoc(currentUserId, employeeId, docType)
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("${docType.label} removed")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to remove document")) }
             )
         }
     }

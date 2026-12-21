@@ -1,5 +1,7 @@
 package com.example.util
 
+import com.example.data.model.AdvanceEntry
+import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.DeductionConfig
 import com.example.data.model.Employee
@@ -8,6 +10,26 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import kotlin.math.roundToLong
+
+data class StatutoryBreakdown(
+    val pfEmployee: Double = 0.0,
+    val pfEmployer: Double = 0.0,
+    val esicEmployee: Double = 0.0,
+    val esicEmployer: Double = 0.0,
+    val esicExemptLowWage: Boolean = false,
+    val ptrcEmployee: Double = 0.0,
+    val ptrcNote: String = "",
+    val mlwfEmployee: Double = 0.0,
+    val mlwfEmployer: Double = 0.0,
+    val isMlwfCycle: Boolean = false,
+    val isFebruaryPtrc: Boolean = false
+) {
+    val totalEmployeeStatutory: Double
+        get() = pfEmployee + esicEmployee + ptrcEmployee + mlwfEmployee
+
+    val totalEmployerStatutory: Double
+        get() = pfEmployer + esicEmployer + mlwfEmployer
+}
 
 data class SalarySheetRow(
     val employee: Employee,
@@ -28,13 +50,22 @@ data class SalarySheetRow(
     val pfDeduction: Double,
     val esicDeduction: Double,
     val ptrcDeduction: Double,
+    val mlwfDeduction: Double,
+    val employerPf: Double,
+    val employerEsic: Double,
+    val employerMlwf: Double,
+    val pendingAdvanceBalance: Double,
     val advanceDeduction: Double,
     val otherDeduction: Double,
     val advanceCarryForward: Double,
     val totalDeductions: Double,
     val netPay: Double
 ) {
-    fun toSalarySlip(monthYear: String, paymentDate: String = PayrollFormatters.todayIso()): SalarySlip {
+    fun toSalarySlip(
+        monthYear: String,
+        paymentDate: String = PayrollFormatters.todayIso(),
+        languageCode: String = "EN"
+    ): SalarySlip {
         val periodLabel = PayrollFormatters.monthLabelFromKey(monthYear)
         val remarkText = buildList {
             add("${sheetType.shortLabel} Sheet")
@@ -73,7 +104,12 @@ data class SalarySheetRow(
             pfDeduction = pfDeduction,
             esiDeduction = esicDeduction,
             ptrcDeduction = ptrcDeduction,
+            mlwfDeduction = mlwfDeduction,
+            employerPf = employerPf,
+            employerEsic = employerEsic,
+            employerMlwf = employerMlwf,
             advanceDeduction = advanceDeduction,
+            carryForwardAdvance = advanceCarryForward,
             otherDeductions = otherDeduction,
             grossEarnings = grossPay,
             totalDeductions = totalDeductions,
@@ -81,6 +117,7 @@ data class SalarySheetRow(
             paymentStatus = PaymentStatus.PENDING.name,
             paymentMode = "Bank Transfer",
             paymentDate = paymentDate,
+            languageCode = languageCode,
             remarks = remarkText
         )
     }
@@ -99,6 +136,10 @@ data class SalarySheetTotals(
     val totalPf: Double = 0.0,
     val totalEsic: Double = 0.0,
     val totalPtrc: Double = 0.0,
+    val totalMlwf: Double = 0.0,
+    val totalEmployerPf: Double = 0.0,
+    val totalEmployerEsic: Double = 0.0,
+    val totalEmployerMlwf: Double = 0.0,
     val totalAdvance: Double = 0.0,
     val totalOtherDed: Double = 0.0,
     val totalCarryForward: Double = 0.0,
@@ -111,16 +152,210 @@ data class BillingSummary(
     val serviceChargeAmount: Double = 0.0,
     val estimatedBillAmount: Double = 0.0,
     val clientBillAmount: Double = 0.0,
+    val employerStatutoryCost: Double = 0.0,
+    val siteExpensesTotal: Double = 0.0,
     val netProfit: Double = 0.0
 )
 
+data class ChallanSummaryLine(
+    val code: String,
+    val title: String,
+    val eligibleWorkers: Int,
+    val employeeShare: Double,
+    val employerShare: Double,
+    val dueDateLabel: String,
+    val cycleNote: String
+) {
+    val totalPayable: Double get() = employeeShare + employerShare
+}
+
 object PayrollCalculator {
+
+    /**
+     * Extract calendar month number (1..12) from a `yyyy-MM` key.
+     */
+    fun monthNumberOf(monthYear: String): Int {
+        val parts = monthYear.trim().split("-")
+        return parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 12) ?: 1
+    }
+
+    fun isMlwfMonth(monthYear: String): Boolean {
+        val m = monthNumberOf(monthYear)
+        return m == 6 || m == 12
+    }
+
+    fun isFemaleEmployee(gender: String): Boolean {
+        val g = gender.trim().lowercase()
+        return g.startsWith("f") || g.contains("woman") || g.contains("female")
+    }
+
+    /**
+     * Computes running pending Advance/Kharchi balance per employee from ledger entries.
+     * Balance = Sum(ADVANCE) - Sum(RECOVERY). Clamped to >= 0 for display/auto-pull.
+     */
+    fun advanceBalanceFor(employeeId: String, advances: List<AdvanceEntry>): Double {
+        if (employeeId.isBlank()) return 0.0
+        var given = 0.0
+        var recovered = 0.0
+        advances.forEach { entry ->
+            if (entry.employeeId == employeeId) {
+                if (entry.typeEnum == AdvanceType.RECOVERY) recovered += entry.amount
+                else given += entry.amount
+            }
+        }
+        return (given - recovered).coerceAtLeast(0.0)
+    }
+
+    fun advanceBalancesByEmployee(advances: List<AdvanceEntry>): Map<String, Double> {
+        val map = mutableMapOf<String, Double>()
+        advances.forEach { entry ->
+            if (entry.employeeId.isNotBlank()) {
+                val delta = if (entry.typeEnum == AdvanceType.RECOVERY) -entry.amount else entry.amount
+                map[entry.employeeId] = (map[entry.employeeId] ?: 0.0) + delta
+            }
+        }
+        return map.mapValues { it.value.coerceAtLeast(0.0) }
+    }
+
+    /**
+     * Single source of truth for **2026 Indian & Maharashtra statutory deductions**:
+     * - **EPFO (PF):** 12% employee + 12% employer on earned basic wage, statutory cap **₹25,000/mo** (max ₹3,000 each).
+     * - **ESIC:** 0.75% employee + 3.25% employer on gross wages up to **₹21,000/mo**.
+     *   Workers earning average daily wage **≤ ₹176/day** are exempt from employee 0.75% (employer still pays 3.25%).
+     * - **Maharashtra PTRC:**
+     *   - Male: ≤ ₹7,500 Nil; ₹7,501–₹10,000 ₹175; > ₹10,000 ₹200 (**₹300 in February**).
+     *   - Female: ≤ ₹25,000 Nil; > ₹25,000 ₹200 (**₹300 in February**).
+     * - **Maharashtra MLWF:** Flat **₹25 employee + ₹75 employer** in **June & December** only (₹0 in other 10 months).
+     */
+    fun calculateStatutory(
+        employee: Employee,
+        config: DeductionConfig,
+        sheetType: SalarySheetType,
+        monthYear: String,
+        earnedBasicWages: Double,
+        grossPay: Double,
+        effectiveDailyRate: Double
+    ): StatutoryBreakdown {
+        val monthNum = monthNumberOf(monthYear)
+        val isFeb = monthNum == 2
+        val mlwfCycle = monthNum == 6 || monthNum == 12
+        val isFemale = isFemaleEmployee(employee.gender)
+
+        // ---- PF (EPFO 2026 ceiling ₹25,000) ----
+        val pfPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
+            employee.actualPfPctOverride
+        } else {
+            employee.compPfPctOverride
+        }
+        val pfEmpPct = if (pfPctOverride >= 0.0) pfPctOverride else config.pfPercent
+        val pfErPct = config.pfEmployerPercent.coerceIn(0.0, 100.0)
+        val pfBase = if (config.pfWageCap > 0.0) minOf(earnedBasicWages, config.pfWageCap) else earnedBasicWages
+        val pfActive = config.pfEnabled && employee.pfApplicable && earnedBasicWages > 0.0
+        val pfEmployee = if (pfActive && pfEmpPct > 0.0) roundRupee(pfBase * pfEmpPct / 100.0) else 0.0
+        val pfEmployer = if (pfActive && pfErPct > 0.0) roundRupee(pfBase * pfErPct / 100.0) else 0.0
+
+        // ---- ESIC (0.75% emp / 3.25% employer, ₹21,000 ceiling, ≤ ₹176/day exempt for emp share) ----
+        val esicPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
+            employee.actualEsicPctOverride
+        } else {
+            employee.compEsicPctOverride
+        }
+        val esicEmpPct = if (esicPctOverride >= 0.0) esicPctOverride else config.esicPercent
+        val esicErPct = config.esicEmployerPercent.coerceIn(0.0, 100.0)
+        val esicEligible = config.esicEnabled &&
+            employee.esicApplicable &&
+            grossPay > 0.0 &&
+            (config.esicWageCap <= 0.0 || grossPay <= config.esicWageCap)
+        val lowWageExempt = config.esicDailyExemptWage > 0.0 &&
+            effectiveDailyRate > 0.0 &&
+            effectiveDailyRate <= config.esicDailyExemptWage
+        val esicEmployee = if (esicEligible && !lowWageExempt && esicEmpPct > 0.0) {
+            roundRupee(grossPay * esicEmpPct / 100.0)
+        } else 0.0
+        val esicEmployer = if (esicEligible && esicErPct > 0.0) {
+            roundRupee(grossPay * esicErPct / 100.0)
+        } else 0.0
+
+        // ---- Maharashtra PTRC (Male/Female slabs + February ₹300 adjustment) ----
+        val ptrcOverride = if (sheetType == SalarySheetType.ACTUAL) {
+            employee.actualPtrcOverride
+        } else {
+            employee.compPtrcOverride
+        }
+        val ptrcNote: String
+        val ptrcEmployee = if (config.ptrcEnabled && employee.ptrcApplicable && grossPay > 0.0) {
+            when {
+                ptrcOverride >= 0.0 -> {
+                    ptrcNote = "Custom"
+                    roundRupee(ptrcOverride)
+                }
+                config.ptrcMode.equals("FIXED", ignoreCase = true) -> {
+                    ptrcNote = "Fixed"
+                    roundRupee(config.ptrcFixedAmount)
+                }
+                isFemale -> {
+                    if (grossPay <= config.ptrcFemaleExemption) {
+                        ptrcNote = "Female exempt (≤₹${config.ptrcFemaleExemption.roundToLong()})"
+                        0.0
+                    } else {
+                        ptrcNote = if (isFeb) "Female Feb" else "Female >₹${config.ptrcFemaleExemption.roundToLong()}"
+                        roundRupee(if (isFeb) config.ptrcFebAmount else config.ptrcSlabHighAmt)
+                    }
+                }
+                grossPay <= config.ptrcSlabLow -> {
+                    ptrcNote = "Nil (≤₹${config.ptrcSlabLow.roundToLong()})"
+                    0.0
+                }
+                grossPay <= config.ptrcSlabMid -> {
+                    ptrcNote = "Mid slab"
+                    roundRupee(config.ptrcSlabMidAmt)
+                }
+                else -> {
+                    ptrcNote = if (isFeb) "Feb ₹${config.ptrcFebAmount.roundToLong()}" else "High slab"
+                    roundRupee(if (isFeb) config.ptrcFebAmount else config.ptrcSlabHighAmt)
+                }
+            }
+        } else {
+            ptrcNote = if (!employee.ptrcApplicable) "Exempt" else "Off"
+            0.0
+        }
+
+        // ---- Maharashtra MLWF (Flat ₹25 emp / ₹75 employer in June & December only) ----
+        val mlwfOverride = if (sheetType == SalarySheetType.ACTUAL) {
+            employee.actualMlwfOverride
+        } else {
+            employee.compMlwfOverride
+        }
+        val mlwfActive = config.mlwfEnabled && employee.mlwfApplicable && mlwfCycle && grossPay > 0.0
+        val mlwfEmployee = when {
+            mlwfOverride >= 0.0 && mlwfCycle -> roundRupee(mlwfOverride)
+            mlwfActive -> roundRupee(config.mlwfEmployeeAmount)
+            else -> 0.0
+        }
+        val mlwfEmployer = if (mlwfActive) roundRupee(config.mlwfEmployerAmount) else 0.0
+
+        return StatutoryBreakdown(
+            pfEmployee = pfEmployee,
+            pfEmployer = pfEmployer,
+            esicEmployee = esicEmployee,
+            esicEmployer = esicEmployer,
+            esicExemptLowWage = esicEligible && lowWageExempt,
+            ptrcEmployee = ptrcEmployee,
+            ptrcNote = ptrcNote,
+            mlwfEmployee = mlwfEmployee,
+            mlwfEmployer = mlwfEmployer,
+            isMlwfCycle = mlwfCycle,
+            isFebruaryPtrc = isFeb
+        )
+    }
 
     fun calculateRow(
         employee: Employee,
         attendance: AttendanceEntry,
         config: DeductionConfig,
-        sheetType: SalarySheetType
+        sheetType: SalarySheetType,
+        monthYear: String = attendance.monthYear.ifBlank { PayrollFormatters.currentMonthYear() },
+        pendingAdvanceBalance: Double = 0.0
     ): SalarySheetRow {
         val hoursPerDay = config.hoursPerDay.coerceIn(1.0, 24.0)
         val otMultiplier = config.otMultiplier.coerceIn(0.1, 10.0)
@@ -165,46 +400,30 @@ object PayrollCalculator {
         }
         val grossPay = earnedWages + otPay
 
-        val pfPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
-            employee.actualPfPctOverride
-        } else {
-            employee.compPfPctOverride
-        }
-        val pfPct = if (pfPctOverride >= 0.0) pfPctOverride else config.pfPercent
-        val pfDeduction = if (config.pfEnabled && employee.pfApplicable && pfPct > 0.0 && earnedWages > 0.0) {
-            val pfBase = if (config.pfWageCap > 0.0) minOf(earnedWages, config.pfWageCap) else earnedWages
-            roundRupee(pfBase * pfPct / 100.0)
-        } else 0.0
+        val statutory = calculateStatutory(
+            employee = employee,
+            config = config,
+            sheetType = sheetType,
+            monthYear = monthYear,
+            earnedBasicWages = earnedWages,
+            grossPay = grossPay,
+            effectiveDailyRate = dailyRate
+        )
 
-        val esicPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
-            employee.actualEsicPctOverride
-        } else {
-            employee.compEsicPctOverride
+        val enteredAdvance = if (sheetType == SalarySheetType.ACTUAL) attendance.actualAdvance else attendance.complianceAdvance
+        val effectiveAdvance = if (enteredAdvance > 0.0) enteredAdvance else {
+            // Auto-pull pending ledger balance (capped to gross minus statutory so net pay isn't negative)
+            val available = (grossPay - statutory.totalEmployeeStatutory).coerceAtLeast(0.0)
+            minOf(pendingAdvanceBalance.coerceAtLeast(0.0), available)
         }
-        val esicPct = if (esicPctOverride >= 0.0) esicPctOverride else config.esicPercent
-        val esicDeduction = if (config.esicEnabled && employee.esicApplicable && esicPct > 0.0 && grossPay > 0.0) {
-            val eligible = config.esicWageCap <= 0.0 || grossPay <= config.esicWageCap
-            if (eligible) roundRupee(grossPay * esicPct / 100.0) else 0.0
-        } else 0.0
-
-        val ptrcOverride = if (sheetType == SalarySheetType.ACTUAL) {
-            employee.actualPtrcOverride
-        } else {
-            employee.compPtrcOverride
-        }
-        val ptrcDeduction = if (config.ptrcEnabled && employee.ptrcApplicable && grossPay > 0.0) {
-            when {
-                ptrcOverride >= 0.0 -> roundRupee(ptrcOverride)
-                config.ptrcMode.equals("FIXED", ignoreCase = true) -> roundRupee(config.ptrcFixedAmount)
-                grossPay <= config.ptrcSlabLow -> 0.0
-                grossPay <= config.ptrcSlabMid -> roundRupee(config.ptrcSlabMidAmt)
-                else -> roundRupee(config.ptrcSlabHighAmt)
-            }
-        } else 0.0
-
-        val advance = if (sheetType == SalarySheetType.ACTUAL) attendance.actualAdvance else attendance.complianceAdvance
         val otherDed = if (sheetType == SalarySheetType.ACTUAL) attendance.actualOtherDeduction else attendance.complianceOtherDeduction
-        val totalDeductions = pfDeduction + esicDeduction + ptrcDeduction + advance + otherDed
+        val carryForward = when {
+            attendance.advanceCarryForward > 0.0 -> attendance.advanceCarryForward
+            pendingAdvanceBalance > effectiveAdvance -> (pendingAdvanceBalance - effectiveAdvance).coerceAtLeast(0.0)
+            else -> 0.0
+        }
+
+        val totalDeductions = statutory.totalEmployeeStatutory + effectiveAdvance + otherDed
         val netPay = grossPay - totalDeductions
 
         return SalarySheetRow(
@@ -223,12 +442,17 @@ object PayrollCalculator {
             earnedWages = earnedWages,
             otPay = otPay,
             grossPay = grossPay,
-            pfDeduction = pfDeduction,
-            esicDeduction = esicDeduction,
-            ptrcDeduction = ptrcDeduction,
-            advanceDeduction = advance,
+            pfDeduction = statutory.pfEmployee,
+            esicDeduction = statutory.esicEmployee,
+            ptrcDeduction = statutory.ptrcEmployee,
+            mlwfDeduction = statutory.mlwfEmployee,
+            employerPf = statutory.pfEmployer,
+            employerEsic = statutory.esicEmployer,
+            employerMlwf = statutory.mlwfEmployer,
+            pendingAdvanceBalance = pendingAdvanceBalance.coerceAtLeast(0.0),
+            advanceDeduction = roundRupee(effectiveAdvance),
             otherDeduction = otherDed,
-            advanceCarryForward = attendance.advanceCarryForward.coerceAtLeast(0.0),
+            advanceCarryForward = roundRupee(carryForward),
             totalDeductions = totalDeductions,
             netPay = netPay
         )
@@ -248,6 +472,10 @@ object PayrollCalculator {
             totalPf = rows.sumOf { it.pfDeduction },
             totalEsic = rows.sumOf { it.esicDeduction },
             totalPtrc = rows.sumOf { it.ptrcDeduction },
+            totalMlwf = rows.sumOf { it.mlwfDeduction },
+            totalEmployerPf = rows.sumOf { it.employerPf },
+            totalEmployerEsic = rows.sumOf { it.employerEsic },
+            totalEmployerMlwf = rows.sumOf { it.employerMlwf },
             totalAdvance = rows.sumOf { it.advanceDeduction },
             totalOtherDed = rows.sumOf { it.otherDeduction },
             totalCarryForward = rows.sumOf { it.advanceCarryForward },
@@ -258,19 +486,75 @@ object PayrollCalculator {
     fun calculateBillingSummary(
         totalGross: Double,
         serviceChargePercent: Double,
-        clientBillAmount: Double
+        clientBillAmount: Double,
+        employerStatutoryCost: Double = 0.0,
+        siteExpensesTotal: Double = 0.0
     ): BillingSummary {
         val pct = serviceChargePercent.coerceIn(0.0, 100.0)
         val charge = if (pct > 0.0 && totalGross > 0.0) roundRupee(totalGross * pct / 100.0) else 0.0
-        val estimated = totalGross + charge
+        val estimated = totalGross + employerStatutoryCost + charge
         val billed = clientBillAmount.coerceAtLeast(0.0)
-        val profit = if (billed > 0.0) billed - totalGross else charge
+        val totalCost = totalGross + employerStatutoryCost + siteExpensesTotal
+        val profit = if (billed > 0.0) billed - totalCost else charge - siteExpensesTotal
         return BillingSummary(
             serviceChargePercent = pct,
             serviceChargeAmount = charge,
             estimatedBillAmount = estimated,
             clientBillAmount = billed,
+            employerStatutoryCost = employerStatutoryCost,
+            siteExpensesTotal = siteExpensesTotal,
             netProfit = profit
+        )
+    }
+
+    fun buildChallanLines(slips: List<SalarySlip>, monthYear: String): List<ChallanSummaryLine> {
+        val monthNum = monthNumberOf(monthYear)
+        val pfEligible = slips.count { it.pfDeduction > 0.0 || it.employerPf > 0.0 }
+        val esicEligible = slips.count { it.esiDeduction > 0.0 || it.employerEsic > 0.0 }
+        val ptrcEligible = slips.count { it.ptrcDeduction > 0.0 }
+        val mlwfEligible = slips.count { it.mlwfDeduction > 0.0 || it.employerMlwf > 0.0 }
+        val mlwfDue = when (monthNum) {
+            6 -> "15 Jul"
+            12 -> "15 Jan"
+            else -> "Jun / Dec only"
+        }
+        return listOf(
+            ChallanSummaryLine(
+                code = "PF",
+                title = "EPFO Provident Fund",
+                eligibleWorkers = pfEligible,
+                employeeShare = slips.sumOf { it.pfDeduction },
+                employerShare = slips.sumOf { it.employerPf },
+                dueDateLabel = "15th of next month",
+                cycleNote = "12% + 12% (cap ₹25,000)"
+            ),
+            ChallanSummaryLine(
+                code = "ESIC",
+                title = "ESIC Contribution",
+                eligibleWorkers = esicEligible,
+                employeeShare = slips.sumOf { it.esiDeduction },
+                employerShare = slips.sumOf { it.employerEsic },
+                dueDateLabel = "15th of next month",
+                cycleNote = "0.75% + 3.25% (≤ ₹21,000)"
+            ),
+            ChallanSummaryLine(
+                code = "PTRC",
+                title = "Maharashtra PTRC",
+                eligibleWorkers = ptrcEligible,
+                employeeShare = slips.sumOf { it.ptrcDeduction },
+                employerShare = 0.0,
+                dueDateLabel = "15th of next month",
+                cycleNote = if (monthNum == 2) "Feb ₹300 slab active" else "Male/Female slab"
+            ),
+            ChallanSummaryLine(
+                code = "MLWF",
+                title = "Maharashtra MLWF",
+                eligibleWorkers = mlwfEligible,
+                employeeShare = slips.sumOf { it.mlwfDeduction },
+                employerShare = slips.sumOf { it.employerMlwf },
+                dueDateLabel = mlwfDue,
+                cycleNote = if (monthNum == 6 || monthNum == 12) "Flat ₹25 + ₹75 cycle" else "No deduction this month"
+            )
         )
     }
 

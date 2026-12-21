@@ -148,6 +148,7 @@ fun EmployeeFormScreen(
     var pfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.pfApplicable ?: true) }
     var esicApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.esicApplicable ?: true) }
     var ptrcApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.ptrcApplicable ?: true) }
+    var mlwfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.mlwfApplicable ?: true) }
     var photoBase64 by remember(existingEmployee) { mutableStateOf(existingEmployee?.photoBase64.orEmpty()) }
     var notes by remember(existingEmployee) { mutableStateOf(existingEmployee?.notes.orEmpty()) }
 
@@ -667,10 +668,14 @@ fun EmployeeFormScreen(
                     )
                 }
                 Text("Statutory Applicability", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     FilterChip(selected = pfApplicable, onClick = { pfApplicable = !pfApplicable }, label = { Text("PF") })
                     FilterChip(selected = esicApplicable, onClick = { esicApplicable = !esicApplicable }, label = { Text("ESIC") })
                     FilterChip(selected = ptrcApplicable, onClick = { ptrcApplicable = !ptrcApplicable }, label = { Text("PTRC") })
+                    FilterChip(selected = mlwfApplicable, onClick = { mlwfApplicable = !mlwfApplicable }, label = { Text("MLWF") })
                 }
             }
 
@@ -738,12 +743,15 @@ fun EmployeeFormScreen(
                         pfApplicable = pfApplicable,
                         esicApplicable = esicApplicable,
                         ptrcApplicable = ptrcApplicable,
+                        mlwfApplicable = mlwfApplicable,
                         actualPfPctOverride = existingEmployee?.actualPfPctOverride ?: -1.0,
                         actualEsicPctOverride = existingEmployee?.actualEsicPctOverride ?: -1.0,
                         actualPtrcOverride = existingEmployee?.actualPtrcOverride ?: -1.0,
+                        actualMlwfOverride = existingEmployee?.actualMlwfOverride ?: -1.0,
                         compPfPctOverride = existingEmployee?.compPfPctOverride ?: -1.0,
                         compEsicPctOverride = existingEmployee?.compEsicPctOverride ?: -1.0,
                         compPtrcOverride = existingEmployee?.compPtrcOverride ?: -1.0,
+                        compMlwfOverride = existingEmployee?.compMlwfOverride ?: -1.0,
                         photoBase64 = photoBase64,
                         notes = notes.trim(),
                         isPinned = existingEmployee?.isPinned ?: false,
