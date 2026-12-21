@@ -52,6 +52,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.ui.components.AppUpdateSettingsCard
+import com.example.util.UpdateConfig
+import com.example.util.UpdateState
 
 @Composable
 fun SettingsScreen(
@@ -62,7 +65,12 @@ fun SettingsScreen(
     onOpenEcrImport: () -> Unit,
     onOpenRateSheets: () -> Unit,
     onOpenDeductions: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    updateConfig: UpdateConfig = UpdateConfig(),
+    updateState: UpdateState = UpdateState.NotConfigured,
+    onSaveUpdateConfig: (repoInput: String, branch: String, token: String, autoCheck: Boolean, checkAfterSave: Boolean) -> Unit = { _, _, _, _, _ -> },
+    onCheckForUpdates: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {}
 ) {
     var editingFirmId by remember {
         mutableStateOf(firms.firstOrNull()?.id ?: DefaultFirms.UTILITY_ID)
@@ -95,6 +103,17 @@ fun SettingsScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // In-App GitHub Updater Card
+        item {
+            AppUpdateSettingsCard(
+                config = updateConfig,
+                state = updateState,
+                onSaveConfig = onSaveUpdateConfig,
+                onCheckNow = onCheckForUpdates,
+                onOpenUpdateDialog = onOpenUpdateDialog
+            )
+        }
+
         // Direct Bulk Import Tool Card
         item {
             Surface(

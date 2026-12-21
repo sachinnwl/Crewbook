@@ -6,4 +6,7 @@
     <files-path
         name="employee_photos"
         path="employee_photos/" />
+    <cache-path
+        name="app_updates"
+        path="updates/" />
 </paths>

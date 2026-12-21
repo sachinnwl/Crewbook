@@ -35,10 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -79,6 +83,8 @@ import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
 import com.example.ui.viewmodel.PdfAction
+import com.example.ui.components.AppUpdateDialog
+import com.example.util.AppUpdaterController
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
 import com.example.util.XlsxEngine
@@ -175,6 +181,27 @@ fun CrewBookApp(
         DefaultFirms.UTILITY_ID
     } else selectedFirmId
     val defaultFirmPrefix = firms.firstOrNull { it.id == defaultFirmIdForCreate }?.shortCode ?: "UES"
+
+    val appContext = context.applicationContext
+    val updater = remember(appContext, scope) { AppUpdaterController(appContext, scope) }
+    val updateConfig by updater.config.collectAsStateWithLifecycle()
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    val showUpdateDialog by updater.showDialog.collectAsStateWithLifecycle()
+
+    LaunchedEffect(updater) {
+        updater.autoCheckIfEnabled()
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, updater) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updater.refreshInstallPermission()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -478,7 +505,12 @@ fun CrewBookApp(
                                     credentialManager = credentialManager,
                                     scope = scope
                                 )
-                            }
+                            },
+                            updateConfig = updateConfig,
+                            updateState = updateState,
+                            onSaveUpdateConfig = updater::saveConfig,
+                            onCheckForUpdates = { updater.checkForUpdates(manual = true) },
+                            onOpenUpdateDialog = updater::reopenDialog
                         )
                     }
 
@@ -679,5 +711,15 @@ fun CrewBookApp(
                 }
             }
         }
+    }
+
+    if (showUpdateDialog) {
+        AppUpdateDialog(
+            state = updateState,
+            onDownload = updater::startDownload,
+            onInstallOrPermission = { updater.installOrGrantPermission(context) },
+            onCancelDownload = updater::cancelDownload,
+            onDismiss = updater::dismissDialog
+        )
     }
 }
