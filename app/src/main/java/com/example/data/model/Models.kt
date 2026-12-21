@@ -343,6 +343,9 @@ data class Employee(
     val compPtrcOverride: Double = -1.0,
     val photoBase64: String = "",
     val notes: String = "",
+    val isPinned: Boolean = false,
+    val bloodGroup: String = "",
+    val fatherOrSpouseName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

@@ -714,7 +714,7 @@ object XlsxEngine {
         return out
     }
 
-    private fun writeWorkbook(file: File, sheets: List<WorkbookSheet>) {
+    internal fun writeWorkbook(file: File, sheets: List<WorkbookSheet>) {
         val nsMain = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
         val nsRelDoc = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
         val nsRelPkg = "http://schemas.openxmlformats.org/package/2006/relationships"

@@ -25,18 +25,26 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.Cake
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PendingActions
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -45,6 +53,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,8 +73,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
+import com.example.ui.components.CrewBookSearchField
+import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
@@ -69,12 +88,16 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SlateNavy
 import com.example.ui.theme.SlateNavyDark
 import com.example.ui.theme.SlateNavyLight
+import com.example.ui.viewmodel.CelebrationAlert
 import com.example.ui.viewmodel.DashboardSummary
+import com.example.ui.viewmodel.FirmSiteMatrixRow
+import com.example.util.rememberIsOnline
 
 @Composable
 fun DashboardScreen(
     summary: DashboardSummary,
     firms: List<BusinessProfile>,
+    allEmployees: List<Employee> = emptyList(),
     selectedFirmId: String,
     userDisplayName: String,
     onSelectFirm: (String) -> Unit,
@@ -84,12 +107,31 @@ fun DashboardScreen(
     onOpenSalarySheets: () -> Unit,
     onOpenRateSheets: () -> Unit,
     onOpenEmployees: (filterKycPending: Boolean) -> Unit,
+    onOpenEmployee: (String) -> Unit = {},
     onOpenSite: (String) -> Unit = {},
+    onOpenFirmSite: (firmId: String, site: String) -> Unit = { _, site -> onOpenSite(site) },
     onOpenSlips: () -> Unit,
     onOpenSettings: () -> Unit,
     onShareSlip: (SalarySlip) -> Unit,
     onPreviewSlip: (SalarySlip) -> Unit
 ) {
+    val context = LocalContext.current
+    val isOnline = rememberIsOnline()
+    var quickQuery by remember { mutableStateOf("") }
+    val quickMatches = remember(allEmployees, quickQuery) {
+        val q = quickQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else allEmployees.filter { emp ->
+            emp.fullName.lowercase().contains(q) ||
+                emp.empCode.lowercase().contains(q) ||
+                emp.mobileNumber.contains(q) ||
+                emp.uanNumber.contains(q) ||
+                emp.esiNumber.contains(q) ||
+                emp.siteLocation.lowercase().contains(q) ||
+                emp.aadhaarNumber.contains(q)
+        }.take(6)
+    }
+
     val activeFirm = firms.firstOrNull { it.id == selectedFirmId }
     val companyLabel = activeFirm?.companyName
         ?: "Utility & Vedant Engineering"
@@ -151,18 +193,39 @@ fun DashboardScreen(
                                     color = Color.White
                                 )
                             }
-                            Surface(
-                                color = Color.White.copy(alpha = 0.14f),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.clickable(onClick = onOpenSettings)
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text(
-                                    text = PayrollFormatters.monthLabelFromKey(summary.currentMonthKey),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.14f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.clickable(onClick = onOpenSettings)
+                                ) {
+                                    Text(
+                                        text = PayrollFormatters.monthLabelFromKey(summary.currentMonthKey),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isOnline) Icons.Rounded.CloudDone else Icons.Rounded.CloudOff,
+                                        contentDescription = if (isOnline) "Online synced" else "Offline cached",
+                                        tint = if (isOnline) Color(0xFF86EFAC) else Color(0xFFFDE68A),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = if (isOnline) "Synced" else "Offline cache",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isOnline) Color(0xFF86EFAC) else Color(0xFFFDE68A)
+                                    )
+                                }
                             }
                         }
 
@@ -206,6 +269,199 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Instant Field Quick Find
+        item {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CrewBookSearchField(
+                    query = quickQuery,
+                    onQueryChange = { quickQuery = it },
+                    placeholder = "Quick find crew: name, mobile, UAN, ESI...",
+                    testTag = "dashboard_quick_find_input"
+                )
+                if (quickQuery.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (quickMatches.isEmpty()) {
+                            Text(
+                                text = "No matching employee found.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        } else {
+                            Column {
+                                quickMatches.forEachIndexed { idx, emp ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                quickQuery = ""
+                                                onOpenEmployee(emp.id)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        EmployeeAvatar(fullName = emp.fullName, photoBase64 = emp.photoBase64, size = 36.dp)
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = emp.fullName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = listOf(emp.siteLocation, emp.uanNumber.takeIf { it.isNotBlank() }?.let { "UAN $it" }.orEmpty())
+                                                    .filter { it.isNotBlank() }
+                                                    .joinToString(" • ")
+                                                    .ifBlank { emp.firmName },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (emp.mobileNumber.isNotBlank()) {
+                                            IconButton(onClick = {
+                                                runCatching {
+                                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${emp.mobileNumber}")))
+                                                }
+                                            }) {
+                                                Icon(
+                                                    Icons.Rounded.Call,
+                                                    contentDescription = "Call ${emp.fullName}",
+                                                    tint = MaterialTheme.colorScheme.tertiary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (idx != quickMatches.lastIndex) {
+                                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pinned Key Crew Row
+        if (summary.pinnedEmployees.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Pinned Contacts",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        summary.pinnedEmployees.forEach { emp ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.clickable { onOpenEmployee(emp.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    EmployeeAvatar(fullName = emp.fullName, photoBase64 = emp.photoBase64, size = 34.dp)
+                                    Column {
+                                        Text(
+                                            text = emp.fullName.substringBefore(" "),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = emp.siteLocation.ifBlank { "Crew" },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Firm × Site Headcount Matrix (when viewing All Firms)
+        if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID && summary.firmSiteMatrix.isNotEmpty()) {
+            item {
+                FirmSiteMatrixCard(
+                    rows = summary.firmSiteMatrix,
+                    onCellClick = onOpenFirmSite,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+        }
+
+        // Upcoming Birthdays, Work Anniversaries & Flagged Notes Card
+        if (summary.upcomingCelebrations.isNotEmpty() || summary.flaggedNotesCount > 0) {
+            item {
+                OwnerAlertsCard(
+                    celebrations = summary.upcomingCelebrations,
+                    flaggedNotesCount = summary.flaggedNotesCount,
+                    onOpenEmployee = onOpenEmployee,
+                    onWishWhatsApp = { alert ->
+                        val digits = alert.employee.mobileNumber.filter { it.isDigit() }.let {
+                            if (it.length == 12 && it.startsWith("91")) it.substring(2)
+                            else if (it.length >= 10) it.takeLast(10) else it
+                        }
+                        if (digits.length == 10) {
+                            val msg = if (alert.type == "Birthday") {
+                                "Happy Birthday ${alert.employee.fullName.substringBefore(" ")}! Wishing you good health and success."
+                            } else {
+                                "Happy Work Anniversary ${alert.employee.fullName.substringBefore(" ")}! Thank you for your dedication."
+                            }
+                            runCatching {
+                                val url = "https://wa.me/91$digits?text=${Uri.encode(msg)}"
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            }.onFailure {
+                                Toast.makeText(context, "Could not open WhatsApp", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
         }
 
@@ -851,5 +1107,188 @@ private fun ReadinessProgressRow(
                 .height(6.dp)
                 .clip(RoundedCornerShape(4.dp))
         )
+    }
+}
+
+@Composable
+private fun FirmSiteMatrixCard(
+    rows: List<FirmSiteMatrixRow>,
+    onCellClick: (firmId: String, site: String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Active Crew Matrix",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "UES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.width(42.dp)
+                    )
+                    Text(
+                        text = "VES",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.width(42.dp)
+                    )
+                }
+            }
+            rows.forEachIndexed { idx, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = row.site,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (row.utilityCount > 0) 1f else 0.35f),
+                            modifier = Modifier
+                                .width(42.dp)
+                                .clickable { onCellClick(DefaultFirms.UTILITY_ID, row.site) }
+                        ) {
+                            Text(
+                                text = row.utilityCount.toString(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = if (row.vedantCount > 0) 1f else 0.35f),
+                            modifier = Modifier
+                                .width(42.dp)
+                                .clickable { onCellClick(DefaultFirms.VEDANT_ID, row.site) }
+                        ) {
+                            Text(
+                                text = row.vedantCount.toString(),
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+                if (idx != rows.lastIndex) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnerAlertsCard(
+    celebrations: List<CelebrationAlert>,
+    flaggedNotesCount: Int,
+    onOpenEmployee: (String) -> Unit,
+    onWishWhatsApp: (CelebrationAlert) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(
+                    imageVector = Icons.Rounded.Cake,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "Owner Alerts & Wishes",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            if (flaggedNotesCount > 0) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.secondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "$flaggedNotesCount active ${if (flaggedNotesCount == 1) "record has" else "records have"} notes flagged to verify",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+            celebrations.forEach { alert ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenEmployee(alert.employee.id) }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${alert.employee.fullName} — ${alert.type}",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = when (alert.daysAway) {
+                                0 -> "Today (${alert.displayDate})"
+                                1 -> "Tomorrow (${alert.displayDate})"
+                                else -> "In ${alert.daysAway} days (${alert.displayDate})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (alert.employee.mobileNumber.filter { it.isDigit() }.length >= 10) {
+                        IconButton(onClick = { onWishWhatsApp(alert) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Chat,
+                                contentDescription = "Wish ${alert.employee.fullName} on WhatsApp",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

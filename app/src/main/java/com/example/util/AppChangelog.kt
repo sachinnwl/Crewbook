@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "1.5",
+            versionCode = 6,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "In-App Updater Fix: Instant GitHub API version check (bypasses CDN delay), cache-busted APK download, Cancel button during checks, visible auto-check status/errors, and minSdk-safe APK verification.",
+                "Smart Employee Sharing: Share single profile or selected roster via WhatsApp/Text, Copy, Branded PDF, Excel (.xlsx), CSV, or 2×3 ID Card PDF sheet — with Aadhaar/PAN/Bank masking & wage-rate toggles.",
+                "Owner Command Center: Live Synced/Offline badge, Home Quick Find search with Call button, Pinned Contacts row, Firm × Site Matrix, and Birthday/Anniversary/Flagged Note alerts.",
+                "Employee Details & Bulk Pay: Added Father/Spouse Name & Blood Group fields, Pin/Unpin shortcut, one-tap copy buttons, and multi-select Bulk Mark Paid on Salary Slips."
+            )
+        ),
+        AppReleaseNote(
             versionName = "1.4",
             versionCode = 5,
             date = "21 Dec 2026",

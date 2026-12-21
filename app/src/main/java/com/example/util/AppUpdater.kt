@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -93,6 +94,9 @@ object AppUpdater {
     private const val MAX_REDIRECTS = 6
     private const val CONNECT_TIMEOUT_MS = 15_000
     private const val READ_TIMEOUT_MS = 30_000
+    private const val MANIFEST_CONNECT_TIMEOUT_MS = 10_000
+    private const val MANIFEST_READ_TIMEOUT_MS = 12_000
+    private const val MANIFEST_TOTAL_TIMEOUT_MS = 24_000L
 
     private val GITHUB_AUTH_HOSTS = setOf(
         "raw.githubusercontent.com",
@@ -159,6 +163,12 @@ object AppUpdater {
         return "$owner/$repo"
     }
 
+    fun apiVersionManifestUrl(config: UpdateConfig): String? {
+        val repo = config.normalizedRepo ?: return null
+        val branch = Uri.encode(config.cleanBranch)
+        return "https://api.github.com/repos/$repo/contents/version.json?ref=$branch"
+    }
+
     fun versionManifestUrl(config: UpdateConfig): String? {
         val repo = config.normalizedRepo ?: return null
         val branch = Uri.encode(config.cleanBranch)
@@ -169,6 +179,12 @@ object AppUpdater {
     fun resolveApkUrl(config: UpdateConfig, rawApkUrl: String): String? {
         val clean = rawApkUrl.trim()
         if (clean.isEmpty()) return null
+        // Convert GitHub web "blob" URLs to direct raw URLs automatically.
+        val blobRegex = Regex("^https?://github\\.com/([^/]+/[^/]+)/blob/(.+)$", RegexOption.IGNORE_CASE)
+        val blobMatch = blobRegex.matchEntire(clean)
+        if (blobMatch != null) {
+            return "https://raw.githubusercontent.com/${blobMatch.groupValues[1]}/${blobMatch.groupValues[2]}"
+        }
         return if (clean.startsWith("https://", ignoreCase = true)) {
             clean
         } else if (clean.startsWith("http://", ignoreCase = true)) {
@@ -181,71 +197,91 @@ object AppUpdater {
         }
     }
 
+    private fun withCacheBusterIfRawGitHub(urlString: String): String {
+        return try {
+            val host = URL(urlString).host.lowercase(Locale.US)
+            if (host == "raw.githubusercontent.com" && !urlString.contains("t=")) {
+                val sep = if (urlString.contains("?")) "&" else "?"
+                "$urlString${sep}t=${System.currentTimeMillis()}"
+            } else {
+                urlString
+            }
+        } catch (_: Exception) {
+            urlString
+        }
+    }
+
     suspend fun checkForUpdates(config: UpdateConfig): Result<UpdateMetadata> =
         withContext(Dispatchers.IO) {
             try {
-                val manifestUrl = versionManifestUrl(config)
+                val apiUrl = apiVersionManifestUrl(config)
                     ?: return@withContext Result.failure(
                         IllegalArgumentException("Enter a valid GitHub repository (e.g., username/CrewBook).")
                     )
-                val conn = openHttpsConnection(
-                    urlString = manifestUrl,
-                    token = config.githubToken,
-                    noCache = true
-                )
-                try {
-                    val code = conn.responseCode
-                    if (code == HttpURLConnection.HTTP_NOT_FOUND) {
-                        return@withContext Result.failure(
-                            IllegalStateException(
-                                "version.json not found on branch \"${config.cleanBranch}\". Push the repo update first, or add a token if the repo is private."
-                            )
+                val rawUrl = versionManifestUrl(config)!!
+
+                // Try GitHub Contents API first (no 5-minute CDN cache), fall back to raw.githubusercontent.com
+                val body = withTimeout(MANIFEST_TOTAL_TIMEOUT_MS) {
+                    val apiResult = fetchManifestJson(
+                        urlString = apiUrl,
+                        token = config.githubToken,
+                        acceptHeader = "application/vnd.github.raw+json",
+                        branch = config.cleanBranch
+                    )
+                    if (apiResult.isSuccess) {
+                        apiResult.getOrThrow()
+                    } else {
+                        val rawResult = fetchManifestJson(
+                            urlString = rawUrl,
+                            token = config.githubToken,
+                            acceptHeader = "*/*",
+                            branch = config.cleanBranch
                         )
-                    }
-                    if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
-                        return@withContext Result.failure(
-                            IllegalStateException("Access denied (HTTP $code). Add a valid GitHub token if this repo is private.")
-                        )
-                    }
-                    if (code !in 200..299) {
-                        return@withContext Result.failure(
-                            IllegalStateException("GitHub returned HTTP $code while checking for updates.")
-                        )
-                    }
-                    val body = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val json = JSONObject(body)
-                    val versionCode = json.optInt("versionCode", -1)
-                    val versionName = json.optString("versionName", "").trim()
-                    val apkUrl = json.optString("apkUrl", "CrewBook.apk").trim()
-                    val releaseNotes = json.optString("releaseNotes", "").trim()
-                    val publishedAt = json.optString("publishedAt", "").trim()
-                    val changesArray = json.optJSONArray("changes")
-                    val changes = buildList {
-                        if (changesArray != null) {
-                            for (i in 0 until changesArray.length()) {
-                                val item = changesArray.optString(i, "").trim()
-                                if (item.isNotEmpty()) add(item)
+                        if (rawResult.isSuccess) {
+                            rawResult.getOrThrow()
+                        } else {
+                            val apiErr = apiResult.exceptionOrNull()
+                            val rawErr = rawResult.exceptionOrNull()
+                            val preferred = if (apiErr?.message?.contains("Access denied", ignoreCase = true) == true) {
+                                apiErr
+                            } else {
+                                rawErr ?: apiErr
                             }
+                            throw preferred ?: IllegalStateException("Could not reach GitHub.")
                         }
                     }
-                    if (versionCode <= 0 || versionName.isEmpty()) {
-                        return@withContext Result.failure(
-                            IllegalStateException("Invalid version.json format on GitHub.")
-                        )
-                    }
-                    Result.success(
-                        UpdateMetadata(
-                            versionCode = versionCode,
-                            versionName = versionName,
-                            apkUrl = apkUrl,
-                            releaseNotes = releaseNotes,
-                            publishedAt = publishedAt,
-                            changes = changes
-                        )
-                    )
-                } finally {
-                    conn.disconnect()
                 }
+
+                val json = JSONObject(body)
+                val versionCode = json.optInt("versionCode", -1)
+                val versionName = json.optString("versionName", "").trim()
+                val apkUrl = json.optString("apkUrl", "CrewBook.apk").trim()
+                val releaseNotes = json.optString("releaseNotes", "").trim()
+                val publishedAt = json.optString("publishedAt", "").trim()
+                val changesArray = json.optJSONArray("changes")
+                val changes = buildList {
+                    if (changesArray != null) {
+                        for (i in 0 until changesArray.length()) {
+                            val item = changesArray.optString(i, "").trim()
+                            if (item.isNotEmpty()) add(item)
+                        }
+                    }
+                }
+                if (versionCode <= 0 || versionName.isEmpty()) {
+                    return@withContext Result.failure(
+                        IllegalStateException("Invalid version.json format on GitHub.")
+                    )
+                }
+                Result.success(
+                    UpdateMetadata(
+                        versionCode = versionCode,
+                        versionName = versionName,
+                        apkUrl = apkUrl,
+                        releaseNotes = releaseNotes,
+                        publishedAt = publishedAt,
+                        changes = changes
+                    )
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -257,6 +293,45 @@ object AppUpdater {
                 )
             }
         }
+
+    private fun fetchManifestJson(
+        urlString: String,
+        token: String,
+        acceptHeader: String,
+        branch: String
+    ): Result<String> {
+        val conn = openHttpsConnection(
+            urlString = urlString,
+            token = token,
+            noCache = true,
+            acceptHeader = acceptHeader,
+            connectTimeoutMs = MANIFEST_CONNECT_TIMEOUT_MS,
+            readTimeoutMs = MANIFEST_READ_TIMEOUT_MS
+        )
+        return try {
+            val code = conn.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return Result.failure(
+                    IllegalStateException(
+                        "version.json not found on branch \"$branch\". Push the repo update first, or add a token if the repo is private."
+                    )
+                )
+            }
+            if (code == HttpURLConnection.HTTP_UNAUTHORIZED || code == HttpURLConnection.HTTP_FORBIDDEN) {
+                return Result.failure(
+                    IllegalStateException("Access denied (HTTP $code). Add a valid GitHub token if this repo is private.")
+                )
+            }
+            if (code !in 200..299) {
+                return Result.failure(
+                    IllegalStateException("GitHub returned HTTP $code while checking for updates.")
+                )
+            }
+            Result.success(conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() })
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     suspend fun downloadUpdateApk(
         context: Context,
@@ -271,10 +346,11 @@ object AppUpdater {
         if (partFile.exists()) partFile.delete()
 
         try {
+            val freshApkUrl = withCacheBusterIfRawGitHub(apkUrl)
             val conn = openHttpsConnection(
-                urlString = apkUrl,
+                urlString = freshApkUrl,
                 token = config.githubToken,
-                noCache = false
+                noCache = true
             )
             try {
                 val code = conn.responseCode
@@ -320,18 +396,38 @@ object AppUpdater {
             }
 
             if (!isZipHeaderValid(partFile)) {
+                val snippet = runCatching {
+                    partFile.inputStream().use { input ->
+                        val buf = ByteArray(64)
+                        val count = input.read(buf)
+                        if (count > 0) String(buf, 0, count, Charsets.UTF_8) else ""
+                    }
+                }.getOrDefault("")
                 partFile.delete()
-                return@withContext Result.failure(
-                    IllegalStateException("Downloaded file is not a valid APK. Make sure CrewBook.apk is committed directly on GitHub.")
-                )
+                val msg = if (snippet.contains("git-lfs.github.com", ignoreCase = true)) {
+                    "CrewBook.apk is stored as a Git LFS pointer. Commit the binary APK directly to GitHub (without LFS)."
+                } else {
+                    "Downloaded file is not a valid APK. Make sure CrewBook.apk is committed directly on GitHub."
+                }
+                return@withContext Result.failure(IllegalStateException(msg))
             }
 
-            val archivePkg = readArchivePackageName(context, partFile)
-            if (archivePkg != null && archivePkg != context.packageName) {
-                partFile.delete()
-                return@withContext Result.failure(
-                    IllegalStateException("APK package mismatch ($archivePkg). Update aborted for safety.")
-                )
+            val archiveInfo = readArchivePackageInfo(context, partFile)
+            if (archiveInfo != null) {
+                if (archiveInfo.first != context.packageName) {
+                    partFile.delete()
+                    return@withContext Result.failure(
+                        IllegalStateException("APK package mismatch (${archiveInfo.first}). Update aborted for safety.")
+                    )
+                }
+                if (archiveInfo.second in 1 until metadata.versionCode) {
+                    partFile.delete()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "GitHub is still serving an older APK (Build ${archiveInfo.second} instead of ${metadata.versionCode}). Wait 1–2 minutes and try again."
+                        )
+                    )
+                }
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -357,7 +453,10 @@ object AppUpdater {
     private fun openHttpsConnection(
         urlString: String,
         token: String,
-        noCache: Boolean
+        noCache: Boolean,
+        acceptHeader: String = "*/*",
+        connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
+        readTimeoutMs: Int = READ_TIMEOUT_MS
     ): HttpURLConnection {
         var currentUrl = urlString
         var redirects = 0
@@ -368,10 +467,10 @@ object AppUpdater {
             }
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
-                connectTimeout = CONNECT_TIMEOUT_MS
-                readTimeout = READ_TIMEOUT_MS
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
                 requestMethod = "GET"
-                setRequestProperty("Accept", "*/*")
+                setRequestProperty("Accept", acceptHeader)
                 setRequestProperty("User-Agent", "CrewBook-Android/${BuildConfig.VERSION_NAME}")
                 if (noCache) {
                     setRequestProperty("Cache-Control", "no-cache")
@@ -423,7 +522,7 @@ object AppUpdater {
     }
 
     @Suppress("DEPRECATION")
-    private fun readArchivePackageName(context: Context, apkFile: File): String? {
+    private fun readArchivePackageInfo(context: Context, apkFile: File): Pair<String, Int>? {
         return try {
             val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.packageManager.getPackageArchiveInfo(
@@ -433,7 +532,13 @@ object AppUpdater {
             } else {
                 context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, 0)
             }
-            info?.packageName
+            if (info == null) return null
+            val vCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                info.longVersionCode.toInt()
+            } else {
+                info.versionCode
+            }
+            info.packageName to vCode
         } catch (_: Exception) {
             null
         }
@@ -525,7 +630,8 @@ class AppUpdaterController(
         autoCheckOnLaunch: Boolean,
         checkAfterSave: Boolean = false
     ) {
-        val updated = _config.value.copy(
+        val previous = _config.value
+        val updated = previous.copy(
             repoInput = repoInput.trim(),
             branch = branch.trim().ifBlank { "main" },
             githubToken = githubToken.trim(),
@@ -534,11 +640,16 @@ class AppUpdaterController(
         AppUpdater.saveConfig(appContext, updated)
         _config.value = updated
         if (!updated.isConfigured) {
+            activeJob?.cancel()
+            activeJob = null
             _state.value = UpdateState.NotConfigured
             return
         }
+        val turnedAutoCheckOn = autoCheckOnLaunch && !previous.autoCheckOnLaunch
         if (checkAfterSave) {
             checkForUpdates(manual = true)
+        } else if (turnedAutoCheckOn) {
+            checkForUpdates(manual = false)
         } else if (_state.value is UpdateState.NotConfigured) {
             _state.value = UpdateState.Idle
         }
@@ -548,6 +659,14 @@ class AppUpdaterController(
         val cfg = _config.value
         if (cfg.isConfigured && cfg.autoCheckOnLaunch) {
             checkForUpdates(manual = false)
+        }
+    }
+
+    fun cancelCheck() {
+        if (_state.value is UpdateState.Checking) {
+            activeJob?.cancel()
+            activeJob = null
+            _state.value = if (_config.value.isConfigured) UpdateState.Idle else UpdateState.NotConfigured
         }
     }
 
@@ -561,45 +680,56 @@ class AppUpdaterController(
             }
             return
         }
-        if (_state.value is UpdateState.Checking || _state.value is UpdateState.Downloading) return
+        // Never interrupt an active APK download. For checks, allow a manual check to cancel & retry.
+        if (_state.value is UpdateState.Downloading) return
+        if (!manual && _state.value is UpdateState.Checking) return
 
         activeJob?.cancel()
         activeJob = scope.launch {
             _state.value = UpdateState.Checking(manual = manual)
-            val result = AppUpdater.checkForUpdates(cfg)
-            val nowMs = System.currentTimeMillis()
-            val stampedCfg = cfg.copy(lastCheckedAtMs = nowMs)
-            AppUpdater.saveConfig(appContext, stampedCfg)
-            _config.value = stampedCfg
+            try {
+                val result = AppUpdater.checkForUpdates(cfg)
+                val nowMs = System.currentTimeMillis()
+                val stampedCfg = _config.value.copy(lastCheckedAtMs = nowMs)
+                AppUpdater.saveConfig(appContext, stampedCfg)
+                _config.value = stampedCfg
 
-            result.fold(
-                onSuccess = { metadata ->
-                    if (metadata.versionCode > AppUpdater.currentVersionCode) {
-                        val resolvedUrl = AppUpdater.resolveApkUrl(stampedCfg, metadata.apkUrl)
-                        if (resolvedUrl == null) {
-                            _state.value = UpdateState.Error(
-                                "version.json has an invalid APK download URL.",
-                                manual = manual
-                            )
+                result.fold(
+                    onSuccess = { metadata ->
+                        if (metadata.versionCode > AppUpdater.currentVersionCode) {
+                            val resolvedUrl = AppUpdater.resolveApkUrl(stampedCfg, metadata.apkUrl)
+                            if (resolvedUrl == null) {
+                                _state.value = UpdateState.Error(
+                                    "version.json has an invalid APK download URL.",
+                                    manual = manual
+                                )
+                            } else {
+                                _state.value = UpdateState.UpdateAvailable(metadata, resolvedUrl)
+                                _showDialog.value = true
+                            }
                         } else {
-                            _state.value = UpdateState.UpdateAvailable(metadata, resolvedUrl)
-                            _showDialog.value = true
+                            _state.value = UpdateState.UpToDate(
+                                currentVersionName = AppUpdater.currentVersionName,
+                                currentVersionCode = AppUpdater.currentVersionCode,
+                                checkedAtMs = nowMs
+                            )
                         }
-                    } else {
-                        _state.value = UpdateState.UpToDate(
-                            currentVersionName = AppUpdater.currentVersionName,
-                            currentVersionCode = AppUpdater.currentVersionCode,
-                            checkedAtMs = nowMs
+                    },
+                    onFailure = { err ->
+                        _state.value = UpdateState.Error(
+                            message = err.message ?: "Failed to check for updates.",
+                            manual = manual
                         )
                     }
-                },
-                onFailure = { err ->
-                    _state.value = UpdateState.Error(
-                        message = err.message ?: "Failed to check for updates.",
-                        manual = manual
-                    )
-                }
-            )
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _state.value = UpdateState.Error(
+                    message = e.message?.takeIf { it.isNotBlank() } ?: "Failed to check for updates.",
+                    manual = manual
+                )
+            }
         }
     }
 

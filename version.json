@@ -1,14 +1,13 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4",
+  "versionCode": 6,
+  "versionName": "1.5",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "Cleaner Dashboard with site-wise headcount & PF/ESIC/HR readiness bars, Crew sort + WhatsApp + CSV roster export, Salary Slips search & status filters, and decluttered Settings.",
+  "releaseNotes": "Reliable in-app updater fix (instant GitHub API check, Cancel button, visible auto-check status/errors), Owner Command Center (Quick Find, Pinned Contacts, Firm × Site Matrix, Alerts), All-Options Share Sheet (Text/PDF/Excel/CSV/ID Cards), and Salary Slips Bulk Mark Paid.",
   "changes": [
-    "Dashboard: Added live Active Crew by Site chips (tap to filter) and Active Crew Readiness bars (UAN, ESIC, DOB/DOJ, Mobile).",
-    "Dashboard: Slimmed down synced ECR banner and showed active-only KYC count plus pending payout ₹ total.",
-    "Crew List: Added Sort menu (Name, Rate, Site, DOJ), one-tap WhatsApp message button, and Share Roster CSV export.",
-    "Salary Slips: Added search bar, Pending/Paid status chips, and Paid vs Pending ₹ breakdown.",
-    "Settings: Removed the outdated Future Roadmap card for a cleaner More screen."
+    "In-App Updater Fix: Instant GitHub API version check (bypasses CDN delay), cache-busted APK download, Cancel button during checks, visible auto-check status/errors, and minSdk-safe APK verification.",
+    "Smart Employee Sharing: Share single profile or selected roster via WhatsApp/Text, Copy, Branded PDF, Excel (.xlsx), CSV, or 2×3 ID Card PDF sheet — with Aadhaar/PAN/Bank masking & wage-rate toggles.",
+    "Owner Command Center: Live Synced/Offline badge, Home Quick Find search with Call button, Pinned Contacts row, Firm × Site Matrix, and Birthday/Anniversary/Flagged Note alerts.",
+    "Employee Details & Bulk Pay: Added Father/Spouse Name & Blood Group fields, Pin/Unpin shortcut, one-tap copy buttons, and multi-select Bulk Mark Paid on Salary Slips."
   ],
   "publishedAt": "2026-12-21"
 }

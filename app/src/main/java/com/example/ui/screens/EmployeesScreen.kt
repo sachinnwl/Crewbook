@@ -45,7 +45,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -85,6 +87,7 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.UiState
 import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmployeeAvatar
+import com.example.ui.components.EmployeeShareSheet
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EmploymentStatusPill
 import com.example.ui.components.FirmBadge
@@ -131,6 +134,8 @@ fun EmployeesScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
+    var shareTargetEmployees by remember { mutableStateOf<List<Employee>?>(null) }
+    var shareTargetTitle by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(EmployeeSort.NAME) }
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -262,21 +267,27 @@ fun EmployeesScreen(
                             emp.panNumber.lowercase().contains(q)
                         matchesFirm && matchesSite && matchesFilter && matchesQuery
                     }
-                    when (sortOrder) {
-                        EmployeeSort.NAME -> matched.sortedBy { it.fullName.lowercase() }
+                    val sorted = when (sortOrder) {
+                        EmployeeSort.NAME -> matched.sortedWith(
+                            compareByDescending<Employee> { it.isPinned }.thenBy { it.fullName.lowercase() }
+                        )
                         EmployeeSort.RATE -> matched.sortedWith(
-                            compareByDescending<Employee> { maxOf(it.actualDailyRate, it.complianceDailyRate, it.totalPackageMonthly) }
+                            compareByDescending<Employee> { it.isPinned }
+                                .thenByDescending { maxOf(it.actualDailyRate, it.complianceDailyRate, it.totalPackageMonthly) }
                                 .thenBy { it.fullName.lowercase() }
                         )
                         EmployeeSort.SITE -> matched.sortedWith(
-                            compareBy<Employee> { it.siteLocation.ifBlank { "zzz" }.lowercase() }
+                            compareByDescending<Employee> { it.isPinned }
+                                .thenBy { it.siteLocation.ifBlank { "zzz" }.lowercase() }
                                 .thenBy { it.fullName.lowercase() }
                         )
                         EmployeeSort.DOJ -> matched.sortedWith(
-                            compareBy<Employee> { dojSortKey(it.dateOfJoining) }
+                            compareByDescending<Employee> { it.isPinned }
+                                .thenBy { dojSortKey(it.dateOfJoining) }
                                 .thenBy { it.fullName.lowercase() }
                         )
                     }
+                    sorted
                 }
 
                 if (all.isEmpty()) {
@@ -359,11 +370,27 @@ fun EmployeesScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = {
+                                        val selected = allLoadedEmployees.filter { it.id in selectedIds }
+                                        if (selected.isNotEmpty()) {
+                                            shareTargetTitle = "Selected Crew (${selected.size})"
+                                            shareTargetEmployees = selected
+                                        }
+                                    },
+                                    enabled = selectedIds.isNotEmpty() && !isSaving,
+                                    modifier = Modifier.testTag("share_selected_employees_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share selected employees",
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
                                 Button(
                                     onClick = { showMoveDialog = true },
                                     enabled = selectedIds.isNotEmpty() && !isSaving,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier.testTag("move_selected_site_button")
                                 ) {
                                     Icon(
@@ -371,8 +398,8 @@ fun EmployeesScreen(
                                         contentDescription = null,
                                         modifier = Modifier.size(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Move Site", maxLines = 1)
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Move", maxLines = 1)
                                 }
                             }
                         }
@@ -457,17 +484,23 @@ fun EmployeesScreen(
                                     Text("Select", maxLines = 1)
                                 }
                                 TextButton(
-                                    onClick = { shareCrewCsv(context, filtered) },
+                                    onClick = {
+                                        val firmLabel = firms.firstOrNull { it.id == selectedFirmId }
+                                            ?.let { DefaultFirms.shortLabelFor(it) } ?: "All Firms"
+                                        val siteSuffix = if (selectedSite != DefaultSites.ALL_SITES) " • $selectedSite" else ""
+                                        shareTargetTitle = "$firmLabel$siteSuffix (${filtered.size})"
+                                        shareTargetEmployees = filtered
+                                    },
                                     contentPadding = PaddingValues(horizontal = 8.dp),
-                                    modifier = Modifier.testTag("export_crew_csv_button")
+                                    modifier = Modifier.testTag("share_filtered_crew_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = "Export CSV",
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = "Share employee list",
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("CSV", maxLines = 1)
+                                    Text("Share", maxLines = 1)
                                 }
                                 TextButton(
                                     onClick = onOpenRateSheets,
@@ -557,6 +590,18 @@ fun EmployeesScreen(
             }
         )
     }
+
+    shareTargetEmployees?.let { targetList ->
+        EmployeeShareSheet(
+            employees = targetList,
+            firms = firms,
+            title = shareTargetTitle,
+            onDismiss = {
+                shareTargetEmployees = null
+                shareTargetTitle = null
+            }
+        )
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -618,6 +663,14 @@ private fun EmployeeListCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (employee.isPinned) {
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Pinned",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         Text(
                             text = employee.fullName,
                             style = MaterialTheme.typography.titleMedium,

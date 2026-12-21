@@ -64,6 +64,7 @@ fun SettingsScreen(
     updateState: UpdateState = UpdateState.NotConfigured,
     onSaveUpdateConfig: (repoInput: String, branch: String, token: String, autoCheck: Boolean, checkAfterSave: Boolean) -> Unit = { _, _, _, _, _ -> },
     onCheckForUpdates: () -> Unit = {},
+    onCancelUpdateCheck: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {}
 ) {
     var editingFirmId by remember {
@@ -104,6 +105,7 @@ fun SettingsScreen(
                 state = updateState,
                 onSaveConfig = onSaveUpdateConfig,
                 onCheckNow = onCheckForUpdates,
+                onCancelCheck = onCancelUpdateCheck,
                 onOpenUpdateDialog = onOpenUpdateDialog
             )
         }

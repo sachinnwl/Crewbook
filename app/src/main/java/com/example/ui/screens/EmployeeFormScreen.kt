@@ -5,6 +5,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -98,6 +99,8 @@ fun EmployeeFormScreen(
     var dateOfJoining by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfJoining.orEmpty()) }
     var dateOfBirth by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfBirth.orEmpty()) }
     var gender by remember(existingEmployee) { mutableStateOf(existingEmployee?.gender.orEmpty()) }
+    var fatherOrSpouseName by remember(existingEmployee) { mutableStateOf(existingEmployee?.fatherOrSpouseName.orEmpty()) }
+    var bloodGroup by remember(existingEmployee) { mutableStateOf(existingEmployee?.bloodGroup.orEmpty()) }
     var mobileNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.mobileNumber.orEmpty()) }
     var emergencyContact by remember(existingEmployee) { mutableStateOf(existingEmployee?.emergencyContact.orEmpty()) }
     var aadhaarNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.aadhaarNumber.orEmpty()) }
@@ -391,6 +394,36 @@ fun EmployeeFormScreen(
                     }
                 }
                 OutlinedTextField(
+                    value = fatherOrSpouseName,
+                    onValueChange = { fatherOrSpouseName = it.take(100) },
+                    label = { Text("Father / Spouse Name (Optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Blood Group (Optional — printed on Gate Pass ID)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf("A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-").forEach { bg ->
+                            FilterChip(
+                                selected = bloodGroup == bg,
+                                onClick = { bloodGroup = if (bloodGroup == bg) "" else bg },
+                                label = { Text(bg) }
+                            )
+                        }
+                    }
+                }
+                OutlinedTextField(
                     value = address,
                     onValueChange = { address = it.take(250) },
                     label = { Text("Residential Address") },
@@ -659,7 +692,10 @@ fun EmployeeFormScreen(
                         compEsicPctOverride = existingEmployee?.compEsicPctOverride ?: -1.0,
                         compPtrcOverride = existingEmployee?.compPtrcOverride ?: -1.0,
                         photoBase64 = photoBase64,
-                        notes = notes.trim()
+                        notes = notes.trim(),
+                        isPinned = existingEmployee?.isPinned ?: false,
+                        bloodGroup = bloodGroup.trim().uppercase(),
+                        fatherOrSpouseName = fatherOrSpouseName.trim()
                     )
                     onSave(model)
                 },

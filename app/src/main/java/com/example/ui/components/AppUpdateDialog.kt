@@ -480,6 +480,7 @@ fun AppUpdateSettingsCard(
     state: UpdateState,
     onSaveConfig: (repoInput: String, branch: String, token: String, autoCheck: Boolean, checkAfterSave: Boolean) -> Unit,
     onCheckNow: () -> Unit,
+    onCancelCheck: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit
 ) {
     val context = LocalContext.current
@@ -492,6 +493,7 @@ fun AppUpdateSettingsCard(
     var showChangelog by remember { mutableStateOf(true) }
 
     val isBusy = state is UpdateState.Checking || state is UpdateState.Downloading
+    val isRepoValid = AppUpdater.normalizeGitHubRepo(repoInput) != null
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -562,15 +564,21 @@ fun AppUpdateSettingsCard(
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 }
+                is UpdateState.Checking -> {
+                    StatusStrip(
+                        icon = Icons.Rounded.Refresh,
+                        text = if (state.manual) "Checking GitHub for the latest version..." else "Auto-checking GitHub for updates...",
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 is UpdateState.Error -> {
-                    if (state.manual) {
-                        StatusStrip(
-                            icon = Icons.Rounded.ErrorOutline,
-                            text = state.message,
-                            containerColor = MaterialTheme.colorScheme.errorContainer,
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
-                        )
-                    }
+                    StatusStrip(
+                        icon = Icons.Rounded.ErrorOutline,
+                        text = state.message,
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    )
                 }
                 else -> Unit
             }
@@ -682,38 +690,65 @@ fun AppUpdateSettingsCard(
                     ) {
                         Icon(Icons.Rounded.Refresh, contentDescription = "Re-check", modifier = Modifier.size(18.dp))
                     }
+                } else if (state is UpdateState.Checking) {
+                    Button(
+                        onClick = {},
+                        enabled = false,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .testTag("updater_check_button")
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Checking GitHub...")
+                    }
+                    OutlinedButton(
+                        onClick = onCancelCheck,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("updater_cancel_check_button")
+                    ) {
+                        Text("Cancel")
+                    }
                 } else {
                     Button(
                         onClick = {
                             onSaveConfig(repoInput, branchInput, tokenInput, autoCheck, true)
                         },
-                        enabled = !isBusy && repoInput.isNotBlank(),
+                        enabled = !isBusy && isRepoValid,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("updater_check_button")
                     ) {
-                        if (state is UpdateState.Checking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.onPrimary
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Checking GitHub...")
-                        } else {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Save & Check for Updates", fontWeight = FontWeight.Bold)
-                        }
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Save & Check for Updates", fontWeight = FontWeight.Bold)
                     }
                 }
             }
 
-            if (AppUpdater.normalizeGitHubRepo(repoInput) == null && repoInput.isNotBlank()) {
+            if (repoInput.isBlank()) {
                 Text(
-                    text = "Format should be username/repo (for example: sachin/CrewBook).",
+                    text = if (autoCheck) {
+                        "Auto-check is ON — enter your GitHub repo above (e.g., username/CrewBook) to enable updates."
+                    } else {
+                        "Enter your GitHub repo above (e.g., username/CrewBook) to enable updates."
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (!isRepoValid) {
+                Text(
+                    text = "Format should be username/repo (or paste the full https://github.com/username/repo link).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error
                 )

@@ -374,6 +374,7 @@ fun CrewBookApp(
                         DashboardScreen(
                             summary = dashboardSummary,
                             firms = firms,
+                            allEmployees = employeesList,
                             selectedFirmId = selectedFirmId,
                             userDisplayName = userDisplayName,
                             onSelectFirm = viewModel::setSelectedFirm,
@@ -400,7 +401,20 @@ fun CrewBookApp(
                                     restoreState = true
                                 }
                             },
+                            onOpenEmployee = { empId -> navController.navigate(Routes.employeeDetail(empId)) },
                             onOpenSite = { site ->
+                                viewModel.setSelectedSite(
+                                    if (site.equals("Unassigned", ignoreCase = true)) DefaultSites.ALL_SITES else site
+                                )
+                                viewModel.setEmployeeFilter(EmployeeFilter.ACTIVE)
+                                navController.navigate(Routes.EMPLOYEES) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenFirmSite = { firmId, site ->
+                                viewModel.setSelectedFirm(firmId)
                                 viewModel.setSelectedSite(
                                     if (site.equals("Unassigned", ignoreCase = true)) DefaultSites.ALL_SITES else site
                                 )
@@ -509,7 +523,8 @@ fun CrewBookApp(
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
                             onWhatsAppSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.WHATSAPP) },
                             onTogglePaid = viewModel::toggleSlipStatus,
-                            onDeleteSlip = viewModel::deleteSalarySlip
+                            onDeleteSlip = viewModel::deleteSalarySlip,
+                            onMarkSlipsPaidBatch = viewModel::markSlipsPaidBatch
                         )
                     }
 
@@ -536,6 +551,7 @@ fun CrewBookApp(
                             updateState = updateState,
                             onSaveUpdateConfig = updater::saveConfig,
                             onCheckForUpdates = { updater.checkForUpdates(manual = true) },
+                            onCancelUpdateCheck = updater::cancelCheck,
                             onOpenUpdateDialog = updater::reopenDialog
                         )
                     }
@@ -650,9 +666,11 @@ fun CrewBookApp(
                         val empSlips = slipsList.filter { it.employeeId == empId }
                         EmployeeDetailScreen(
                             employee = employee,
+                            firms = firms,
                             slips = empSlips,
                             onBack = { navController.popBackStack() },
                             onEdit = { navController.navigate(Routes.employeeEdit(empId)) },
+                            onTogglePin = viewModel::toggleEmployeePinned,
                             onGenerateSlip = { navController.navigate(Routes.slipGenerator(empId)) },
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
                             onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) }

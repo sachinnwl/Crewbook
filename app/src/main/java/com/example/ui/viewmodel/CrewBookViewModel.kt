@@ -51,16 +51,33 @@ enum class EmployeeFilter(val label: String) {
     KYC_PENDING("KYC Pending")
 }
 
+data class CelebrationAlert(
+    val employee: Employee,
+    val type: String, // "Birthday" or "Anniversary"
+    val daysAway: Int,
+    val displayDate: String
+)
+
+data class FirmSiteMatrixRow(
+    val site: String,
+    val utilityCount: Int,
+    val vedantCount: Int
+)
+
 data class DashboardSummary(
     val totalEmployees: Int = 0,
     val activeEmployees: Int = 0,
     val inactiveEmployees: Int = 0,
     val kycPendingCount: Int = 0,
+    val flaggedNotesCount: Int = 0,
     val utilityCount: Int = 0,
     val vedantCount: Int = 0,
     val everestCount: Int = 0,
     val birlanuCount: Int = 0,
     val siteBreakdown: List<Pair<String, Int>> = emptyList(),
+    val firmSiteMatrix: List<FirmSiteMatrixRow> = emptyList(),
+    val pinnedEmployees: List<Employee> = emptyList(),
+    val upcomingCelebrations: List<CelebrationAlert> = emptyList(),
     val activeUanCount: Int = 0,
     val activeEsiCount: Int = 0,
     val activeDobDojCount: Int = 0,
@@ -216,16 +233,45 @@ class CrewBookViewModel(
                 .map { (site, list) -> site to list.size }
                 .sortedWith(compareBy<Pair<String, Int>> { it.first == "Unassigned" }.thenByDescending { it.second })
 
+            val allActive = allEmployees.filter { it.statusEnum == EmploymentStatus.ACTIVE }
+            val matrixSites = allActive
+                .map { it.siteLocation.trim().ifBlank { "Unassigned" } }
+                .distinctBy { it.lowercase() }
+                .sortedWith(compareBy<String> { it == "Unassigned" }.thenBy { it.lowercase() })
+            val matrix = matrixSites.map { site ->
+                FirmSiteMatrixRow(
+                    site = site,
+                    utilityCount = allActive.count {
+                        it.firmId == DefaultFirms.UTILITY_ID &&
+                            it.siteLocation.trim().ifBlank { "Unassigned" }.equals(site, ignoreCase = true)
+                    },
+                    vedantCount = allActive.count {
+                        it.firmId == DefaultFirms.VEDANT_ID &&
+                            it.siteLocation.trim().ifBlank { "Unassigned" }.equals(site, ignoreCase = true)
+                    }
+                )
+            }
+            val pinned = employees.filter { it.isPinned }.sortedBy { it.fullName.lowercase() }
+            val celebrations = computeUpcomingCelebrations(activeList)
+            val flaggedCount = activeList.count { emp ->
+                val note = emp.notes.lowercase()
+                note.contains("verify") || note.contains("typo") || note.contains("mismatch") || note.contains("mhab0000187")
+            }
+
             DashboardSummary(
                 totalEmployees = employees.size,
                 activeEmployees = activeList.size,
                 inactiveEmployees = employees.count { it.statusEnum == EmploymentStatus.INACTIVE },
                 kycPendingCount = activeList.count { !it.hasCompleteKyc },
+                flaggedNotesCount = flaggedCount,
                 utilityCount = allEmployees.count { it.firmId == DefaultFirms.UTILITY_ID },
                 vedantCount = allEmployees.count { it.firmId == DefaultFirms.VEDANT_ID },
                 everestCount = allEmployees.count { it.siteLocation.equals("Everest", ignoreCase = true) },
                 birlanuCount = allEmployees.count { it.siteLocation.equals("Birlanu", ignoreCase = true) },
                 siteBreakdown = siteCounts,
+                firmSiteMatrix = matrix,
+                pinnedEmployees = pinned,
+                upcomingCelebrations = celebrations,
                 activeUanCount = activeList.count { it.uanNumber.isNotBlank() },
                 activeEsiCount = activeList.count { it.esiNumber.isNotBlank() },
                 activeDobDojCount = activeList.count { it.dateOfBirth.isNotBlank() && it.dateOfJoining.isNotBlank() },
@@ -347,6 +393,44 @@ class CrewBookViewModel(
                 },
                 onFailure = { error ->
                     _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to move employees"))
+                }
+            )
+        }
+    }
+
+    fun toggleEmployeePinned(employee: Employee) {
+        val next = !employee.isPinned
+        viewModelScope.launch {
+            val res = repository.toggleEmployeePinned(currentUserId, employee.id, next)
+            res.fold(
+                onSuccess = {
+                    val msg = if (next) "Pinned ${employee.fullName} to Home" else "Unpinned ${employee.fullName}"
+                    _events.emit(CrewBookEvent.ShowMessage(msg))
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to update pin"))
+                }
+            )
+        }
+    }
+
+    fun markSlipsPaidBatch(
+        slipIds: List<String>,
+        paymentDate: String,
+        paymentMode: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.markSlipsPaidBatch(currentUserId, slipIds, paymentDate, paymentMode)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _events.emit(CrewBookEvent.ShowMessage("Marked $count ${if (count == 1) "slip" else "slips"} as Paid"))
+                    onDone()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to mark slips paid"))
                 }
             )
         }
@@ -805,4 +889,55 @@ class CrewBookViewModel(
         const val TAG = "CrewBookVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
     }
+}
+
+private fun computeUpcomingCelebrations(activeList: List<Employee>): List<CelebrationAlert> {
+    val today = java.util.Calendar.getInstance()
+    today.set(java.util.Calendar.HOUR_OF_DAY, 0)
+    today.set(java.util.Calendar.MINUTE, 0)
+    today.set(java.util.Calendar.SECOND, 0)
+    today.set(java.util.Calendar.MILLISECOND, 0)
+
+    val monthNames = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+    val alerts = mutableListOf<CelebrationAlert>()
+
+    fun checkDate(raw: String, emp: Employee, type: String) {
+        val parts = raw.trim().split("-", "/")
+        if (parts.size != 3) return
+        val day: Int
+        val month: Int
+        if (parts[0].length == 4) {
+            month = parts[1].toIntOrNull() ?: return
+            day = parts[2].toIntOrNull() ?: return
+        } else {
+            day = parts[0].toIntOrNull() ?: return
+            month = parts[1].toIntOrNull() ?: return
+        }
+        if (month !in 1..12 || day !in 1..31) return
+
+        val next = java.util.Calendar.getInstance().apply {
+            clear()
+            set(today.get(java.util.Calendar.YEAR), month - 1, day)
+        }
+        if (next.before(today)) {
+            next.add(java.util.Calendar.YEAR, 1)
+        }
+        val diffDays = ((next.timeInMillis - today.timeInMillis) / (24L * 60L * 60L * 1000L)).toInt()
+        if (diffDays in 0..14) {
+            alerts.add(
+                CelebrationAlert(
+                    employee = emp,
+                    type = type,
+                    daysAway = diffDays,
+                    displayDate = "$day ${monthNames[month - 1]}"
+                )
+            )
+        }
+    }
+
+    activeList.forEach { emp ->
+        if (emp.dateOfBirth.isNotBlank()) checkDate(emp.dateOfBirth, emp, "Birthday")
+        if (emp.dateOfJoining.isNotBlank()) checkDate(emp.dateOfJoining, emp, "Anniversary")
+    }
+    return alerts.sortedBy { it.daysAway }.take(6)
 }

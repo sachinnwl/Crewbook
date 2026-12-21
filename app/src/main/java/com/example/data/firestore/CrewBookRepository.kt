@@ -459,6 +459,9 @@ class CrewBookRepository(
                 "compPtrcOverride" to employee.compPtrcOverride,
                 "photoBase64" to employee.photoBase64,
                 "notes" to employee.notes.trim().take(500),
+                "isPinned" to employee.isPinned,
+                "bloodGroup" to employee.bloodGroup.trim().uppercase(Locale.US).take(10),
+                "fatherOrSpouseName" to employee.fatherOrSpouseName.trim().take(100),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
@@ -1163,6 +1166,32 @@ class CrewBookRepository(
         }
     }
 
+    suspend fun toggleEmployeePinned(
+        userId: String,
+        employeeId: String,
+        isPinned: Boolean
+    ): Result<Unit> {
+        val docPath = "users/$userId/employees/$employeeId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(employeeId.isNotBlank()) { "Employee ID is required." }
+            db.collection("users").document(uid)
+                .collection("employees").document(employeeId)
+                .update(
+                    mapOf(
+                        "isPinned" to isPinned,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveSalarySlip(userId: String, slip: SalarySlip): Result<SalarySlip> {
         val isCreate = slip.id.isBlank()
         var docPath = "users/$userId/salary_slips/${slip.id}"
@@ -1306,6 +1335,42 @@ class CrewBookRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markSlipsPaidBatch(
+        userId: String,
+        slipIds: List<String>,
+        paymentDate: String,
+        paymentMode: String
+    ): Result<Int> {
+        val uniqueIds = slipIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one salary slip."))
+        }
+        val path = "users/$userId/salary_slips"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val col = db.collection("users").document(uid).collection("salary_slips")
+            val updates = mapOf(
+                "paymentStatus" to PaymentStatus.PAID.name,
+                "paymentDate" to paymentDate.trim().take(20),
+                "paymentMode" to paymentMode.trim().take(30),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            uniqueIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { slipId ->
+                    batch.update(col.document(slipId), updates)
+                }
+                batch.commit().await()
+            }
+            Result.success(uniqueIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

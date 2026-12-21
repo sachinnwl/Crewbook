@@ -20,20 +20,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,12 +86,26 @@ fun SalarySlipsScreen(
     onShareSlip: (SalarySlip) -> Unit,
     onWhatsAppSlip: (SalarySlip) -> Unit,
     onTogglePaid: (SalarySlip) -> Unit,
-    onDeleteSlip: (String) -> Unit
+    onDeleteSlip: (String) -> Unit,
+    onMarkSlipsPaidBatch: (
+        slipIds: List<String>,
+        paymentDate: String,
+        paymentMode: String,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _ -> }
 ) {
     var pendingDeleteSlip by remember { mutableStateOf<SalarySlip?>(null) }
     var sheetTypeFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showBulkPayDialog by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = selectionMode) {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
 
     Column(
         modifier = Modifier
@@ -262,16 +289,112 @@ fun SalarySlipsScreen(
                         }
                     }
 
+                    AnimatedVisibility(visible = selectionMode) {
+                        val pendingFilteredIds = filtered
+                            .filter { it.paymentStatusEnum != PaymentStatus.PAID }
+                            .mapTo(HashSet()) { it.id }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 4.dp)
+                                .testTag("slips_selection_bar")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = {
+                                    selectionMode = false
+                                    selectedIds = emptySet()
+                                }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Exit selection")
+                                }
+                                Text(
+                                    text = "${selectedIds.size} selected",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1
+                                )
+                                TextButton(onClick = {
+                                    selectedIds = if (selectedIds == pendingFilteredIds && pendingFilteredIds.isNotEmpty()) {
+                                        emptySet()
+                                    } else {
+                                        pendingFilteredIds
+                                    }
+                                }) {
+                                    Text("Pending", maxLines = 1)
+                                }
+                                Button(
+                                    onClick = { showBulkPayDialog = true },
+                                    enabled = selectedIds.isNotEmpty(),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("slips_bulk_mark_paid_button")
+                                ) {
+                                    Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Mark Paid", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    if (!selectionMode) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${filtered.size} ${if (filtered.size == 1) "slip" else "slips"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = {
+                                    selectionMode = true
+                                    selectedIds = filtered
+                                        .filter { it.paymentStatusEnum != PaymentStatus.PAID }
+                                        .mapTo(HashSet()) { it.id }
+                                },
+                                modifier = Modifier.testTag("slips_select_mode_button")
+                            ) {
+                                Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Bulk Mark Paid", maxLines = 1)
+                            }
+                        }
+                    }
+
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         items(filtered, key = { it.id }) { slip ->
+                            val isSelected = slip.id in selectedIds
                             SalarySlipCard(
                                 slip = slip,
                                 showFirmBadge = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
-                                onPreview = { onPreviewSlip(slip) },
+                                selectionMode = selectionMode,
+                                isSelected = isSelected,
+                                onPreview = {
+                                    if (selectionMode) {
+                                        selectedIds = if (isSelected) selectedIds - slip.id else selectedIds + slip.id
+                                    } else {
+                                        onPreviewSlip(slip)
+                                    }
+                                },
+                                onLongClick = {
+                                    selectionMode = true
+                                    selectedIds = selectedIds + slip.id
+                                },
                                 onShare = { onShareSlip(slip) },
                                 onWhatsApp = { onWhatsAppSlip(slip) },
                                 onTogglePaid = { onTogglePaid(slip) },
@@ -282,6 +405,52 @@ fun SalarySlipsScreen(
                 }
             }
         }
+    }
+
+    if (showBulkPayDialog) {
+        val defaultDate = remember { SimpleDateFormat("dd-MM-yyyy", Locale.ENGLISH).format(Date()) }
+        var payDate by remember { mutableStateOf(defaultDate) }
+        var payMode by remember { mutableStateOf("Bank Transfer") }
+        AlertDialog(
+            onDismissRequest = { showBulkPayDialog = false },
+            title = { Text("Mark ${selectedIds.size} Slips Paid") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = payDate,
+                        onValueChange = { payDate = it.take(15) },
+                        label = { Text("Payment Date") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text("Payment Mode", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Bank Transfer", "UPI", "Cash").forEach { mode ->
+                            FilterChip(
+                                selected = payMode == mode,
+                                onClick = { payMode = mode },
+                                label = { Text(mode, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val ids = selectedIds.toList()
+                    onMarkSlipsPaidBatch(ids, payDate, payMode) {
+                        showBulkPayDialog = false
+                        selectionMode = false
+                        selectedIds = emptySet()
+                    }
+                }) {
+                    Text("Confirm Paid")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBulkPayDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 
     pendingDeleteSlip?.let { slip ->
@@ -308,11 +477,15 @@ fun SalarySlipsScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SalarySlipCard(
     slip: SalarySlip,
     showFirmBadge: Boolean,
+    selectionMode: Boolean = false,
+    isSelected: Boolean = false,
     onPreview: () -> Unit,
+    onLongClick: () -> Unit = {},
     onShare: () -> Unit,
     onWhatsApp: () -> Unit,
     onTogglePaid: () -> Unit,
@@ -320,15 +493,29 @@ private fun SalarySlipCard(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = if (selectionMode && isSelected) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            if (selectionMode && isSelected) 1.5.dp else 1.dp,
+            if (selectionMode && isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onPreview)
+            .combinedClickable(onClick = onPreview, onLongClick = onLongClick)
             .testTag("salary_slip_card_${slip.id}")
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = { onPreview() },
+                        modifier = Modifier.padding(end = 4.dp)
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .size(44.dp)

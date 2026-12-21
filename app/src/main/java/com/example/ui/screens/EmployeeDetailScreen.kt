@@ -25,14 +25,18 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,30 +60,39 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.data.model.BusinessProfile
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
 import com.example.ui.components.EmployeeAvatar
+import com.example.ui.components.EmployeeShareSheet
 import com.example.ui.components.EmploymentStatusPill
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.MonoInfoRow
 import com.example.ui.components.PaymentStatusPill
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.EmployeeShareExporter
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EmployeeDetailScreen(
     employee: Employee?,
+    firms: List<BusinessProfile> = emptyList(),
     slips: List<SalarySlip>,
     onBack: () -> Unit,
     onEdit: () -> Unit,
+    onTogglePin: (Employee) -> Unit = {},
     onGenerateSlip: () -> Unit,
     onShareSlip: (SalarySlip) -> Unit,
     onPreviewSlip: (SalarySlip) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showFullAadhaar by remember { mutableStateOf(false) }
+    var showShareSheet by remember { mutableStateOf(false) }
 
     fun copyToClipboard(label: String, text: String) {
         if (text.isBlank()) return
@@ -99,6 +112,22 @@ fun EmployeeDetailScreen(
                 },
                 actions = {
                     if (employee != null) {
+                        IconButton(
+                            onClick = { onTogglePin(employee) },
+                            modifier = Modifier.testTag("detail_pin_button")
+                        ) {
+                            Icon(
+                                imageVector = if (employee.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = if (employee.isPinned) "Unpin from Home" else "Pin to Home",
+                                tint = if (employee.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(
+                            onClick = { showShareSheet = true },
+                            modifier = Modifier.testTag("detail_share_button")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = "Share employee details")
+                        }
                         IconButton(onClick = onEdit, modifier = Modifier.testTag("detail_edit_button")) {
                             Icon(Icons.Rounded.Edit, contentDescription = "Edit employee")
                         }
@@ -187,23 +216,40 @@ fun EmployeeDetailScreen(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
+                                onClick = { showShareSheet = true },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("detail_hero_share_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share Details", maxLines = 1)
+                            }
+                            OutlinedButton(
                                 onClick = onGenerateSlip,
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("detail_generate_slip_button")
                             ) {
-                                Icon(
-                                    Icons.Rounded.PictureAsPdf,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Salary Slip")
+                                Text("Salary Slip", maxLines = 1)
                             }
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             if (employee.mobileNumber.isNotBlank()) {
                                 OutlinedButton(
                                     onClick = {
@@ -211,18 +257,74 @@ fun EmployeeDetailScreen(
                                         context.startActivity(intent)
                                     },
                                     shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("detail_call_button")
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Call,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Call")
+                                    Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Call", maxLines = 1)
                                 }
+                                OutlinedButton(
+                                    onClick = {
+                                        val digits = employee.mobileNumber.filter { it.isDigit() }.let {
+                                            if (it.length == 12 && it.startsWith("91")) it.substring(2)
+                                            else if (it.length >= 10) it.takeLast(10) else it
+                                        }
+                                        if (digits.length == 10) {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/91$digits"))
+                                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }.onFailure {
+                                                Toast.makeText(context, "Could not open WhatsApp", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("WhatsApp", maxLines = 1)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        val firmsById = firms.associateBy { it.id }
+                                        val res = EmployeeShareExporter.exportIdCardsPdf(
+                                            context = context,
+                                            employees = listOf(employee),
+                                            firmsById = firmsById
+                                        )
+                                        res.fold(
+                                            onSuccess = { file ->
+                                                EmployeeShareExporter.shareFile(
+                                                    context,
+                                                    file,
+                                                    "application/pdf",
+                                                    "${employee.fullName} Gate Pass ID"
+                                                )
+                                            },
+                                            onFailure = {
+                                                Toast.makeText(context, it.message ?: "Failed to build ID card", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("detail_idcard_button")
+                            ) {
+                                Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("ID Card", maxLines = 1)
                             }
                         }
                     }
@@ -288,17 +390,47 @@ fun EmployeeDetailScreen(
                     )
                     if (employee.emergencyContact.isNotBlank()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(label = "EMERGENCY CONTACT", value = employee.emergencyContact)
+                        MonoInfoRow(
+                            label = "EMERGENCY CONTACT",
+                            value = employee.emergencyContact,
+                            trailingContent = {
+                                IconButton(onClick = { copyToClipboard("Emergency Contact", employee.emergencyContact) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy emergency contact", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        )
+                    }
+                    if (employee.fatherOrSpouseName.isNotBlank()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MonoInfoRow(label = "FATHER / SPOUSE", value = employee.fatherOrSpouseName)
+                    }
+                    if (employee.bloodGroup.isNotBlank()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        MonoInfoRow(label = "BLOOD GROUP", value = employee.bloodGroup)
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MonoInfoRow(
                         label = "DATE OF JOINING",
-                        value = PayrollFormatters.formatReadableDate(employee.dateOfJoining)
+                        value = PayrollFormatters.formatReadableDate(employee.dateOfJoining),
+                        trailingContent = {
+                            if (employee.dateOfJoining.isNotBlank()) {
+                                IconButton(onClick = { copyToClipboard("DOJ", employee.dateOfJoining) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOJ", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     MonoInfoRow(
                         label = "DATE OF BIRTH",
-                        value = PayrollFormatters.formatReadableDate(employee.dateOfBirth)
+                        value = PayrollFormatters.formatReadableDate(employee.dateOfBirth),
+                        trailingContent = {
+                            if (employee.dateOfBirth.isNotBlank()) {
+                                IconButton(onClick = { copyToClipboard("DOB", employee.dateOfBirth) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOB", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
                     )
                     if (employee.gender.isNotBlank()) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -330,11 +462,41 @@ fun EmployeeDetailScreen(
                         }
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "IFSC CODE", value = employee.ifscCode)
+                    MonoInfoRow(
+                        label = "IFSC CODE",
+                        value = employee.ifscCode,
+                        trailingContent = {
+                            if (employee.ifscCode.isNotBlank()) {
+                                IconButton(onClick = { copyToClipboard("IFSC", employee.ifscCode) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy IFSC", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "PF UAN NUMBER", value = employee.uanNumber)
+                    MonoInfoRow(
+                        label = "PF UAN NUMBER",
+                        value = employee.uanNumber,
+                        trailingContent = {
+                            if (employee.uanNumber.isNotBlank()) {
+                                IconButton(onClick = { copyToClipboard("UAN", employee.uanNumber) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy UAN", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "ESI IP NUMBER", value = employee.esiNumber)
+                    MonoInfoRow(
+                        label = "ESI IP NUMBER",
+                        value = employee.esiNumber,
+                        trailingContent = {
+                            if (employee.esiNumber.isNotBlank()) {
+                                IconButton(onClick = { copyToClipboard("ESIC IP", employee.esiNumber) }) {
+                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy ESIC IP", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    )
                 }
             }
 
@@ -445,6 +607,15 @@ fun EmployeeDetailScreen(
 
             item { Spacer(modifier = Modifier.height(24.dp)) }
         }
+    }
+
+    if (showShareSheet && employee != null) {
+        EmployeeShareSheet(
+            employees = listOf(employee),
+            firms = firms,
+            title = "${employee.fullName} Details",
+            onDismiss = { showShareSheet = false }
+        )
     }
 }
 
