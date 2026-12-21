@@ -67,6 +67,7 @@ import com.example.R
 import com.example.data.auth.signOutUser
 import com.example.data.firestore.CrewBookRepository
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
@@ -393,6 +394,17 @@ fun CrewBookApp(
                                 viewModel.setEmployeeFilter(
                                     if (filterKycPending) EmployeeFilter.KYC_PENDING else EmployeeFilter.ALL
                                 )
+                                navController.navigate(Routes.EMPLOYEES) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenSite = { site ->
+                                viewModel.setSelectedSite(
+                                    if (site.equals("Unassigned", ignoreCase = true)) DefaultSites.ALL_SITES else site
+                                )
+                                viewModel.setEmployeeFilter(EmployeeFilter.ACTIVE)
                                 navController.navigate(Routes.EMPLOYEES) {
                                     popUpTo(Routes.DASHBOARD) { saveState = true }
                                     launchSingleTop = true

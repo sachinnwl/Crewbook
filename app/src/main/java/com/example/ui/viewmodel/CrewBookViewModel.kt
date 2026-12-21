@@ -54,15 +54,22 @@ enum class EmployeeFilter(val label: String) {
 data class DashboardSummary(
     val totalEmployees: Int = 0,
     val activeEmployees: Int = 0,
+    val inactiveEmployees: Int = 0,
     val kycPendingCount: Int = 0,
     val utilityCount: Int = 0,
     val vedantCount: Int = 0,
     val everestCount: Int = 0,
     val birlanuCount: Int = 0,
+    val siteBreakdown: List<Pair<String, Int>> = emptyList(),
+    val activeUanCount: Int = 0,
+    val activeEsiCount: Int = 0,
+    val activeDobDojCount: Int = 0,
+    val activeMobileCount: Int = 0,
     val currentMonthKey: String = PayrollFormatters.currentMonthYear(),
     val currentMonthPayrollTotal: Double = 0.0,
     val currentMonthPaidCount: Int = 0,
     val pendingSlipsCount: Int = 0,
+    val pendingSlipsTotal: Double = 0.0,
     val recentSlips: List<SalarySlip> = emptyList()
 )
 
@@ -202,18 +209,32 @@ class CrewBookViewModel(
 
             val currentMonth = PayrollFormatters.currentMonthYear()
             val currentMonthSlips = slips.filter { it.monthYear == currentMonth }
+            val activeList = employees.filter { it.statusEnum == EmploymentStatus.ACTIVE }
+            val pendingSlips = slips.filter { it.paymentStatusEnum == PaymentStatus.PENDING }
+            val siteCounts = activeList
+                .groupBy { it.siteLocation.trim().ifBlank { "Unassigned" } }
+                .map { (site, list) -> site to list.size }
+                .sortedWith(compareBy<Pair<String, Int>> { it.first == "Unassigned" }.thenByDescending { it.second })
+
             DashboardSummary(
                 totalEmployees = employees.size,
-                activeEmployees = employees.count { it.statusEnum == EmploymentStatus.ACTIVE },
-                kycPendingCount = employees.count { !it.hasCompleteKyc },
+                activeEmployees = activeList.size,
+                inactiveEmployees = employees.count { it.statusEnum == EmploymentStatus.INACTIVE },
+                kycPendingCount = activeList.count { !it.hasCompleteKyc },
                 utilityCount = allEmployees.count { it.firmId == DefaultFirms.UTILITY_ID },
                 vedantCount = allEmployees.count { it.firmId == DefaultFirms.VEDANT_ID },
                 everestCount = allEmployees.count { it.siteLocation.equals("Everest", ignoreCase = true) },
                 birlanuCount = allEmployees.count { it.siteLocation.equals("Birlanu", ignoreCase = true) },
+                siteBreakdown = siteCounts,
+                activeUanCount = activeList.count { it.uanNumber.isNotBlank() },
+                activeEsiCount = activeList.count { it.esiNumber.isNotBlank() },
+                activeDobDojCount = activeList.count { it.dateOfBirth.isNotBlank() && it.dateOfJoining.isNotBlank() },
+                activeMobileCount = activeList.count { it.mobileNumber.filter { ch -> ch.isDigit() }.length >= 10 },
                 currentMonthKey = currentMonth,
                 currentMonthPayrollTotal = currentMonthSlips.sumOf { it.netPay },
                 currentMonthPaidCount = currentMonthSlips.count { it.paymentStatusEnum == PaymentStatus.PAID },
-                pendingSlipsCount = slips.count { it.paymentStatusEnum == PaymentStatus.PENDING },
+                pendingSlipsCount = pendingSlips.size,
+                pendingSlipsTotal = pendingSlips.sumOf { it.netPay },
                 recentSlips = slips.take(4)
             )
         }.stateIn(

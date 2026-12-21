@@ -1,12 +1,14 @@
 {
-  "versionCode": 4,
-  "versionName": "1.3",
+  "versionCode": 5,
+  "versionName": "1.4",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "Added top-bar version badge (v1.3), full What's New changelog in Settings and popup, and bulleted release notes for every future update.",
+  "releaseNotes": "Cleaner Dashboard with site-wise headcount & PF/ESIC/HR readiness bars, Crew sort + WhatsApp + CSV roster export, Salary Slips search & status filters, and decluttered Settings.",
   "changes": [
-    "Added clickable version badge (v1.3) in the top bar on every tab for quick update checks.",
-    "Added full Changelog / What's New history in the top-bar popup and More → In-App Updates.",
-    "Shows bulleted release changes from GitHub before installing future updates."
+    "Dashboard: Added live Active Crew by Site chips (tap to filter) and Active Crew Readiness bars (UAN, ESIC, DOB/DOJ, Mobile).",
+    "Dashboard: Slimmed down synced ECR banner and showed active-only KYC count plus pending payout ₹ total.",
+    "Crew List: Added Sort menu (Name, Rate, Site, DOJ), one-tap WhatsApp message button, and Share Roster CSV export.",
+    "Salary Slips: Added search bar, Pending/Paid status chips, and Paid vs Pending ₹ breakdown.",
+    "Settings: Removed the outdated Future Roadmap card for a cleaner More screen."
   ],
   "publishedAt": "2026-12-21"
 }

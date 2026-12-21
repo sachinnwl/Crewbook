@@ -53,6 +53,7 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
 import com.example.data.model.UiState
+import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
@@ -76,6 +77,8 @@ fun SalarySlipsScreen(
 ) {
     var pendingDeleteSlip by remember { mutableStateOf<SalarySlip?>(null) }
     var sheetTypeFilter by remember { mutableStateOf("ALL") }
+    var statusFilter by remember { mutableStateOf("ALL") }
+    var searchQuery by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -124,19 +127,41 @@ fun SalarySlipsScreen(
                     val monthKeys = remember(firmSlips) {
                         listOf("ALL") + firmSlips.map { it.monthYear }.distinct().sortedDescending()
                     }
-                    val filtered = remember(firmSlips, monthFilter, sheetTypeFilter) {
+                    val filtered = remember(firmSlips, monthFilter, sheetTypeFilter, statusFilter, searchQuery) {
+                        val q = searchQuery.trim().lowercase()
                         firmSlips.filter { slip ->
-                            (monthFilter == "ALL" || slip.monthYear == monthFilter) &&
-                                (sheetTypeFilter == "ALL" || slip.sheetType.equals(sheetTypeFilter, ignoreCase = true))
+                            val matchesMonth = monthFilter == "ALL" || slip.monthYear == monthFilter
+                            val matchesType = sheetTypeFilter == "ALL" || slip.sheetType.equals(sheetTypeFilter, ignoreCase = true)
+                            val matchesStatus = when (statusFilter) {
+                                "PAID" -> slip.paymentStatusEnum == PaymentStatus.PAID
+                                "PENDING" -> slip.paymentStatusEnum != PaymentStatus.PAID
+                                else -> true
+                            }
+                            val matchesQuery = q.isEmpty() ||
+                                slip.employeeName.lowercase().contains(q) ||
+                                slip.empCode.lowercase().contains(q) ||
+                                slip.siteLocation.lowercase().contains(q)
+                            matchesMonth && matchesType && matchesStatus && matchesQuery
                         }
                     }
                     val totalNet = filtered.sumOf { it.netPay }
-                    val paidCount = filtered.count { it.paymentStatusEnum == PaymentStatus.PAID }
+                    val paidSlips = filtered.filter { it.paymentStatusEnum == PaymentStatus.PAID }
+                    val paidTotal = paidSlips.sumOf { it.netPay }
+                    val pendingTotal = totalNet - paidTotal
+
+                    CrewBookSearchField(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        placeholder = "Search employee, site, or code...",
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        testTag = "slips_search_input"
+                    )
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         listOf("ALL" to "All Types", "ACTUAL" to "Actual", "COMPLIANCE" to "Compliance").forEach { (key, label) ->
@@ -146,13 +171,21 @@ fun SalarySlipsScreen(
                                 label = { Text(label) }
                             )
                         }
+                        listOf("ALL" to "All Status", "PENDING" to "Pending", "PAID" to "Paid").forEach { (key, label) ->
+                            FilterChip(
+                                selected = statusFilter == key,
+                                onClick = { statusFilter = key },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("slips_status_${key.lowercase()}")
+                            )
+                        }
                     }
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         monthKeys.forEach { key ->
@@ -176,30 +209,56 @@ fun SalarySlipsScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = "${filtered.size} slips • ${paidSlips.size} paid",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    Text(
+                                        text = if (monthFilter == "ALL") "Total Net Payroll"
+                                        else PayrollFormatters.monthLabelFromKey(monthFilter),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    )
+                                }
                                 Text(
-                                    text = "${filtered.size} slips • $paidCount paid",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    text = PayrollFormatters.formatInr(totalNet),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Text(
+                                    text = "Paid: ${PayrollFormatters.formatInr(paidTotal)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = if (monthFilter == "ALL") "Total Net Payroll"
-                                    else PayrollFormatters.monthLabelFromKey(monthFilter),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    text = "Pending: ${PayrollFormatters.formatInr(pendingTotal)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (pendingTotal > 0.0) {
+                                        MaterialTheme.colorScheme.secondary
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f)
+                                    }
                                 )
                             }
-                            Text(
-                                text = PayrollFormatters.formatInr(totalNet),
-                                style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
                         }
                     }
 

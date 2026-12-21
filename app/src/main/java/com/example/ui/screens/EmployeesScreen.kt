@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,9 +36,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DriveFileMove
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.ReceiptLong
@@ -44,6 +52,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -85,6 +95,13 @@ import com.example.ui.viewmodel.EmployeeFilter
 
 private const val UNASSIGNED_SITE_SENTINEL = "__UNASSIGNED_SITE__"
 
+private enum class EmployeeSort(val label: String) {
+    NAME("Name A–Z"),
+    RATE("Highest Rate"),
+    SITE("Site"),
+    DOJ("DOJ")
+}
+
 @Composable
 fun EmployeesScreen(
     employeesState: UiState<List<Employee>>,
@@ -114,6 +131,8 @@ fun EmployeesScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
+    var sortOrder by remember { mutableStateOf(EmployeeSort.NAME) }
+    var showSortMenu by remember { mutableStateOf(false) }
 
     val allLoadedEmployees = (employeesState as? UiState.Success)?.data.orEmpty()
 
@@ -218,9 +237,9 @@ fun EmployeesScreen(
             }
             is UiState.Success -> {
                 val all = employeesState.data
-                val filtered = remember(all, selectedFirmId, selectedSite, searchQuery, activeFilter) {
+                val filtered = remember(all, selectedFirmId, selectedSite, searchQuery, activeFilter, sortOrder) {
                     val q = searchQuery.trim().lowercase()
-                    all.filter { emp ->
+                    val matched = all.filter { emp ->
                         val matchesFirm = selectedFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == selectedFirmId
                         val matchesSite = selectedSite == DefaultSites.ALL_SITES ||
                             emp.siteLocation.equals(selectedSite, ignoreCase = true)
@@ -242,6 +261,21 @@ fun EmployeesScreen(
                             emp.esiNumber.contains(q) ||
                             emp.panNumber.lowercase().contains(q)
                         matchesFirm && matchesSite && matchesFilter && matchesQuery
+                    }
+                    when (sortOrder) {
+                        EmployeeSort.NAME -> matched.sortedBy { it.fullName.lowercase() }
+                        EmployeeSort.RATE -> matched.sortedWith(
+                            compareByDescending<Employee> { maxOf(it.actualDailyRate, it.complianceDailyRate, it.totalPackageMonthly) }
+                                .thenBy { it.fullName.lowercase() }
+                        )
+                        EmployeeSort.SITE -> matched.sortedWith(
+                            compareBy<Employee> { it.siteLocation.ifBlank { "zzz" }.lowercase() }
+                                .thenBy { it.fullName.lowercase() }
+                        )
+                        EmployeeSort.DOJ -> matched.sortedWith(
+                            compareBy<Employee> { dojSortKey(it.dateOfJoining) }
+                                .thenBy { it.fullName.lowercase() }
+                        )
                     }
                 }
 
@@ -352,7 +386,7 @@ fun EmployeesScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+                                .padding(start = 16.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -362,12 +396,50 @@ fun EmployeesScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
+                                modifier = Modifier.padding(end = 8.dp)
                             )
                             Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .horizontalScroll(rememberScrollState()),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                Box {
+                                    TextButton(
+                                        onClick = { showSortMenu = true },
+                                        contentPadding = PaddingValues(horizontal = 8.dp),
+                                        modifier = Modifier.testTag("sort_employees_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                            contentDescription = "Sort employees",
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (sortOrder == EmployeeSort.NAME) "Sort" else sortOrder.label,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    DropdownMenu(
+                                        expanded = showSortMenu,
+                                        onDismissRequest = { showSortMenu = false }
+                                    ) {
+                                        EmployeeSort.entries.forEach { option ->
+                                            DropdownMenuItem(
+                                                text = { Text(option.label) },
+                                                trailingIcon = if (sortOrder == option) {
+                                                    { Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                                                } else null,
+                                                onClick = {
+                                                    sortOrder = option
+                                                    showSortMenu = false
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                                 TextButton(
                                     onClick = {
                                         selectionMode = true
@@ -383,6 +455,19 @@ fun EmployeesScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Select", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = { shareCrewCsv(context, filtered) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.testTag("export_crew_csv_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Export CSV",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("CSV", maxLines = 1)
                                 }
                                 TextButton(
                                     onClick = onOpenRateSheets,
@@ -439,6 +524,9 @@ fun EmployeesScreen(
                                         context.startActivity(intent)
                                     }
                                 },
+                                onWhatsApp = {
+                                    openWhatsAppChat(context, employee.mobileNumber)
+                                },
                                 onGenerateSlip = { onGenerateSlipForEmployee(employee.id) }
                             )
                         }
@@ -481,6 +569,7 @@ private fun EmployeeListCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onCall: () -> Unit,
+    onWhatsApp: () -> Unit,
     onGenerateSlip: () -> Unit
 ) {
     val containerColor = if (selectionMode && isSelected) {
@@ -625,6 +714,7 @@ private fun EmployeeListCard(
                 }
 
                 if (!selectionMode) {
+                    val hasTenDigitMobile = extractIndianMobile10(employee.mobileNumber) != null
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (employee.mobileNumber.isNotBlank()) {
                             IconButton(onClick = onCall) {
@@ -632,6 +722,16 @@ private fun EmployeeListCard(
                                     imageVector = Icons.Rounded.Call,
                                     contentDescription = "Call ${employee.fullName}",
                                     tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        if (hasTenDigitMobile) {
+                            IconButton(onClick = onWhatsApp) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Chat,
+                                    contentDescription = "WhatsApp ${employee.fullName}",
+                                    tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -648,6 +748,101 @@ private fun EmployeeListCard(
                 }
             }
         }
+    }
+}
+
+private fun extractIndianMobile10(raw: String): String? {
+    val digits = raw.filter { it.isDigit() }
+    return when {
+        digits.length == 10 -> digits
+        digits.length == 12 && digits.startsWith("91") -> digits.substring(2)
+        digits.length > 10 -> digits.takeLast(10)
+        else -> null
+    }
+}
+
+private fun openWhatsAppChat(context: Context, mobileNumber: String) {
+    val digits = extractIndianMobile10(mobileNumber) ?: run {
+        Toast.makeText(context, "Valid 10-digit mobile number missing.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        val uri = Uri.parse("https://wa.me/91$digits")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {
+        Toast.makeText(context, "Could not open WhatsApp.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun dojSortKey(rawDoj: String): String {
+    val trimmed = rawDoj.trim()
+    if (trimmed.isEmpty()) return "9999-99-99"
+    val parts = trimmed.split("-", "/")
+    return if (parts.size == 3 && parts[2].length == 4) {
+        "${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}"
+    } else if (parts.size == 3 && parts[0].length == 4) {
+        "${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}"
+    } else {
+        "9998-$trimmed"
+    }
+}
+
+private fun csvEscape(value: String): String {
+    val escaped = value.replace("\"", "\"\"")
+    return if (escaped.contains(',') || escaped.contains('"') || escaped.contains('\n')) {
+        "\"$escaped\""
+    } else {
+        escaped
+    }
+}
+
+private fun shareCrewCsv(context: Context, employees: List<Employee>) {
+    if (employees.isEmpty()) {
+        Toast.makeText(context, "No employees to export.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    try {
+        val dir = File(context.cacheDir, "salary_slips").apply { mkdirs() }
+        val file = File(dir, "CrewBook_Roster.csv")
+        val header = listOf(
+            "Firm", "Site", "Emp Code", "Name", "Status", "Designation",
+            "Mobile", "Gender", "DOB", "DOJ", "UAN", "ESIC IP", "IFSC",
+            "Actual Daily Rate", "Compliance Daily Rate", "Notes"
+        ).joinToString(",")
+        val body = employees.joinToString("\n") { emp ->
+            listOf(
+                emp.firmName,
+                emp.siteLocation,
+                emp.empCode,
+                emp.fullName,
+                emp.statusEnum.label,
+                emp.designation,
+                emp.mobileNumber,
+                emp.gender,
+                emp.dateOfBirth,
+                emp.dateOfJoining,
+                emp.uanNumber,
+                emp.esiNumber,
+                emp.ifscCode,
+                if (emp.actualDailyRate > 0.0) PayrollFormatters.formatNumber(emp.actualDailyRate) else "",
+                if (emp.complianceDailyRate > 0.0) PayrollFormatters.formatNumber(emp.complianceDailyRate) else "",
+                emp.notes
+            ).joinToString(",") { csvEscape(it) }
+        }
+        file.writeText("$header\n$body\n", Charsets.UTF_8)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "CrewBook Employee Roster (${employees.size})")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(intent, "Share Roster CSV"))
+    } catch (e: Exception) {
+        Toast.makeText(context, e.localizedMessage ?: "Failed to export CSV.", Toast.LENGTH_SHORT).show()
     }
 }
 

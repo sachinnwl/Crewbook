@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "1.4",
+            versionCode = 5,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Dashboard: Added live Active Crew by Site chips (tap to filter) and Active Crew Readiness bars (UAN, ESIC, DOB/DOJ, Mobile).",
+                "Dashboard: Slimmed down synced ECR banner and showed active-only KYC count plus pending payout ₹ total.",
+                "Crew List: Added Sort menu (Name, Rate, Site, DOJ), one-tap WhatsApp message button, and Share Roster CSV export.",
+                "Salary Slips: Added search bar, Pending/Paid status chips, and Paid vs Pending ₹ breakdown.",
+                "Settings: Removed the outdated Future Roadmap card for a cleaner More screen."
+            )
+        ),
+        AppReleaseNote(
             versionName = "1.3",
             versionCode = 4,
             date = "21 Dec 2026",

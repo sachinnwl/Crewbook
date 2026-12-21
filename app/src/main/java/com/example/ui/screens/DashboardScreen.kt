@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,22 +18,28 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Badge
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.PendingActions
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -77,6 +84,7 @@ fun DashboardScreen(
     onOpenSalarySheets: () -> Unit,
     onOpenRateSheets: () -> Unit,
     onOpenEmployees: (filterKycPending: Boolean) -> Unit,
+    onOpenSite: (String) -> Unit = {},
     onOpenSlips: () -> Unit,
     onOpenSettings: () -> Unit,
     onShareSlip: (SalarySlip) -> Unit,
@@ -244,18 +252,42 @@ fun DashboardScreen(
                         .clickable(onClick = onOpenSalarySheets)
                         .testTag("dashboard_salary_sheets_button")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Salary Sheets",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
-                        Text(
-                            text = "Actual & Compliance • Excel / PDF",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer
-                        )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.TableChart,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Salary Sheets",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Excel & PDF",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
                 Surface(
@@ -266,84 +298,151 @@ fun DashboardScreen(
                         .clickable(onClick = onOpenRateSheets)
                         .testTag("dashboard_rate_sheets_button")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Text(
-                            text = "Rate Excel",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
-                        Text(
-                            text = "Export site-wise & import rates",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer
-                        )
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GridOn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Rate Excel",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Site-wise rates",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // PF / ESIC ECR Import CTA Banner
+        // PF / ESIC ECR Import CTA Banner (compact strip once both rosters are synced)
         item {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.secondaryContainer,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .clickable(onClick = onImportEcr)
-                    .testTag("dashboard_import_ecr_button")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            val utilityPending = summary.utilityCount < 45
+            val vedantPending = summary.vedantCount < 37
+            val bothSynced = !utilityPending && !vedantPending
+            if (bothSynced) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable(onClick = onImportEcr)
+                        .testTag("dashboard_import_ecr_button")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.UploadFile,
                             contentDescription = "Import ECR",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = "PF / ESIC ECR Sync",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "Import file",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open ECR import",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .clickable(onClick = onImportEcr)
+                        .testTag("dashboard_import_ecr_button")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.UploadFile,
+                                contentDescription = "Import ECR",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            val title = when {
+                                utilityPending && vedantPending -> "PF Roster Sync Ready (Utility & Vedant)"
+                                utilityPending -> "Utility Roster Ready (45 Crew)"
+                                else -> "Vedant Roster Ready (37 Active / 60 Total)"
+                            }
+                            val subtitle = when {
+                                utilityPending && vedantPending -> "32 Active Utility • 37 Active Vedant verified"
+                                utilityPending -> "41 UANs & 43 ESIC IPs verified • Tap to sync."
+                                else -> "47 DOB/DOJ & 60 ESIC IPs verified • Tap to sync."
+                            }
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open ECR import",
                             tint = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        val utilityPending = summary.utilityCount < 45
-                        val vedantPending = summary.vedantCount < 37
-                        val title = when {
-                            utilityPending && vedantPending -> "Nov 2026 Sync Ready (Utility & Vedant)"
-                            utilityPending -> "Utility Nov 2026 Ready (45 Crew)"
-                            vedantPending -> "Vedant Nov 2026 Ready (37 Active / 60 Total)"
-                            else -> "Import PF / ESIC ECR in one tap"
-                        }
-                        val subtitle = when {
-                            utilityPending && vedantPending -> "45 Utility + 60 Vedant verified • Tap to sync cleanly."
-                            utilityPending -> "31 UANs & 43 ESIC IPs verified • Tap to assign sites & sync."
-                            vedantPending -> "37 UANs & 60 ESIC IPs verified • Tap to sync cleanly."
-                            else -> "Load monthly PF/ESIC files anytime."
-                        }
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open ECR import",
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer
-                    )
                 }
             }
         }
@@ -361,7 +460,7 @@ fun DashboardScreen(
                     KpiCard(
                         title = "Active Crew",
                         value = summary.activeEmployees.toString(),
-                        subtitle = "${summary.totalEmployees} total enrolled",
+                        subtitle = "${summary.inactiveEmployees} inactive • ${summary.totalEmployees} total",
                         icon = Icons.Rounded.Groups,
                         accentColor = MaterialTheme.colorScheme.primary,
                         accentContainer = MaterialTheme.colorScheme.primaryContainer,
@@ -389,7 +488,7 @@ fun DashboardScreen(
                     KpiCard(
                         title = "KYC Incomplete",
                         value = summary.kycPendingCount.toString(),
-                        subtitle = if (summary.kycPendingCount == 0) "All records complete" else "Aadhaar/PAN/DOB due",
+                        subtitle = if (summary.kycPendingCount == 0) "Active crew complete" else "Active crew due",
                         icon = Icons.Rounded.Badge,
                         accentColor = if (summary.kycPendingCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.tertiary,
                         accentContainer = if (summary.kycPendingCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.tertiaryContainer,
@@ -400,7 +499,13 @@ fun DashboardScreen(
                     KpiCard(
                         title = "Pending Slips",
                         value = summary.pendingSlipsCount.toString(),
-                        subtitle = if (summary.pendingSlipsCount == 0) "All cleared" else "Awaiting payout",
+                        subtitle = if (summary.pendingSlipsCount == 0) {
+                            "All cleared"
+                        } else if (summary.pendingSlipsTotal > 0.0) {
+                            "${PayrollFormatters.formatInr(summary.pendingSlipsTotal)} due"
+                        } else {
+                            "Awaiting payout"
+                        },
                         icon = Icons.Rounded.PendingActions,
                         accentColor = if (summary.pendingSlipsCount > 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
                         accentContainer = if (summary.pendingSlipsCount > 0) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
@@ -409,6 +514,82 @@ fun DashboardScreen(
                         onClick = onOpenSlips
                     )
                 }
+            }
+        }
+
+        // Active Crew by Site
+        if (summary.siteBreakdown.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(
+                        title = "Active Crew by Site",
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        summary.siteBreakdown.forEach { (site, count) ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .clickable { onOpenSite(site) }
+                                    .testTag("dashboard_site_chip_${site.lowercase().replace(" ", "_")}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocationOn,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = site,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = count.toString(),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Active Crew Readiness Card
+        if (summary.activeEmployees > 0) {
+            item {
+                ActiveCrewReadinessCard(
+                    activeTotal = summary.activeEmployees,
+                    uanCount = summary.activeUanCount,
+                    esiCount = summary.activeEsiCount,
+                    dobDojCount = summary.activeDobDojCount,
+                    mobileCount = summary.activeMobileCount,
+                    onClick = { onOpenEmployees(true) },
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
             }
         }
 
@@ -570,5 +751,105 @@ private fun FirmCountCard(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ActiveCrewReadinessCard(
+    activeTotal: Int,
+    uanCount: Int,
+    esiCount: Int,
+    dobDojCount: Int,
+    mobileCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .testTag("dashboard_readiness_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Active Crew Readiness",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Text(
+                    text = "$activeTotal active",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            ReadinessProgressRow(label = "UAN Linked", count = uanCount, total = activeTotal)
+            ReadinessProgressRow(label = "ESIC IP", count = esiCount, total = activeTotal)
+            ReadinessProgressRow(label = "DOB & DOJ", count = dobDojCount, total = activeTotal)
+            ReadinessProgressRow(label = "Mobile No.", count = mobileCount, total = activeTotal)
+        }
+    }
+}
+
+@Composable
+private fun ReadinessProgressRow(
+    label: String,
+    count: Int,
+    total: Int
+) {
+    val safeTotal = total.coerceAtLeast(1)
+    val fraction = (count.toFloat() / safeTotal.toFloat()).coerceIn(0f, 1f)
+    val pct = (fraction * 100f).toInt()
+    val barColor = when {
+        pct >= 90 -> MaterialTheme.colorScheme.primary
+        pct >= 60 -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.secondary
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "$count / $total ($pct%)",
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        LinearProgressIndicator(
+            progress = { fraction },
+            color = barColor,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(RoundedCornerShape(4.dp))
+        )
     }
 }

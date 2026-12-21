@@ -20,11 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.FolderShared
-import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -44,7 +39,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -372,31 +366,6 @@ fun SettingsScreen(
             }
         }
 
-        // Future Roadmap Card
-        item {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Ready for Future Upgrades", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    RoadmapRow(Icons.Rounded.CalendarMonth, "Daily Attendance Register", "Mark P / A / HD / OT per site and auto-fill salary slips.")
-                    RoadmapRow(Icons.Rounded.Payments, "Advances & Loan Ledger", "Track cash advances and auto-deduct during payroll.")
-                    RoadmapRow(Icons.Rounded.ReceiptLong, "Client Billing & Site Reports", "Compare Utility vs Vedant costs by client site.")
-                    RoadmapRow(Icons.Rounded.FolderShared, "Compliance & ID Vault", "Attach Aadhaar/PAN scans and PF/ESI challan PDFs.")
-                }
-            }
-        }
-
         // Account & Sign Out
         item {
             Surface(
@@ -458,17 +427,5 @@ fun SettingsScreen(
                 TextButton(onClick = { showSignOutDialog = false }) { Text("Cancel") }
             }
         )
-    }
-}
-
-@Composable
-private fun RoadmapRow(icon: ImageVector, title: String, subtitle: String) {
-    Row(verticalAlignment = Alignment.Top) {
-        Icon(imageVector = icon, contentDescription = title, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(top = 2.dp).size(20.dp))
-        Spacer(modifier = Modifier.width(12.dp))
-        Column {
-            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
     }
 }
