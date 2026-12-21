@@ -450,8 +450,9 @@ object PayrollFormatters {
     fun formatInr(amount: Double, showDecimals: Boolean = false): String =
         if (showDecimals) inrDecimalFormat.format(amount) else inrFormat.format(amount.roundToLong())
 
-    fun formatNumber(value: Double): String =
-        if (value % 1.0 == 0.0) value.toInt().toString() else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+    fun formatNumber(value: Double, maxDecimals: Int = 2): String =
+        if (value % 1.0 == 0.0) value.toInt().toString()
+        else String.format(Locale.US, "%.${maxDecimals.coerceIn(0, 4)}f", value).trimEnd('0').trimEnd('.')
 
     fun formatAadhaarGrouped(raw: String): String {
         val digits = raw.filter { it.isDigit() }.take(12)

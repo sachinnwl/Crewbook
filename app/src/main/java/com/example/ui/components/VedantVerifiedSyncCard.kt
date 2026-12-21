@@ -152,6 +152,11 @@ fun VedantVerifiedSyncCard(
                     contentColor = MaterialTheme.colorScheme.primary
                 )
                 StatusPill(
+                    text = "${VedantVerifiedRoster.pfProfiledCount} DOB/DOJ",
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+                StatusPill(
                     text = "${syncedCounts.second}/60 Synced",
                     containerColor = if (allActiveSynced) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surface,
                     contentColor = if (allActiveSynced) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
@@ -159,7 +164,7 @@ fun VedantVerifiedSyncCard(
             }
 
             Text(
-                text = "Verified Nov sheet: Gross ₹7,89,697 • Adv ₹26,000 • PF ₹57,326 • ESIC ₹6,055 • PTRC ₹6,775 (P + OT rates loaded).",
+                text = "37 Active (all PF DOB/DOJ/Mobile matched) • 23 Inactive • Rates ₹7,89,697 • No extra inactive rows added.",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

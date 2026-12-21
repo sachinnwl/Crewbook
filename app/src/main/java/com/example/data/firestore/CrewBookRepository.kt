@@ -694,11 +694,28 @@ class CrewBookRepository(
                     if (entry.designation.isNotBlank() && match.designation.isBlank()) {
                         updates["designation"] = entry.designation.take(80)
                     }
-                    if (entry.dateOfJoining.isNotBlank() && match.dateOfJoining.isBlank()) {
+                    if (entry.dateOfJoining.isNotBlank() && (
+                            match.dateOfJoining.isBlank() ||
+                                (entry.legacySiteDoj.isNotBlank() && match.dateOfJoining == entry.legacySiteDoj)
+                            )
+                    ) {
                         updates["dateOfJoining"] = entry.dateOfJoining.take(20)
                     }
-                    if (entry.dateOfBirth.isNotBlank() && match.dateOfBirth.isBlank()) {
+                    if (entry.dateOfBirth.isNotBlank() && (
+                            match.dateOfBirth.isBlank() ||
+                                (entry.legacyDob.isNotBlank() && match.dateOfBirth == entry.legacyDob)
+                            )
+                    ) {
                         updates["dateOfBirth"] = entry.dateOfBirth.take(20)
+                    }
+                    if (entry.gender.isNotBlank() && match.gender.isBlank()) {
+                        updates["gender"] = entry.gender.take(20)
+                    }
+                    if (entry.mobileNumber.isNotBlank() && match.mobileNumber.isBlank()) {
+                        updates["mobileNumber"] = entry.mobileNumber.take(20)
+                    }
+                    if (entry.ifscCode.isNotBlank() && match.ifscCode.isBlank()) {
+                        updates["ifscCode"] = entry.ifscCode.take(15)
                     }
                     if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
                         updates["actualDailyRate"] = entry.dailyRate
@@ -724,6 +741,8 @@ class CrewBookRepository(
                     }
                     if (match.notes.isBlank() && entry.notes.isNotBlank()) {
                         updates["notes"] = entry.notes.take(500)
+                    } else if (entry.legacySiteDoj.isNotBlank() && !match.notes.contains("Birlanu site DOJ")) {
+                        updates["notes"] = "${match.notes} • Birlanu site DOJ: ${entry.legacySiteDoj}".take(500)
                     }
                     if (updates.size > 1) {
                         val docRef = empCol.document(match.id)
@@ -752,8 +771,8 @@ class CrewBookRepository(
                         "employmentStatus" to entry.status.name,
                         "dateOfJoining" to entry.dateOfJoining.take(20),
                         "dateOfBirth" to entry.dateOfBirth.take(20),
-                        "gender" to "",
-                        "mobileNumber" to "",
+                        "gender" to entry.gender.take(20),
+                        "mobileNumber" to entry.mobileNumber.take(20),
                         "emergencyContact" to "",
                         "aadhaarNumber" to "",
                         "panNumber" to "",
@@ -761,7 +780,7 @@ class CrewBookRepository(
                         "esiNumber" to entry.esiNumber,
                         "bankName" to "",
                         "bankAccountNumber" to "",
-                        "ifscCode" to "",
+                        "ifscCode" to entry.ifscCode.take(15),
                         "address" to "",
                         "baseMonthlySalary" to 0.0,
                         "hraAmount" to 0.0,
@@ -884,6 +903,21 @@ class CrewBookRepository(
                     if (entry.department.isNotBlank() && match.department.isBlank()) {
                         updates["department"] = entry.department.take(80)
                     }
+                    if (entry.dateOfJoining.isNotBlank() && match.dateOfJoining.isBlank()) {
+                        updates["dateOfJoining"] = entry.dateOfJoining.take(20)
+                    }
+                    if (entry.dateOfBirth.isNotBlank() && match.dateOfBirth.isBlank()) {
+                        updates["dateOfBirth"] = entry.dateOfBirth.take(20)
+                    }
+                    if (entry.gender.isNotBlank() && match.gender.isBlank()) {
+                        updates["gender"] = entry.gender.take(20)
+                    }
+                    if (entry.mobileNumber.isNotBlank() && match.mobileNumber.isBlank()) {
+                        updates["mobileNumber"] = entry.mobileNumber.take(20)
+                    }
+                    if (entry.ifscCode.isNotBlank() && match.ifscCode.isBlank()) {
+                        updates["ifscCode"] = entry.ifscCode.take(15)
+                    }
                     if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
                         updates["actualDailyRate"] = entry.dailyRate
                     }
@@ -902,6 +936,8 @@ class CrewBookRepository(
                     }
                     if (match.notes.isBlank() && entry.notes.isNotBlank()) {
                         updates["notes"] = entry.notes.take(500)
+                    } else if (entry.ifscCode == "MHAB0000187" && !match.notes.contains("MHAB0000187")) {
+                        updates["notes"] = "${match.notes} • Verify IFSC: MHAB0000187 (likely MAHB0000187)".take(500)
                     }
                     if (updates.size > 1) {
                         val docRef = empCol.document(match.id)
@@ -929,10 +965,10 @@ class CrewBookRepository(
                         "department" to entry.department.take(80),
                         "siteLocation" to cleanSite,
                         "employmentStatus" to entry.status.name,
-                        "dateOfJoining" to "",
-                        "dateOfBirth" to "",
-                        "gender" to "",
-                        "mobileNumber" to "",
+                        "dateOfJoining" to entry.dateOfJoining.take(20),
+                        "dateOfBirth" to entry.dateOfBirth.take(20),
+                        "gender" to entry.gender.take(20),
+                        "mobileNumber" to entry.mobileNumber.take(20),
                         "emergencyContact" to "",
                         "aadhaarNumber" to "",
                         "panNumber" to "",
@@ -940,7 +976,7 @@ class CrewBookRepository(
                         "esiNumber" to entry.esiNumber,
                         "bankName" to "",
                         "bankAccountNumber" to "",
-                        "ifscCode" to "",
+                        "ifscCode" to entry.ifscCode.take(15),
                         "address" to "",
                         "baseMonthlySalary" to 0.0,
                         "hraAmount" to 0.0,

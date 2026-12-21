@@ -155,9 +155,14 @@ object PayrollCalculator {
         } else 0.0
 
         val earnedWages = roundRupee(presentDays * dailyRate) + piecePay
-        val otDayPay = otDays * dailyRate * otMultiplier
-        val otHourPay = otHours * effectiveOtHourly
-        val otPay = roundRupee(otDayPay + otHourPay)
+        val otPay = when {
+            configuredOtHourly > 0.0 && otHours > 0.0 -> roundRupee(otHours * configuredOtHourly)
+            otDays > 0.0 && otHours > 0.0 && kotlin.math.abs(otHours - otDays * hoursPerDay) <= 0.08 ->
+                roundRupee(otDays * dailyRate * otMultiplier)
+            otHours > 0.0 -> roundRupee(otHours * effectiveOtHourly)
+            otDays > 0.0 -> roundRupee(otDays * dailyRate * otMultiplier)
+            else -> 0.0
+        }
         val grossPay = earnedWages + otPay
 
         val pfPctOverride = if (sheetType == SalarySheetType.ACTUAL) {

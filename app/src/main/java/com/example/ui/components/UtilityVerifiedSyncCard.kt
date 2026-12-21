@@ -146,6 +146,11 @@ fun UtilityVerifiedSyncCard(
                     contentColor = MaterialTheme.colorScheme.primary
                 )
                 StatusPill(
+                    text = "${UtilityVerifiedRoster.pfProfiledCount} DOB/DOJ",
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary
+                )
+                StatusPill(
                     text = "$syncedCount/45 Synced",
                     containerColor = if (allSynced) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = if (allSynced) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer
@@ -153,7 +158,7 @@ fun UtilityVerifiedSyncCard(
             }
 
             Text(
-                text = "Verified CSV: Everest (3636) ₹2,32,853 • Birlanu (3536) ₹2,94,984 — DOJ, DOB, designation & OT hourly rates loaded.",
+                text = "32 Active (Nov sheet) • 13 Inactive • PF DOB, DOJ, gender, mobile & IFSC verified (no extra inactive rows added).",
                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -336,7 +341,7 @@ private fun UtilitySiteAssignmentDialog(
 
                 SiteGroupPicker(
                     title = "Everest — ESIC 36360011920010699 (27)",
-                    subtitle = "Confirmed from Nov sheet: 7 Molding + 13 Job Work + 7 on leave",
+                    subtitle = "7 Molding + 13 Job Work active • 7 inactive (0 days)",
                     selected = groupASite,
                     onSelect = { groupASite = it }
                 )

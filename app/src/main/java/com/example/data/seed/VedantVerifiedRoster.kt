@@ -9,13 +9,13 @@ enum class VedantRosterGroup(
     val memberCount: Int
 ) {
     ACTIVE_PF_ESIC(
-        title = "Active Crew (PF + ESIC + Rates Matched)",
-        subtitle = "37 active across 7 depts — P Rate & OT Rate verified",
+        title = "Active Crew (PF + ESIC + Rates + DOB/DOJ)",
+        subtitle = "37 active across 7 depts — PF Active Members verified",
         memberCount = 37
     ),
     LEFT_SERVICE(
         title = "ESIC Left Service (0 Days)",
-        subtitle = "23 former members marked Inactive",
+        subtitle = "23 former members marked Inactive (10 PF-matched)",
         memberCount = 23
     )
 }
@@ -28,12 +28,19 @@ data class VedantRosterEntry(
     val pfGrossNov26: Double,
     val group: VedantRosterGroup,
     val department: String = "",
+    val dateOfJoining: String = "",
+    val dateOfBirth: String = "",
+    val gender: String = "",
+    val mobileNumber: String = "",
+    val ifscCode: String = "",
     val dailyRate: Double = 0.0,
     val otDayRate: Double = 0.0,
-    val notes: String = ""
+    val notes: String = "",
+    val stableKeyOverride: String = ""
 ) {
     val stableKey: String
         get() = when {
+            stableKeyOverride.isNotBlank() -> stableKeyOverride
             uanNumber.isNotBlank() -> "UAN:$uanNumber"
             esiNumber.isNotBlank() -> "ESI:$esiNumber"
             else -> "NAME:$fullName"
@@ -48,11 +55,12 @@ data class VedantRosterEntry(
 
 /**
  * Verified, deduplicated Vedant Engineering Services Nov 2026 roster reconciled across:
- * - EPFO PF ECR (KDNSK3256369000): 37 members, EPF ₹57,327, EPS ₹39,065, EPF-EPS ₹18,262
- * - ESIC Contribution History (36000207010000999): 60 members, Wages ₹8,07,397.60, IP ₹6,072.00
- * - Vedant Rate Sheet (Nov 2026): 37 workers, Gross ₹7,89,697, Adv ₹26,000, PF ₹57,326, ESIC ₹6,055, PTRC ₹6,775
+ * - EPFO PF Active Members CSV (KDNSK3256369000): official DoB, DoJ, gender, mobile, IFSC (masked Aadhaar/PAN/Bank skipped)
+ * - EPFO PF ECR (KDNSK3256369000): 37 active Nov 2026 members
+ * - ESIC Contribution History (36000207010000999): 60 members
+ * - Vedant Rate Sheet (Nov 2026): 37 workers, Gross ₹7,89,697
  *
- * Total: 60 unique employees (37 UANs, 60 ESIC IPs, 37 rated with P & OT rates, 23 Left Service, 0 duplicates).
+ * Total: 60 unique employees (37 Active • 23 Inactive Left Service • 0 duplicates).
  */
 object VedantVerifiedRoster {
     const val PERIOD_LABEL = "Nov 2026"
@@ -60,7 +68,6 @@ object VedantVerifiedRoster {
     const val ESIC_CODE = "36000207010000999"
 
     val entries: List<VedantRosterEntry> = listOf(
-        // --- SM4 Maintenance (9) ---
         VedantRosterEntry(
             fullName = "PRASHANT JANARDHAN SHARDUL",
             uanNumber = "101352540242",
@@ -69,6 +76,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 31313.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "18-01-1989",
+            gender = "Male",
+            mobileNumber = "9921585212",
+            ifscCode = "CBIN0283391",
             dailyRate = 550.0,
             otDayRate = 550.0,
             notes = "PF name: PRASHANT JANARDHAN"
@@ -81,6 +93,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 6161.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "05-10-1998",
+            gender = "Male",
+            mobileNumber = "8766723143",
+            ifscCode = "SBIN0005401",
             dailyRate = 600.0,
             otDayRate = 600.0
         ),
@@ -92,6 +109,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 23556.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "04-09-1991",
+            gender = "Male",
+            mobileNumber = "9673709852",
+            ifscCode = "UBIN0566659",
             dailyRate = 609.0,
             otDayRate = 609.0,
             notes = "PF Repo: MANGESH LAHANU MEDHNE"
@@ -104,6 +126,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 27126.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "25-12-1997",
+            gender = "Male",
+            mobileNumber = "7559481176",
+            ifscCode = "CBIN0283391",
             dailyRate = 529.13,
             otDayRate = 412.84
         ),
@@ -115,6 +142,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 21463.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "18-09-1988",
+            gender = "Male",
+            mobileNumber = "9689309126",
+            ifscCode = "UBIN0566659",
             dailyRate = 741.36,
             otDayRate = 825.68,
             notes = "PF Repo: YOGESH GOPAL"
@@ -127,6 +159,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 22191.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "21-03-2003",
+            gender = "Male",
+            mobileNumber = "7447303107",
+            ifscCode = "UBIN0931420",
             dailyRate = 456.67,
             otDayRate = 405.15
         ),
@@ -138,6 +175,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 3201.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "07-05-1996",
+            gender = "Male",
+            mobileNumber = "8435826623",
+            ifscCode = "SBIN0005401",
             dailyRate = 709.0,
             otDayRate = 709.0,
             notes = "PF name: GANESH KUMAR"
@@ -150,6 +192,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 32832.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "01-06-1979",
+            gender = "Male",
+            mobileNumber = "9209039027",
+            ifscCode = "MAHG0005702",
             dailyRate = 550.0,
             otDayRate = 550.0
         ),
@@ -161,11 +208,14 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 2792.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Maintenance",
+            dateOfJoining = "01-07-2026",
+            dateOfBirth = "10-06-1982",
+            gender = "Male",
+            mobileNumber = "8975233735",
+            ifscCode = "SBIN0005401",
             dailyRate = 550.0,
             otDayRate = 550.0
         ),
-
-        // --- SM2 Production (1) ---
         VedantRosterEntry(
             fullName = "BALU BHANGRE",
             uanNumber = "101119452485",
@@ -174,12 +224,15 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 21268.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM2 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "01-01-1977",
+            gender = "Male",
+            mobileNumber = "7841928661",
+            ifscCode = "MAHG0005702",
             dailyRate = 529.13,
             otDayRate = 412.84,
             notes = "PF Repo: BALU MURLIDHAR BHANGRE"
         ),
-
-        // --- SM4 Production (11) ---
         VedantRosterEntry(
             fullName = "PANDIT GAIKWAD",
             uanNumber = "100038664841",
@@ -188,6 +241,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 22062.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "04-07-1982",
+            gender = "Male",
+            mobileNumber = "9764994028",
+            ifscCode = "MAHB0000187",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF Repo: PANDIT NATHU GAIKWAD"
@@ -200,6 +258,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 27015.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "07-10-1990",
+            gender = "Male",
+            mobileNumber = "7507738686",
+            ifscCode = "UBIN0566659",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF Repo: GANESH KAILAS WABALE"
@@ -212,6 +275,10 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 12416.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-09-2026",
+            dateOfBirth = "11-07-1994",
+            gender = "Male",
+            mobileNumber = "8011562147",
             dailyRate = 529.13,
             otDayRate = 412.84
         ),
@@ -223,6 +290,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 20842.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "15-07-1992",
+            gender = "Male",
+            mobileNumber = "9359464062",
+            ifscCode = "MAHG0005702",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF Repo: NANA HIRAMAN JADHAV"
@@ -235,6 +307,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 28122.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "05-07-1991",
+            gender = "Male",
+            mobileNumber = "7030613009",
+            ifscCode = "MAHG0005702",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF return: Somanath Chandrabhan Deshmukh"
@@ -247,6 +324,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 20636.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "01-01-1980",
+            gender = "Male",
+            mobileNumber = "8855957177",
+            ifscCode = "IDIB000L005",
             dailyRate = 529.13,
             otDayRate = 412.84
         ),
@@ -258,6 +340,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 21304.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "04-11-1979",
+            gender = "Male",
+            mobileNumber = "9175488694",
+            ifscCode = "CBIN0283391",
             dailyRate = 529.13,
             otDayRate = 412.84,
             notes = "PF Repo: UPENDRASINGH RADHESHYAM SINGH"
@@ -270,6 +357,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 26404.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "25-12-1990",
+            gender = "Male",
+            mobileNumber = "9665788070",
+            ifscCode = "SBIN0000505",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF Repo: PRAVINKUMAR KACHARU AHER"
@@ -282,6 +374,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 24098.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "08-09-1974",
+            gender = "Male",
+            mobileNumber = "9552802595",
+            ifscCode = "MAHG0005702",
             dailyRate = 597.87,
             otDayRate = 818.0
         ),
@@ -293,6 +390,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 24712.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "01-01-1995",
+            gender = "Male",
+            mobileNumber = "8329459064",
+            ifscCode = "MAHG0005702",
             dailyRate = 597.87,
             otDayRate = 818.0
         ),
@@ -304,12 +406,14 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 29129.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 Production",
+            dateOfJoining = "26-08-2026",
+            dateOfBirth = "01-06-1999",
+            gender = "Male",
+            mobileNumber = "7741993592",
             dailyRate = 597.87,
             otDayRate = 818.0,
             notes = "PF return: Chandrakant Zurde"
         ),
-
-        // --- SM2/A Maintenance (3) ---
         VedantRosterEntry(
             fullName = "SANTOSH KUMAR PAL",
             uanNumber = "101438909609",
@@ -318,6 +422,10 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 35082.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM2/A Maintenance",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "13-06-1988",
+            gender = "Male",
+            mobileNumber = "8224089230",
             dailyRate = 607.11,
             otDayRate = 607.11,
             notes = "PF Repo: SANTOSH PAL"
@@ -330,6 +438,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 9023.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM2/A Maintenance",
+            dateOfJoining = "01-03-2026",
+            dateOfBirth = "14-09-1996",
+            gender = "Male",
+            mobileNumber = "8819058089",
+            ifscCode = "BARB0VIJAYR",
             dailyRate = 657.11,
             otDayRate = 657.11
         ),
@@ -341,12 +454,15 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 11213.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM2/A Maintenance",
+            dateOfJoining = "01-04-2026",
+            dateOfBirth = "06-08-2000",
+            gender = "Male",
+            mobileNumber = "8084987263",
+            ifscCode = "IDIB000L005",
             dailyRate = 607.11,
             otDayRate = 607.11,
             notes = "Same ESIC IP also listed under Utility Everest (0 days / Suspension)"
         ),
-
-        // --- SM4 High Skilled Operators (8) ---
         VedantRosterEntry(
             fullName = "SWAPNIL DINKARRAO YADAV",
             uanNumber = "100472345774",
@@ -355,6 +471,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 26963.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "19-06-1984",
+            gender = "Male",
+            mobileNumber = "8605502243",
+            ifscCode = "HDFC0004425",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "PF Repo: SWAPNIL DINKARRAO YADAO"
@@ -367,6 +488,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 27295.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "01-07-1989",
+            gender = "Male",
+            mobileNumber = "7875132684",
+            ifscCode = "CNRB0005658",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "PF Repo: ASHOK NAMDEVRAV SHINDE"
@@ -379,6 +505,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 23128.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "17-03-1979",
+            gender = "Male",
+            mobileNumber = "9890241657",
+            ifscCode = "HDFC0004425",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "PF return: BHASKAR MAHULE"
@@ -391,6 +522,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 30979.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "05-10-1969",
+            gender = "Male",
+            mobileNumber = "7875817448",
+            ifscCode = "UBIN0551678",
             dailyRate = 698.75,
             otDayRate = 803.76,
             notes = "PF Repo: CHANDRABHAN SANTU GOUD"
@@ -403,6 +539,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 24750.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "07-06-1979",
+            gender = "Male",
+            mobileNumber = "9922379801",
+            ifscCode = "HDFC0004425",
             dailyRate = 696.64,
             otDayRate = 803.76,
             notes = "PF return: PANDURANG PAWAR"
@@ -415,6 +556,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 21721.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "04-08-1983",
+            gender = "Male",
+            mobileNumber = "7798891318",
+            ifscCode = "HDFC0004425",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "PF Repo: RAMESHWAR MADHAVRAO KHANDAGALE"
@@ -427,6 +573,10 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 29795.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "03-08-1969",
+            gender = "Male",
+            mobileNumber = "8888705061",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "PF Repo: UDHDAV SHRIRAM BORUDE"
@@ -439,12 +589,15 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 12914.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM4 High Skilled Operators",
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "05-12-1967",
+            gender = "Male",
+            mobileNumber = "9657062172",
+            ifscCode = "HDFC0004425",
             dailyRate = 694.53,
             otDayRate = 818.0,
             notes = "EPS=0 in Nov 2026 PF ECR; Repo: BONDARE"
         ),
-
-        // --- Electricians (3) ---
         VedantRosterEntry(
             fullName = "LALESH PUNDLIK SONAWANE",
             uanNumber = "101030437741",
@@ -453,9 +606,14 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 23143.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "Electricians",
+            dateOfJoining = "01-04-2025",
+            dateOfBirth = "01-06-1974",
+            gender = "Male",
+            mobileNumber = "9373518692",
+            ifscCode = "MHAB0000187",
             dailyRate = 616.32,
             otDayRate = 489.38,
-            notes = "PF return: LALESH SONAWANE"
+            notes = "PF return: LALESH SONAWANE • Verify IFSC: MHAB0000187 (likely MAHB0000187)"
         ),
         VedantRosterEntry(
             fullName = "GOPAL NIRUTTI PITHE",
@@ -465,6 +623,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 21144.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "Electricians",
+            dateOfJoining = "01-04-2025",
+            dateOfBirth = "17-07-1981",
+            gender = "Male",
+            mobileNumber = "9096911537",
+            ifscCode = "CBIN0283391",
             dailyRate = 616.32,
             otDayRate = 489.38,
             notes = "PF Repo: GOPAL NIVRUTTI PITHE"
@@ -477,12 +640,15 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 18833.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "Electricians",
+            dateOfJoining = "01-04-2025",
+            dateOfBirth = "06-09-1992",
+            gender = "Male",
+            mobileNumber = "8766533144",
+            ifscCode = "CBIN0282219",
             dailyRate = 616.32,
             otDayRate = 489.38,
             notes = "PF return: FAKIRA PAGE"
         ),
-
-        // --- SM3 Maintenance (2) ---
         VedantRosterEntry(
             fullName = "JOHNI SANGMA",
             uanNumber = "101893974023",
@@ -491,6 +657,11 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 32423.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM3 Maintenance",
+            dateOfJoining = "10-05-2025",
+            dateOfBirth = "25-05-2000",
+            gender = "Male",
+            mobileNumber = "6002394879",
+            ifscCode = "SBIN0018066",
             dailyRate = 686.82,
             otDayRate = 686.82
         ),
@@ -502,28 +673,41 @@ object VedantVerifiedRoster {
             pfGrossNov26 = 31684.0,
             group = VedantRosterGroup.ACTIVE_PF_ESIC,
             department = "SM3 Maintenance",
+            dateOfJoining = "01-11-2026",
+            dateOfBirth = "08-09-1995",
+            gender = "Male",
+            mobileNumber = "8160885298",
             dailyRate = 686.82,
             otDayRate = 686.82
         ),
-
-        // --- ESIC Left Service / 0 Days (23 members) ---
         VedantRosterEntry(
             fullName = "RAJARAM PAL",
-            uanNumber = "",
+            uanNumber = "101554203988",
             esiNumber = "3313222587",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "11-07-1995",
+            gender = "Male",
+            mobileNumber = "9977937849",
+            ifscCode = "IBKL0002020",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3313222587"
         ),
         VedantRosterEntry(
             fullName = "ABHISHEK BARMAN",
-            uanNumber = "",
+            uanNumber = "102244520065",
             esiNumber = "3317974367",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "13-05-2026",
+            dateOfBirth = "30-07-2003",
+            gender = "Male",
+            mobileNumber = "9329343898",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3317974367"
         ),
         VedantRosterEntry(
             fullName = "PANDURANG RAMHARI SHINDE",
@@ -595,7 +779,7 @@ object VedantVerifiedRoster {
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            notes = "ESIC Nov 2026: Left Service • Verify vs PF ANIL DAGU SONAWANE (101665105419)"
         ),
         VedantRosterEntry(
             fullName = "RANAJEET SINGH GOND",
@@ -608,48 +792,78 @@ object VedantVerifiedRoster {
         ),
         VedantRosterEntry(
             fullName = "CHANDRAKANT MADHAV MORE",
-            uanNumber = "",
+            uanNumber = "101898179118",
             esiNumber = "3601218753",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "19-09-1997",
+            gender = "Male",
+            mobileNumber = "9834372031",
+            ifscCode = "BARB0DBBORG",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601218753"
         ),
         VedantRosterEntry(
             fullName = "SANDEEP KUMAR BARMAN",
-            uanNumber = "",
+            uanNumber = "101528130848",
             esiNumber = "3601292420",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "01-12-2025",
+            dateOfBirth = "15-06-1999",
+            gender = "Male",
+            mobileNumber = "7440258517",
+            ifscCode = "SBIN0005401",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601292420"
         ),
         VedantRosterEntry(
             fullName = "RAVINDRA VISHNU PAGARE",
-            uanNumber = "",
+            uanNumber = "101613618575",
             esiNumber = "3601371672",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "01-01-2025",
+            dateOfBirth = "27-01-1991",
+            gender = "Male",
+            mobileNumber = "8010270482",
+            ifscCode = "MAHG0005702",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601371672"
         ),
         VedantRosterEntry(
             fullName = "RAKESH SOMNATH CHAVHAN",
-            uanNumber = "",
+            uanNumber = "101784527016",
             esiNumber = "3601634163",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "30-01-2025",
+            dateOfBirth = "24-08-2003",
+            gender = "Male",
+            mobileNumber = "7447875104",
+            ifscCode = "KVBL0002110",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601634163"
         ),
         VedantRosterEntry(
             fullName = "TAJ VABU",
-            uanNumber = "",
+            uanNumber = "101983254343",
             esiNumber = "3601638370",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "01-02-2025",
+            dateOfBirth = "01-01-1997",
+            gender = "Male",
+            mobileNumber = "9555461080",
+            ifscCode = "PUNB0180610",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601638370"
         ),
         VedantRosterEntry(
             fullName = "SHIVJI SINGH",
@@ -662,12 +876,18 @@ object VedantVerifiedRoster {
         ),
         VedantRosterEntry(
             fullName = "RANJEET KUMAR",
-            uanNumber = "",
+            uanNumber = "101777141502",
             esiNumber = "3601654449",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "07-03-2025",
+            dateOfBirth = "22-08-1998",
+            gender = "Male",
+            mobileNumber = "7388795242",
+            ifscCode = "UBIN0549169",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601654449"
         ),
         VedantRosterEntry(
             fullName = "BHAGWAN SINGH",
@@ -680,12 +900,18 @@ object VedantVerifiedRoster {
         ),
         VedantRosterEntry(
             fullName = "KRISHAN KANT TRIPATHI",
-            uanNumber = "",
+            uanNumber = "101632958338",
             esiNumber = "3601674903",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service (also in Utility Birlanu Left Service)"
+            dateOfJoining = "01-09-2025",
+            dateOfBirth = "14-06-1998",
+            gender = "Male",
+            mobileNumber = "7276197708",
+            ifscCode = "SBIN0011205",
+            notes = "ESIC Nov 2026: Left Service (also in Utility Birlanu Left Service)",
+            stableKeyOverride = "ESI:3601674903"
         ),
         VedantRosterEntry(
             fullName = "ARUN KUMAR",
@@ -707,12 +933,17 @@ object VedantVerifiedRoster {
         ),
         VedantRosterEntry(
             fullName = "OMKAR BHARAT MORE",
-            uanNumber = "",
+            uanNumber = "102287480299",
             esiNumber = "3601810108",
             status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = VedantRosterGroup.LEFT_SERVICE,
-            notes = "ESIC Nov 2026: Left Service"
+            dateOfJoining = "09-01-2026",
+            dateOfBirth = "12-04-2004",
+            gender = "Male",
+            mobileNumber = "9322785766",
+            notes = "ESIC Nov 2026: Left Service",
+            stableKeyOverride = "ESI:3601810108"
         )
     )
 
@@ -721,4 +952,5 @@ object VedantVerifiedRoster {
     val ratedCount: Int = entries.count { it.dailyRate > 0.0 }
     val activeCount: Int = entries.count { it.status == EmploymentStatus.ACTIVE }
     val inactiveCount: Int = entries.count { it.status == EmploymentStatus.INACTIVE }
+    val pfProfiledCount: Int = entries.count { it.dateOfBirth.isNotBlank() && it.dateOfJoining.isNotBlank() }
 }

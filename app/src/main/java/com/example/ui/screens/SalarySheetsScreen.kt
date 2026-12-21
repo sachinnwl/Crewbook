@@ -40,11 +40,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlin.math.abs
+import kotlin.math.roundToLong
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -437,18 +440,24 @@ fun SalarySheetsScreen(
                 }
             } else {
                 items(computedRows, key = { it.employee.id }) { row ->
+                    val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
                     AttendanceSalaryCard(
                         row = row,
                         isCompliance = isCompliance,
+                        hoursPerDay = hoursPerDay,
                         prevCarryForward = prevCarryByEmp[row.employee.id] ?: 0.0,
                         onChangePresent = { valNum ->
                             updateDraft(row.employee) { it.copy(presentDays = valNum.coerceIn(0.0, 31.0)) }
                         },
                         onChangeOtDays = { valNum ->
-                            updateDraft(row.employee) { it.copy(otDays = valNum.coerceIn(0.0, 31.0)) }
+                            val days = valNum.coerceIn(0.0, 31.0)
+                            val hrs = ((days * hoursPerDay) * 100.0).roundToLong() / 100.0
+                            updateDraft(row.employee) { it.copy(otDays = days, otHours = hrs) }
                         },
                         onChangeOtHours = { valNum ->
-                            updateDraft(row.employee) { it.copy(otHours = valNum.coerceIn(0.0, 500.0)) }
+                            val hrs = valNum.coerceIn(0.0, 500.0)
+                            val days = ((hrs / hoursPerDay) * 1000.0).roundToLong() / 1000.0
+                            updateDraft(row.employee) { it.copy(otHours = hrs, otDays = days) }
                         },
                         onChangePieceUnits = { valNum ->
                             updateDraft(row.employee) { it.copy(pieceUnits = valNum.coerceIn(0.0, 1_000_000.0)) }
@@ -640,6 +649,7 @@ fun SalarySheetsScreen(
 private fun AttendanceSalaryCard(
     row: SalarySheetRow,
     isCompliance: Boolean,
+    hoursPerDay: Double,
     prevCarryForward: Double,
     onChangePresent: (Double) -> Unit,
     onChangeOtDays: (Double) -> Unit,
@@ -737,15 +747,22 @@ private fun AttendanceSalaryCard(
                     label = "OT Days",
                     value = row.otDays,
                     onValueChange = onChangeOtDays,
+                    maxDecimals = 3,
                     modifier = Modifier.weight(1f)
                 )
                 CompactNumField(
                     label = "OT Hrs",
                     value = row.otHours,
                     onValueChange = onChangeOtHours,
+                    maxDecimals = 2,
                     modifier = Modifier.weight(1f)
                 )
             }
+            Text(
+                text = "Auto-sync: enter either OT Days or OT Hrs (1 day = ${PayrollFormatters.formatNumber(hoursPerDay)} hrs)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
 
             // Inline piece-rate row for Molding crew (or anyone with piece units entered)
             if (showPieceRowInline) {
@@ -845,17 +862,26 @@ private fun CompactNumField(
     label: String,
     value: Double,
     onValueChange: (Double) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    maxDecimals: Int = 2
 ) {
-    var text by remember(value) {
-        mutableStateOf(if (value == 0.0) "" else PayrollFormatters.formatNumber(value))
+    var text by remember {
+        mutableStateOf(if (value == 0.0) "" else PayrollFormatters.formatNumber(value, maxDecimals))
+    }
+    LaunchedEffect(value, maxDecimals) {
+        val parsed = text.toDoubleOrNull() ?: 0.0
+        if (abs(parsed - value) > 0.0001) {
+            text = if (value == 0.0) "" else PayrollFormatters.formatNumber(value, maxDecimals)
+        }
     }
     OutlinedTextField(
         value = text,
         onValueChange = { raw ->
             val filtered = raw.filter { it.isDigit() || it == '.' }
-            text = filtered
-            onValueChange(filtered.toDoubleOrNull() ?: 0.0)
+            if (filtered.count { it == '.' } <= 1) {
+                text = filtered
+                onValueChange(filtered.toDoubleOrNull() ?: 0.0)
+            }
         },
         label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
         placeholder = { Text("0") },

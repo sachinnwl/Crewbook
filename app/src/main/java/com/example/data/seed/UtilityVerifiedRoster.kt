@@ -10,13 +10,13 @@ enum class UtilityRosterGroup(
 ) {
     ESIC_3636(
         title = "Everest — ESIC 36360011920010699",
-        subtitle = "7 Molding + 13 Job Work active • 7 on leave / no work",
+        subtitle = "7 Molding + 13 Job Work active • 7 inactive (0 days)",
         defaultSite = "Everest",
         memberCount = 27
     ),
     ESIC_3536(
         title = "Birlanu — ESIC 35360011920010699",
-        subtitle = "10 active (DOJ/DOB/OT verified) • 6 left service",
+        subtitle = "10 active (PF DOB/DOJ/Mobile/IFSC synced) • 6 left service",
         defaultSite = "Birlanu",
         memberCount = 16
     ),
@@ -39,9 +39,14 @@ data class VerifiedRosterEntry(
     val designation: String = "",
     val dateOfJoining: String = "",
     val dateOfBirth: String = "",
+    val gender: String = "",
+    val mobileNumber: String = "",
+    val ifscCode: String = "",
     val dailyRate: Double = 0.0,
     val otHourlyRate: Double = 0.0,
     val notes: String = "",
+    val legacySiteDoj: String = "",
+    val legacyDob: String = "",
     val stableKeyOverride: String = ""
 ) {
     val stableKey: String
@@ -58,13 +63,12 @@ data class VerifiedRosterEntry(
 
 /**
  * Verified, deduplicated Utility Engineering Services Nov 2026 roster reconciled across:
- * - EPFO PF ECR (KDNSK0056308000): 31 members, EPF ₹40,912, EPS ₹28,113, EPF-EPS ₹12,799
- * - ESIC 36360011920010699 (Everest): 27 members, Wages ₹1,34,662.00, IP ₹1,019.00
- * - ESIC 35360011920010699 (Birlanu): 16 members, Wages ₹2,06,413.00, IP ₹1,553.00
- * - Everest Rate Sheet (Nov 2026): 20 workers, Gross ₹2,32,853, Adv ₹35,950, PF ₹15,442, ESIC ₹1,019, PT ₹1,325
- * - Birlanu Rate Sheet (Nov 2026): 10 workers, Gross ₹2,94,984, PF ₹21,102, PT ₹2,000, ESIC ₹1,553, 8% svc charge
+ * - EPFO PF Active Members CSV (KDNSK0056308000): official DoB, DoJ, gender, mobile, IFSC (masked Aadhaar/PAN/Bank skipped)
+ * - EPFO PF ECR (KDNSK0056308000): 31 active Nov 2026 members
+ * - ESIC 36360011920010699 (Everest) & 35360011920010699 (Birlanu)
+ * - Nov 2026 Rate Sheets: Everest ₹2,32,853 • Birlanu ₹2,94,984
  *
- * Total: 45 unique employees (31 UANs, 43 ESIC IPs, 30 verified daily rates, 0 duplicates).
+ * Total: 45 unique employees (32 Active from Nov 2026 sheet • 13 Inactive • 0 duplicates).
  */
 object UtilityVerifiedRoster {
     const val PERIOD_LABEL = "Nov 2026"
@@ -73,8 +77,6 @@ object UtilityVerifiedRoster {
     const val ESIC_CODE_B = "35360011920010699"
 
     val entries: List<VerifiedRosterEntry> = listOf(
-        // --- Group A: Everest — ESIC 36360011920010699 (27 members) ---
-        // Molding (7 workers: piece-rate 7.50, backup day rate 550.00)
         VerifiedRosterEntry(
             fullName = "KIRAN HIRAMAN GANGODE",
             uanNumber = "101412765107",
@@ -83,6 +85,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "01-12-2020",
+            dateOfBirth = "10-02-2000",
+            gender = "Male",
+            mobileNumber = "7620827514",
+            ifscCode = "MAHB0001607",
             dailyRate = 550.0,
             notes = "Molding piece-rate: ₹7.50/unit (fallback ₹550/day)"
         ),
@@ -94,6 +101,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "01-12-2025",
+            dateOfBirth = "25-07-1998",
+            gender = "Male",
+            mobileNumber = "9022202231",
+            ifscCode = "SBIN0011133",
             dailyRate = 550.0,
             notes = "Molding piece-rate: ₹7.50/unit (fallback ₹550/day)"
         ),
@@ -105,6 +117,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "01-07-2021",
+            dateOfBirth = "22-05-1997",
+            gender = "Male",
+            mobileNumber = "7020043097",
+            ifscCode = "MAHB0001607",
             dailyRate = 550.0,
             notes = "Sheet name: Sunil Gangode • Molding piece-rate: ₹7.50/unit"
         ),
@@ -116,6 +133,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "01-09-2026",
+            dateOfBirth = "06-07-1996",
+            gender = "Male",
+            mobileNumber = "9359919869",
+            ifscCode = "PUNB0122210",
             dailyRate = 550.0,
             notes = "Molding piece-rate: ₹7.50/unit (fallback ₹550/day)"
         ),
@@ -127,6 +149,10 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "01-02-2023",
+            dateOfBirth = "31-07-1995",
+            gender = "Male",
+            mobileNumber = "7498879206",
             dailyRate = 550.0,
             notes = "EPFO Repo: SOMANATH LAXMAN REHARE • Molding ₹7.50/unit"
         ),
@@ -138,6 +164,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "25-02-2021",
+            dateOfBirth = "08-02-2003",
+            gender = "Male",
+            mobileNumber = "9028341652",
+            ifscCode = "CBIN0282219",
             dailyRate = 550.0,
             notes = "Molding piece-rate: ₹7.50/unit (fallback ₹550/day)"
         ),
@@ -149,10 +180,14 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6733.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Molding",
+            dateOfJoining = "02-05-2023",
+            dateOfBirth = "09-06-1992",
+            gender = "Male",
+            mobileNumber = "8010059765",
+            ifscCode = "MAHB0001607",
             dailyRate = 550.0,
             notes = "EPFO Repo: SAGAR LAHU WAGHMARE • Molding ₹7.50/unit"
         ),
-        // Job Work (13 workers: daily wage rate verified)
         VerifiedRosterEntry(
             fullName = "VIJAY SINGH",
             uanNumber = "100841147576",
@@ -161,6 +196,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 3591.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-09-2026",
+            dateOfBirth = "06-02-1968",
+            gender = "Male",
+            mobileNumber = "7249823932",
+            ifscCode = "SBIN0005401",
             dailyRate = 500.0,
             notes = "EPS=0 in Nov 2026 PF ECR"
         ),
@@ -172,6 +212,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 7630.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-12-2016",
+            dateOfBirth = "01-01-1988",
+            gender = "Male",
+            mobileNumber = "9766056211",
+            ifscCode = "BKID0004493",
             dailyRate = 600.0,
             notes = "Sheet name: Nagdeo Singh"
         ),
@@ -183,6 +228,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 10323.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-07-2018",
+            dateOfBirth = "04-07-1976",
+            gender = "Male",
+            mobileNumber = "9822691698",
+            ifscCode = "BARB0DINDOR",
             dailyRate = 475.0,
             notes = "EPFO Repo: ANUP MANNA"
         ),
@@ -194,6 +244,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 10772.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-02-2018",
+            dateOfBirth = "12-12-1984",
+            gender = "Male",
+            mobileNumber = "9552140512",
+            ifscCode = "UBIN0566659",
             dailyRate = 650.0,
             notes = "PF/ESIC short name: VINOD KHAIRNAR"
         ),
@@ -205,6 +260,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 8079.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-07-2024",
+            dateOfBirth = "01-01-1972",
+            gender = "Male",
+            mobileNumber = "8109263247",
+            ifscCode = "PUNB0255200",
             dailyRate = 575.0
         ),
         VerifiedRosterEntry(
@@ -215,6 +275,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 6284.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-03-2025",
+            dateOfBirth = "15-04-1976",
+            gender = "Male",
+            mobileNumber = "9011203552",
+            ifscCode = "MAHB0000187",
             dailyRate = 500.0
         ),
         VerifiedRosterEntry(
@@ -225,6 +290,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 7182.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "15-07-2024",
+            dateOfBirth = "09-02-1994",
+            gender = "Male",
+            mobileNumber = "8698440930",
+            ifscCode = "SBIN0017500",
             dailyRate = 600.0,
             notes = "PF name: ANIL ASHOK"
         ),
@@ -236,6 +306,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 1795.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "15-07-2024",
+            dateOfBirth = "03-06-1972",
+            gender = "Male",
+            mobileNumber = "9623428949",
+            ifscCode = "MAHG0005702",
             dailyRate = 750.0,
             notes = "Sheet: Nimba Pagar • PF: Nimba Pagare"
         ),
@@ -247,6 +322,11 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 8079.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-08-2024",
+            dateOfBirth = "02-11-1988",
+            gender = "Male",
+            mobileNumber = "9637759733",
+            ifscCode = "IDIB000L005",
             dailyRate = 650.0
         ),
         VerifiedRosterEntry(
@@ -257,6 +337,10 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 10323.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-11-2025",
+            dateOfBirth = "07-09-2006",
+            gender = "Male",
+            mobileNumber = "9359005412",
             dailyRate = 500.0
         ),
         VerifiedRosterEntry(
@@ -267,6 +351,9 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 2693.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "01-07-2024",
+            dateOfBirth = "12-04-2004",
+            gender = "Male",
             dailyRate = 500.0
         ),
         VerifiedRosterEntry(
@@ -288,50 +375,77 @@ object UtilityVerifiedRoster {
             pfGrossNov26 = 10772.0,
             group = UtilityRosterGroup.ESIC_3636,
             department = "Job Work",
+            dateOfJoining = "25-11-2024",
+            dateOfBirth = "01-01-2000",
+            gender = "Male",
+            mobileNumber = "6367808741",
+            ifscCode = "BARB0NIGOHA",
             dailyRate = 575.0
         ),
-        // Everest zero-day ESIC-only rows (7 members)
         VerifiedRosterEntry(
             fullName = "VIVEK KUMAR",
-            uanNumber = "",
+            uanNumber = "101314787000",
             esiNumber = "3601318636",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
-            notes = "ESIC Nov 2026: Suspension of work (Active in Vedant)"
+            dateOfJoining = "01-06-2024",
+            dateOfBirth = "06-08-2000",
+            gender = "Male",
+            mobileNumber = "8084987263",
+            ifscCode = "IDIB000L005",
+            notes = "ESIC Nov 2026: Suspension of work (Active in Vedant)",
+            stableKeyOverride = "ESI:3601318636"
         ),
         VerifiedRosterEntry(
             fullName = "RANAJEET SINGH GOND",
-            uanNumber = "",
+            uanNumber = "101863414845",
             esiNumber = "3601136717",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
-            notes = "ESIC Nov 2026: Suspension of work"
+            dateOfJoining = "01-08-2022",
+            dateOfBirth = "12-04-1983",
+            gender = "Male",
+            mobileNumber = "8871227304",
+            ifscCode = "SBIN0005401",
+            notes = "ESIC Nov 2026: Suspension of work",
+            stableKeyOverride = "ESI:3601136717"
         ),
         VerifiedRosterEntry(
             fullName = "RAKESH DHONDIRAM KHARATE",
-            uanNumber = "",
+            uanNumber = "102108849585",
             esiNumber = "3601549520",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
-            notes = "ESIC Nov 2026: Suspension of work"
+            dateOfJoining = "19-11-2025",
+            dateOfBirth = "06-01-1994",
+            gender = "Male",
+            mobileNumber = "8263923744",
+            ifscCode = "PUNB0122210",
+            notes = "ESIC Nov 2026: Suspension of work",
+            stableKeyOverride = "ESI:3601549520"
         ),
         VerifiedRosterEntry(
             fullName = "ROHIT KOL",
-            uanNumber = "",
+            uanNumber = "101878431991",
             esiNumber = "3601794816",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
-            notes = "ESIC Nov 2026: Suspension of work"
+            dateOfJoining = "22-12-2025",
+            dateOfBirth = "04-10-2000",
+            gender = "Male",
+            mobileNumber = "8982108438",
+            notes = "ESIC Nov 2026: Suspension of work",
+            stableKeyOverride = "ESI:3601794816"
         ),
         VerifiedRosterEntry(
             fullName = "SIKANDRA KUMAR SAH",
             uanNumber = "",
             esiNumber = "3601754427",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
             notes = "ESIC Nov 2026: Suspension of work"
@@ -340,22 +454,26 @@ object UtilityVerifiedRoster {
             fullName = "KRISHNA SINGH",
             uanNumber = "",
             esiNumber = "3601924151",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
             notes = "ESIC Nov 2026: No Work"
         ),
         VerifiedRosterEntry(
             fullName = "BHAURAO SUDAM GAVE",
-            uanNumber = "",
+            uanNumber = "101682056960",
             esiNumber = "3600938311",
-            status = EmploymentStatus.ON_LEAVE,
+            status = EmploymentStatus.INACTIVE,
             pfGrossNov26 = 0.0,
             group = UtilityRosterGroup.ESIC_3636,
-            notes = "ESIC Nov 2026: On Leave"
+            dateOfJoining = "15-04-2021",
+            dateOfBirth = "02-06-1989",
+            gender = "Male",
+            mobileNumber = "7517404990",
+            ifscCode = "HDFC0003130",
+            notes = "ESIC Nov 2026: On Leave",
+            stableKeyOverride = "ESI:3600938311"
         ),
-
-        // --- Group B: Birlanu — ESIC 35360011920010699 (16 members, enriched from Nov 2026 CSV) ---
         VerifiedRosterEntry(
             fullName = "MURLIDHAR YADAV",
             uanNumber = "100239074173",
@@ -365,11 +483,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "WORKSHOP FITTER",
-            dateOfJoining = "22-07-2025",
+            dateOfJoining = "02-12-2012",
             dateOfBirth = "10-05-1971",
+            gender = "Male",
+            mobileNumber = "9527422439",
+            ifscCode = "PUNB0275100",
             dailyRate = 800.0,
             otHourlyRate = 100.0,
-            notes = "High-Skilled • EPFO Repo: MURALIDHAR KHUBALAL YADAV"
+            notes = "High-Skilled • EPFO Repo: MURALIDHAR KHUBALAL YADAV • Birlanu site DOJ: 22-07-2025",
+            legacySiteDoj = "22-07-2025"
         ),
         VerifiedRosterEntry(
             fullName = "AKHILESH KUMAR RAMMILAN PRAJAPATI",
@@ -380,11 +502,16 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Helper",
-            dateOfJoining = "07-09-2018",
-            dateOfBirth = "01-01-1993",
+            dateOfJoining = "01-02-2018",
+            dateOfBirth = "13-08-1988",
+            gender = "Male",
+            mobileNumber = "8169959283",
+            ifscCode = "PUNB0275100",
             dailyRate = 600.0,
             otHourlyRate = 75.0,
-            notes = "Skilled • Check ESIC IP: PDF 3515436892 vs CSV 3515874432"
+            notes = "Skilled • Check ESIC IP: PDF 3515436892 vs CSV 3515874432 • Birlanu site DOJ: 07-09-2018 • Fixed DOB from PF (was 01-01-1993)",
+            legacySiteDoj = "07-09-2018",
+            legacyDob = "01-01-1993"
         ),
         VerifiedRosterEntry(
             fullName = "MANGESH RAMESH TALGE",
@@ -395,11 +522,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Helper",
-            dateOfJoining = "16-05-2023",
+            dateOfJoining = "02-05-2023",
             dateOfBirth = "14-02-1994",
+            gender = "Male",
+            mobileNumber = "9529100575",
+            ifscCode = "PUNB0275100",
             dailyRate = 700.0,
             otHourlyRate = 87.5,
-            notes = "Skilled • ESIC spelling: MANGESH TALAGE"
+            notes = "Skilled • ESIC spelling: MANGESH TALAGE • Birlanu site DOJ: 16-05-2023",
+            legacySiteDoj = "16-05-2023"
         ),
         VerifiedRosterEntry(
             fullName = "MOHAMMAD TAKI",
@@ -410,11 +541,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "09-05-2026",
+            dateOfJoining = "01-04-2025",
             dateOfBirth = "01-01-1994",
+            gender = "Male",
+            mobileNumber = "9565733799",
+            ifscCode = "SBIN0011221",
             dailyRate = 750.0,
             otHourlyRate = 93.75,
-            notes = "High-Skilled"
+            notes = "High-Skilled • Birlanu site DOJ: 09-05-2026",
+            legacySiteDoj = "09-05-2026"
         ),
         VerifiedRosterEntry(
             fullName = "PRAHLAD VISHWAKARMA",
@@ -425,11 +560,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "11-05-2026",
+            dateOfJoining = "01-07-2015",
             dateOfBirth = "13-03-1986",
+            gender = "Male",
+            mobileNumber = "7350286922",
+            ifscCode = "PUNB0275100",
             dailyRate = 800.0,
             otHourlyRate = 100.0,
-            notes = "High-Skilled • ESIC spelling: PRALHAD VISHWAKARMA"
+            notes = "High-Skilled • ESIC spelling: PRALHAD VISHWAKARMA • Birlanu site DOJ: 11-05-2026",
+            legacySiteDoj = "11-05-2026"
         ),
         VerifiedRosterEntry(
             fullName = "RAJESH GUPTA",
@@ -440,11 +579,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "13-06-2026",
+            dateOfJoining = "02-05-2024",
             dateOfBirth = "01-01-1989",
+            gender = "Male",
+            mobileNumber = "9214823040",
+            ifscCode = "CBIN0282937",
             dailyRate = 800.0,
             otHourlyRate = 100.0,
-            notes = "Skilled"
+            notes = "Skilled • Birlanu site DOJ: 13-06-2026",
+            legacySiteDoj = "13-06-2026"
         ),
         VerifiedRosterEntry(
             fullName = "RAJKUMAR YADAV",
@@ -455,11 +598,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "19-06-2026",
+            dateOfJoining = "01-02-2022",
             dateOfBirth = "12-06-1972",
+            gender = "Male",
+            mobileNumber = "9165953027",
+            ifscCode = "SBIN0004643",
             dailyRate = 700.0,
             otHourlyRate = 87.5,
-            notes = "Skilled"
+            notes = "Skilled • Birlanu site DOJ: 19-06-2026",
+            legacySiteDoj = "19-06-2026"
         ),
         VerifiedRosterEntry(
             fullName = "MOHAMMAD SHADAB",
@@ -470,11 +617,14 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "26-07-2026",
+            dateOfJoining = "01-11-2025",
             dateOfBirth = "02-05-2003",
+            gender = "Male",
+            mobileNumber = "8928575502",
             dailyRate = 700.0,
             otHourlyRate = 87.5,
-            notes = "Skilled • ESIC typo corrected: MOHAAAMMAD SHADAB"
+            notes = "Skilled • ESIC typo corrected: MOHAAAMMAD SHADAB • Birlanu site DOJ: 26-07-2026",
+            legacySiteDoj = "26-07-2026"
         ),
         VerifiedRosterEntry(
             fullName = "ANIKET KUMAR",
@@ -485,11 +635,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "16-09-2026",
+            dateOfJoining = "31-10-2025",
             dateOfBirth = "01-08-1993",
+            gender = "Male",
+            mobileNumber = "7237091121",
+            ifscCode = "UBIN0569330",
             dailyRate = 650.0,
             otHourlyRate = 81.25,
-            notes = "Skilled • Check ESIC IP: PDF 3519143978 vs CSV 3519143974"
+            notes = "Skilled • Check ESIC IP: PDF 3519143978 vs CSV 3519143974 • Birlanu site DOJ: 16-09-2026",
+            legacySiteDoj = "16-09-2026"
         ),
         VerifiedRosterEntry(
             fullName = "MOHD AMIN",
@@ -500,11 +654,14 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "01-10-2026",
+            dateOfJoining = "07-12-2025",
             dateOfBirth = "01-01-1992",
+            gender = "Male",
+            mobileNumber = "6394958750",
             dailyRate = 750.0,
             otHourlyRate = 93.75,
-            notes = "Skilled • Check ESIC IP: PDF 3519214062 vs CSV 3515448792"
+            notes = "Skilled • Check ESIC IP: PDF 3519214062 vs CSV 3515448792 • Birlanu site DOJ: 01-10-2026",
+            legacySiteDoj = "01-10-2026"
         ),
         VerifiedRosterEntry(
             fullName = "KRISHAN KANT TRIPATHI",
@@ -515,11 +672,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "22-05-2026",
+            dateOfJoining = "01-08-2026",
             dateOfBirth = "14-06-1998",
+            gender = "Male",
+            mobileNumber = "7276197708",
+            ifscCode = "SBIN0011205",
             dailyRate = 750.0,
             otHourlyRate = 93.75,
-            notes = "High-Skilled • Left 23-10-2026 (CSV duped IP 3600296352; kept PDF IP)",
+            notes = "High-Skilled • Left 23-10-2026 (CSV duped IP 3600296352; kept PDF IP) • Birlanu site DOJ: 22-05-2026",
+            legacySiteDoj = "22-05-2026",
             stableKeyOverride = "ESI:3601674903"
         ),
         VerifiedRosterEntry(
@@ -531,11 +692,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "15-06-2026",
+            dateOfJoining = "01-06-2026",
             dateOfBirth = "12-06-2003",
+            gender = "Male",
+            mobileNumber = "9648836092",
+            ifscCode = "BARB0MAUMUS",
             dailyRate = 650.0,
             otHourlyRate = 81.25,
-            notes = "Skilled • Left 23-10-2026 • Check ESIC IP: PDF 3518931744 vs CSV 3516113483",
+            notes = "Skilled • Left 23-10-2026 • Check ESIC IP: PDF 3518931744 vs CSV 3516113483 • Birlanu site DOJ: 15-06-2026",
+            legacySiteDoj = "15-06-2026",
             stableKeyOverride = "ESI:3518931744"
         ),
         VerifiedRosterEntry(
@@ -556,11 +721,14 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "WELDER/FITTER",
-            dateOfJoining = "14-12-2025",
+            dateOfJoining = "01-01-2026",
             dateOfBirth = "01-01-2000",
+            gender = "Male",
+            mobileNumber = "6393577970",
             dailyRate = 650.0,
             otHourlyRate = 81.25,
-            notes = "High-Skilled • Left 24-08-2026",
+            notes = "High-Skilled • Left 24-08-2026 • Birlanu site DOJ: 14-12-2025",
+            legacySiteDoj = "14-12-2025",
             stableKeyOverride = "ESI:3519190315"
         ),
         VerifiedRosterEntry(
@@ -572,11 +740,15 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "13-06-2026",
+            dateOfJoining = "01-06-2026",
             dateOfBirth = "12-04-1991",
+            gender = "Male",
+            mobileNumber = "8543930449",
+            ifscCode = "UBIN0566497",
             dailyRate = 800.0,
             otHourlyRate = 100.0,
-            notes = "Skilled • Left 23-11-2026",
+            notes = "Skilled • Left 23-11-2026 • Birlanu site DOJ: 13-06-2026",
+            legacySiteDoj = "13-06-2026",
             stableKeyOverride = "ESI:3519420866"
         ),
         VerifiedRosterEntry(
@@ -588,15 +760,16 @@ object UtilityVerifiedRoster {
             group = UtilityRosterGroup.ESIC_3536,
             department = "Mechanical Maintenance",
             designation = "Mechanical Maintenance",
-            dateOfJoining = "15-06-2026",
+            dateOfJoining = "01-06-2026",
             dateOfBirth = "08-09-2005",
+            gender = "Male",
+            mobileNumber = "9236244673",
             dailyRate = 550.0,
             otHourlyRate = 68.75,
-            notes = "Skilled • Left 23-10-2026",
+            notes = "Skilled • Left 23-10-2026 • Birlanu site DOJ: 15-06-2026",
+            legacySiteDoj = "15-06-2026",
             stableKeyOverride = "ESI:3519423711"
         ),
-
-        // --- Group C: PF-Only Staff (#30–#31, 2 members) ---
         VerifiedRosterEntry(
             fullName = "NEHA SACHIN",
             uanNumber = "100867178010",
@@ -604,6 +777,11 @@ object UtilityVerifiedRoster {
             status = EmploymentStatus.ACTIVE,
             pfGrossNov26 = 21190.0,
             group = UtilityRosterGroup.PF_ONLY,
+            dateOfJoining = "01-12-2015",
+            dateOfBirth = "23-05-1993",
+            gender = "Female",
+            mobileNumber = "9607868680",
+            ifscCode = "CBIN0284981",
             notes = "PF-only (no ESIC in Nov 2026)"
         ),
         VerifiedRosterEntry(
@@ -613,6 +791,11 @@ object UtilityVerifiedRoster {
             status = EmploymentStatus.ACTIVE,
             pfGrossNov26 = 21190.0,
             group = UtilityRosterGroup.PF_ONLY,
+            dateOfJoining = "01-02-2026",
+            dateOfBirth = "23-02-1992",
+            gender = "Male",
+            mobileNumber = "8411818132",
+            ifscCode = "SBIN0014443",
             notes = "PF-only (no ESIC in Nov 2026)"
         )
     )
@@ -623,4 +806,5 @@ object UtilityVerifiedRoster {
     val activeCount: Int = entries.count { it.status == EmploymentStatus.ACTIVE }
     val onLeaveCount: Int = entries.count { it.status == EmploymentStatus.ON_LEAVE }
     val inactiveCount: Int = entries.count { it.status == EmploymentStatus.INACTIVE }
+    val pfProfiledCount: Int = entries.count { it.dateOfBirth.isNotBlank() && it.dateOfJoining.isNotBlank() }
 }
