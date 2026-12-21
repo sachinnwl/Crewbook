@@ -701,19 +701,10 @@ class CrewBookRepository(
                 if (sheetType == SalarySheetType.ACTUAL) {
                     r.dailyRate?.let { updates["actualDailyRate"] = it.coerceIn(0.0, 500_000.0) }
                     r.otHourlyRate?.let { updates["actualOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
-                    r.pfPctOverride?.let { updates["actualPfPctOverride"] = it.coerceIn(-1.0, 100.0) }
-                    r.esicPctOverride?.let { updates["actualEsicPctOverride"] = it.coerceIn(-1.0, 100.0) }
-                    r.ptrcOverride?.let { updates["actualPtrcOverride"] = it.coerceIn(-1.0, 100_000.0) }
                 } else {
                     r.dailyRate?.let { updates["complianceDailyRate"] = it.coerceIn(0.0, 500_000.0) }
                     r.otHourlyRate?.let { updates["complianceOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
-                    r.pfPctOverride?.let { updates["compPfPctOverride"] = it.coerceIn(-1.0, 100.0) }
-                    r.esicPctOverride?.let { updates["compEsicPctOverride"] = it.coerceIn(-1.0, 100.0) }
-                    r.ptrcOverride?.let { updates["compPtrcOverride"] = it.coerceIn(-1.0, 100_000.0) }
                 }
-                r.pfApplicable?.let { updates["pfApplicable"] = it }
-                r.esicApplicable?.let { updates["esicApplicable"] = it }
-                r.ptrcApplicable?.let { updates["ptrcApplicable"] = it }
 
                 if (updates.size > 1) {
                     val docRef = empCol.document(emp.id)
@@ -1024,7 +1015,7 @@ class CrewBookRepository(
         }
     }
 
-    // ---- Advance / Kharchi Ledger ----
+    // ---- Advance Ledger ----
 
     fun observeAdvances(userId: String): Flow<List<AdvanceEntry>> =
         db.collection("users").document(userId).collection("advances")

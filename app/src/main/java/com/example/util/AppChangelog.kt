@@ -10,12 +10,33 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.2",
+            versionCode = 10,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Kept Statutory Rules Section: Restored PF, ESIC, PTRC & MLWF Rules editing in Firms & Settings and Salary Sheets with 2026 default values and a one-tap Reset to 2026 Defaults button.",
+                "Cleaner Firms & Settings: Removed the Challan button from Firms & Settings while keeping Rate Excel, Statutory Rules, Advance, and Site Profit.",
+                "Renamed Kharchi to Advance Everywhere: Updated all buttons, ledger titles, balance labels, and English/Marathi/Hindi slip & WhatsApp receipt text from Kharchi to Advance.",
+                "Kept v2.1 Rate Sync: Direct Sync Rates button in Salary Slip Generator and clean Daily & OT Excel rate import/export remain active."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "2.1",
+            versionCode = 9,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Direct Rate Sync in Salary Slip Generator: Added a Sync Rates button right beside the profile rate pill; returning from Excel Rate Sync keeps your selected worker & sheet type and auto-populates the updated Daily & OT rates.",
+                "Cleaner Firm-Wise Excel Rate Export & Import: Removed legacy PF/ESIC/PTRC override columns from exported rate templates and rate imports so uploaded Excel files strictly sync Daily Wage Rate & OT Hourly Rate across Employee Profiles, Salary Sheets & Slips.",
+                "Smarter Rate Import Preview: Added a zero-match firm warning, live matching when switching firm tabs, and broadened OT hourly column detection."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.0",
             versionCode = 8,
             date = "21 Dec 2026",
             changes = listOf(
                 "2026 Statutory Auto-Deductions (Actual & Compliance): PF 12%+12% with ₹25,000 ceiling (max ₹3,000), ESIC 0.75%+3.25% (≤₹21k cap, ≤₹176/day emp exempt), Maharashtra PTRC (Male/Female + Feb ₹300), and MLWF (₹25+₹75 June & December) — with manual override on every employee & slip.",
-                "Advance / Kharchi Ledger: Full date-wise Cash/UPI/Bank payouts & recoveries, live carry-forward balance auto-pulled into Salary Sheets & Slips, and one-tap WhatsApp receipts.",
+                "Advance Ledger: Full date-wise Cash/UPI/Bank payouts & recoveries, live carry-forward balance auto-pulled into Salary Sheets & Slips, and one-tap WhatsApp receipts.",
                 "Statutory Challan Summary: Monthly PF, ESIC, PTRC & MLWF employee + employer totals, eligible worker counts, due dates, and PDF/CSV export.",
                 "Site Expense & True Net Profit Tracker: Log Transport, Safety/PPE, Tools, Lodging, Food/Tea & Misc expenses for real net profit after wages and employer statutory shares.",
                 "Worker Document Photo Vault: Zero-permission photo picker storage for Aadhaar, PAN, and Bank Passbook with thumbnail preview, share, and delete.",

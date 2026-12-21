@@ -151,7 +151,7 @@ fun AdvancesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Advance / Kharchi Ledger", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("Advance Ledger", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("advances_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -166,7 +166,7 @@ fun AdvancesScreen(
             ExtendedFloatingActionButton(
                 onClick = { showAddDialog = true },
                 icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text("Log Kharchi") },
+                text = { Text("Log Advance") },
                 modifier = Modifier.testTag("fab_log_advance")
             )
         }
@@ -307,7 +307,7 @@ fun AdvancesScreen(
                             )
                             Text("No advance entries yet", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                             Text(
-                                "Log cash/UPI kharchi or recoveries here. Balances auto-pull into Salary Sheets & Slips.",
+                                "Log cash/UPI advances or recoveries here. Balances auto-pull into Salary Sheets & Slips.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

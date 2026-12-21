@@ -599,7 +599,7 @@ fun DashboardScreen(
             }
         }
 
-        // Contractor All-in-One Quick Row: Kharchi | Challan | Site Profit
+        // Contractor All-in-One Quick Row: Advance | Challan | Site Profit
         item {
             Row(
                 modifier = Modifier
@@ -613,7 +613,7 @@ fun DashboardScreen(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f).testTag("dashboard_advances_button")
                 ) {
-                    Text("Kharchi", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                    Text("Advance", maxLines = 1, style = MaterialTheme.typography.labelLarge)
                 }
                 OutlinedButton(
                     onClick = onOpenChallan,

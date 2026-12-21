@@ -1,15 +1,13 @@
 {
-  "versionCode": 8,
-  "versionName": "2.0",
+  "versionCode": 10,
+  "versionName": "2.2",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.0: 2026 PF (₹25k cap), ESIC, Maharashtra PTRC (Male/Female + Feb ₹300) & MLWF (Jun/Dec) auto-deductions on both Actual & Compliance sheets, full Kharchi/Advance ledger with carry-forward, Statutory Challan PDF/CSV, Site Expense & Net Profit tracker, Worker Document Photo Vault, and English/मराठी/हिन्दी slips & WhatsApp receipts.",
+  "releaseNotes": "CrewBook v2.2: Restored the Statutory Rules (PF, ESIC, PTRC & MLWF) section with 2026 defaults and reset button, removed Challan from Firms & Settings, and renamed Kharchi to Advance throughout the app while keeping v2.1 Rate Sync in Salary Slip Generator.",
   "changes": [
-    "2026 Statutory Auto-Deductions (Actual & Compliance): PF 12%+12% with ₹25,000 ceiling (max ₹3,000), ESIC 0.75%+3.25% (≤₹21k cap, ≤₹176/day emp exempt), Maharashtra PTRC (Male/Female + Feb ₹300), and MLWF (₹25+₹75 June & December) — with manual override on every employee & slip.",
-    "Advance / Kharchi Ledger: Full date-wise Cash/UPI/Bank payouts & recoveries, live carry-forward balance auto-pulled into Salary Sheets & Slips, and one-tap WhatsApp receipts.",
-    "Statutory Challan Summary: Monthly PF, ESIC, PTRC & MLWF employee + employer totals, eligible worker counts, due dates, and PDF/CSV export.",
-    "Site Expense & True Net Profit Tracker: Log Transport, Safety/PPE, Tools, Lodging, Food/Tea & Misc expenses for real net profit after wages and employer statutory shares.",
-    "Worker Document Photo Vault: Zero-permission photo picker storage for Aadhaar, PAN, and Bank Passbook with thumbnail preview, share, and delete.",
-    "Bilingual Slips & WhatsApp Receipts: Switch between English, मराठी, and हिन्दी on Salary Slip PDFs and WhatsApp slip/advance messages."
+    "Kept Statutory Rules Section: Restored PF, ESIC, PTRC & MLWF Rules editing in Firms & Settings and Salary Sheets with 2026 default values and a one-tap Reset to 2026 Defaults button.",
+    "Cleaner Firms & Settings: Removed the Challan button from Firms & Settings while keeping Rate Excel, Statutory Rules, Advance, and Site Profit.",
+    "Renamed Kharchi to Advance Everywhere: Updated all buttons, ledger titles, balance labels, and English/Marathi/Hindi slip & WhatsApp receipt text from Kharchi to Advance.",
+    "Kept v2.1 Rate Sync: Direct Sync Rates button in Salary Slip Generator and clean Daily & OT Excel rate import/export remain active."
   ],
   "publishedAt": "2026-12-21"
 }

@@ -104,7 +104,7 @@ object XlsxEngine {
             rows.add(
                 SheetRowData(
                     cells = listOf(
-                        CellVal.Text("Fill Daily Wage Rate (and optional OT Hourly Rate / Deduction overrides). Do NOT change Emp Code or Name. Save & import back into CrewBook (${sheetType.shortLabel}).")
+                        CellVal.Text("Fill Daily Wage Rate (INR) and optional OT Hourly Rate. Do NOT change Emp Code or Name. Save & import back into CrewBook (${sheetType.shortLabel}) to sync rates across Profiles, Salary Sheets & Slips.")
                     ),
                     styleIndex = STYLE_NORMAL
                 )
@@ -119,13 +119,7 @@ object XlsxEngine {
                         "ESI Number",
                         "Designation",
                         "Daily Wage Rate (INR)",
-                        "OT Hourly Rate (Optional)",
-                        "PF % Override (Blank=Rule)",
-                        "ESIC % Override (Blank=Rule)",
-                        "PTRC Amt Override (Blank=Rule)",
-                        "PF Applicable (Y/N)",
-                        "ESIC Applicable (Y/N)",
-                        "PTRC Applicable (Y/N)"
+                        "OT Hourly Rate (Optional)"
                     ).map { CellVal.Text(it) },
                     styleIndex = STYLE_HEADER
                 )
@@ -134,9 +128,6 @@ object XlsxEngine {
             sorted.forEach { emp ->
                 val daily = emp.dailyRateFor(sheetType)
                 val otHr = emp.otHourlyRateFor(sheetType)
-                val pfOv = if (sheetType == SalarySheetType.ACTUAL) emp.actualPfPctOverride else emp.compPfPctOverride
-                val esiOv = if (sheetType == SalarySheetType.ACTUAL) emp.actualEsicPctOverride else emp.compEsicPctOverride
-                val ptOv = if (sheetType == SalarySheetType.ACTUAL) emp.actualPtrcOverride else emp.compPtrcOverride
 
                 rows.add(
                     SheetRowData(
@@ -148,13 +139,7 @@ object XlsxEngine {
                             CellVal.Text(emp.esiNumber),
                             CellVal.Text(emp.designation),
                             if (daily > 0.0) CellVal.Num(daily) else CellVal.Text(""),
-                            if (otHr > 0.0) CellVal.Num(otHr) else CellVal.Text(""),
-                            if (pfOv >= 0.0) CellVal.Num(pfOv) else CellVal.Text(""),
-                            if (esiOv >= 0.0) CellVal.Num(esiOv) else CellVal.Text(""),
-                            if (ptOv >= 0.0) CellVal.Num(ptOv) else CellVal.Text(""),
-                            CellVal.Text(if (emp.pfApplicable) "Y" else "N"),
-                            CellVal.Text(if (emp.esicApplicable) "Y" else "N"),
-                            CellVal.Text(if (emp.ptrcApplicable) "Y" else "N")
+                            if (otHr > 0.0) CellVal.Num(otHr) else CellVal.Text("")
                         ),
                         styleIndex = STYLE_NORMAL
                     )
@@ -170,7 +155,7 @@ object XlsxEngine {
                     WorkbookSheet(
                         name = "${sheetType.shortLabel} Rates",
                         rows = rows,
-                        columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 20.0, 20.0, 18.0, 18.0, 18.0, 14.0, 14.0, 14.0)
+                        columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 22.0, 22.0)
                     )
                 )
             )
@@ -576,10 +561,12 @@ object XlsxEngine {
         }
         val otCol = findCol { h ->
             h.contains("ot hourly") || h.contains("ot rate") || h.contains("overtime rate") ||
-                h.contains("ot/hr") || h.contains("ot per hour")
+                h.contains("ot/hr") || h.contains("ot/hour") || h.contains("ot per hour") ||
+                h.contains("ot hr") || h.contains("ot hour") || h.contains("overtime hourly") ||
+                h.contains("ot wage") || h.contains("overtime/hr") || h.contains("overtime/hour")
         }
         val dailyCol = headers.indexOfFirst { h ->
-            val isOt = h.contains("ot ") || h.startsWith("ot/") || h.contains("overtime")
+            val isOt = h.contains("ot ") || h.startsWith("ot/") || h.contains("ot_") || h.contains("overtime")
             val isPct = h.contains("%") || h.contains("override")
             !isOt && !isPct && (
                 h.contains("daily wage") || h.contains("daily rate") || h.contains("day rate") ||

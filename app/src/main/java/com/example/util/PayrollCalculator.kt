@@ -190,7 +190,7 @@ object PayrollCalculator {
     }
 
     /**
-     * Computes running pending Advance/Kharchi balance per employee from ledger entries.
+     * Computes running pending Advance balance per employee from ledger entries.
      * Balance = Sum(ADVANCE) - Sum(RECOVERY). Clamped to >= 0 for display/auto-pull.
      */
     fun advanceBalanceFor(employeeId: String, advances: List<AdvanceEntry>): Double {

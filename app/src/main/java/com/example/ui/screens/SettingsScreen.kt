@@ -20,6 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,7 +60,6 @@ fun SettingsScreen(
     onOpenRateSheets: () -> Unit,
     onOpenDeductions: () -> Unit,
     onOpenAdvances: () -> Unit = {},
-    onOpenChallan: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
     onSignOut: () -> Unit,
     updateConfig: UpdateConfig = UpdateConfig(),
@@ -112,7 +112,7 @@ fun SettingsScreen(
             )
         }
 
-        // Compact Payroll Tools Row (Bulk CSV now lives cleanly inside Add Crew → Bulk CSV)
+        // Compact Payroll Tools Row (Rate Excel + Statutory Rules; Challan removed from Firms & Settings)
         item {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -124,7 +124,10 @@ fun SettingsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .testTag("settings_rate_excel_button")
                 ) {
+                    Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Text("Rate Excel", maxLines = 1, fontWeight = FontWeight.SemiBold)
                 }
                 OutlinedButton(
@@ -133,33 +136,33 @@ fun SettingsScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
+                        .testTag("settings_statutory_rules_button")
                 ) {
                     Text("Statutory Rules", maxLines = 1, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(modifier = Modifier.height(8.dp))
             Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 OutlinedButton(
                     onClick = onOpenAdvances,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("settings_advance_button")
                 ) {
-                    Text("Kharchi", maxLines = 1)
-                }
-                OutlinedButton(
-                    onClick = onOpenChallan,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Text("Challan", maxLines = 1)
+                    Text("Advance", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = onOpenProfit,
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.weight(1f).height(48.dp)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("settings_site_profit_button")
                 ) {
                     Text("Site Profit", maxLines = 1)
                 }

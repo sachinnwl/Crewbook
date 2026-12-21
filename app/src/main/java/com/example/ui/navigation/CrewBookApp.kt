@@ -564,7 +564,6 @@ fun CrewBookApp(
                                 navController.navigate(Routes.deductions(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE))
                             },
                             onOpenAdvances = { navController.navigate(Routes.advances()) },
-                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
                             onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
                             onSignOut = {
                                 signOutUser(
@@ -768,6 +767,9 @@ fun CrewBookApp(
                                 navController.navigate(Routes.EMPLOYEE_ADD) {
                                     popUpTo(Routes.SLIP_GENERATOR) { inclusive = true }
                                 }
+                            },
+                            onOpenRateSync = { firmId, sheetType ->
+                                navController.navigate(Routes.rateSheets(firmId, sheetType))
                             },
                             onSaveAndExport = { slip, action ->
                                 viewModel.saveSalarySlip(context, slip, action) {

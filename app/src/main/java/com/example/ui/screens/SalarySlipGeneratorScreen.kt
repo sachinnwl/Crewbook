@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -46,6 +47,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,24 +85,28 @@ fun SalarySlipGeneratorScreen(
     isSaving: Boolean,
     onBack: () -> Unit,
     onAddEmployeeFirst: () -> Unit,
+    onOpenRateSync: (firmId: String, sheetType: SalarySheetType) -> Unit = { _, _ -> },
     onSaveAndExport: (SalarySlip, PdfAction?) -> Unit
 ) {
     val monthOptions = remember { PayrollFormatters.recentMonthOptions(18) }
-    var selectedEmployee by remember(employees, preselectedEmployeeId) {
-        mutableStateOf(
-            employees.firstOrNull { it.id == preselectedEmployeeId } ?: employees.firstOrNull()
-        )
+    var selectedEmployeeId by rememberSaveable(preselectedEmployeeId) {
+        mutableStateOf(preselectedEmployeeId)
     }
-    var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
-    var slipLanguage by remember { mutableStateOf(SlipLanguage.ENGLISH) }
+    val selectedEmployee = remember(employees, selectedEmployeeId) {
+        employees.firstOrNull { it.id == selectedEmployeeId } ?: employees.firstOrNull()
+    }
+    var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
+    val sheetType = SalarySheetType.fromRaw(sheetTypeName)
+    var slipLanguageCode by rememberSaveable { mutableStateOf(SlipLanguage.ENGLISH.code) }
+    val slipLanguage = remember(slipLanguageCode) { SlipLanguage.fromCode(slipLanguageCode) }
     var employeeMenuExpanded by remember { mutableStateOf(false) }
     var monthMenuExpanded by remember { mutableStateOf(false) }
     var selectedMonthPair by remember { mutableStateOf(monthOptions.first()) }
 
     // Attendance & Overtime — strictly TWO boxes + OT Hours / OT Days flip switch (OT Hours default).
-    var daysPresent by remember { mutableStateOf("26") }
-    var otInput by remember { mutableStateOf("0") }
-    var useOtDays by remember { mutableStateOf(false) } // false = OT Hours (default), true = OT Days
+    var daysPresent by rememberSaveable { mutableStateOf("26") }
+    var otInput by rememberSaveable { mutableStateOf("0") }
+    var useOtDays by rememberSaveable { mutableStateOf(false) } // false = OT Hours (default), true = OT Days
 
     val activeConfig = remember(selectedEmployee?.firmId, sheetType, deductionConfigs) {
         val firmId = selectedEmployee?.firmId.orEmpty()
@@ -160,8 +166,8 @@ fun SalarySlipGeneratorScreen(
     var otherEarnings by remember { mutableStateOf("") }
 
     // Manual override toggles for Basic / OT Pay (null = auto-calculate live)
-    var basicOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
-    var otPayOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
+    var basicOverride by remember(selectedEmployee?.id, sheetType, resolvedDailyRate) { mutableStateOf<String?>(null) }
+    var otPayOverride by remember(selectedEmployee?.id, sheetType, resolvedOtHourlyRate) { mutableStateOf<String?>(null) }
 
     // Manual override toggles for statutory deductions (null = live auto-calculate 2026 rules)
     var pfOverride by remember(selectedEmployee?.id, sheetType, selectedMonthPair.first) { mutableStateOf<String?>(null) }
@@ -444,7 +450,7 @@ fun SalarySlipGeneratorScreen(
                                     Text("${emp.fullName} ${if (emp.empCode.isNotBlank()) "(${emp.empCode})" else ""}")
                                 },
                                 onClick = {
-                                    selectedEmployee = emp
+                                    selectedEmployeeId = emp.id
                                     employeeMenuExpanded = false
                                 }
                             )
@@ -452,23 +458,42 @@ fun SalarySlipGeneratorScreen(
                     }
                 }
 
-                // Auto-loaded profile rate summary pill
+                // Auto-loaded profile rate summary pill + direct Sync Rates shortcut
                 if (selectedEmployee != null) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
-                        modifier = Modifier.fillMaxWidth()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (dailyRateVal > 0.0 || otRatePerHourVal > 0.0) {
-                                "Profile rates: ₹${formatCompactDecimal(dailyRateVal)}/day • OT ₹${formatCompactDecimal(otRatePerHourVal)}/hr"
-                            } else {
-                                "No daily/OT rate saved on profile yet — enter rates below."
-                            },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (dailyRateVal > 0.0 || otRatePerHourVal > 0.0) {
+                                    "Profile rates: ₹${formatCompactDecimal(dailyRateVal)}/day • OT ₹${formatCompactDecimal(otRatePerHourVal)}/hr"
+                                } else {
+                                    "No daily/OT rate saved on profile yet — tap Sync Rates or enter below."
+                                },
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { onOpenRateSync(selectedEmployee.firmId, sheetType) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("slip_sync_rates_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Sync,
+                                contentDescription = "Sync Daily and OT rates from Excel",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sync Rates", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
 
@@ -514,7 +539,7 @@ fun SalarySlipGeneratorScreen(
                     SalarySheetType.entries.forEach { type ->
                         FilterChip(
                             selected = sheetType == type,
-                            onClick = { sheetType = type },
+                            onClick = { sheetTypeName = type.name },
                             label = { Text(type.shortLabel, maxLines = 1) },
                             modifier = Modifier.testTag("slip_sheet_type_${type.name.lowercase()}")
                         )
@@ -532,7 +557,7 @@ fun SalarySlipGeneratorScreen(
                     SlipLanguage.entries.forEach { lang ->
                         FilterChip(
                             selected = slipLanguage == lang,
-                            onClick = { slipLanguage = lang },
+                            onClick = { slipLanguageCode = lang.code },
                             label = { Text(lang.label, maxLines = 1) },
                             modifier = Modifier.testTag("slip_lang_${lang.code.lowercase()}")
                         )
@@ -730,7 +755,7 @@ fun SalarySlipGeneratorScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Kharchi ledger balance: ${PayrollFormatters.formatInr(pendingAdvanceBalance)}  •  Carry-forward: ${PayrollFormatters.formatInr(carryForwardVal)}",
+                            text = "Advance ledger balance: ${PayrollFormatters.formatInr(pendingAdvanceBalance)}  •  Carry-forward: ${PayrollFormatters.formatInr(carryForwardVal)}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)

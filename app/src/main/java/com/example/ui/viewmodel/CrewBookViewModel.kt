@@ -866,7 +866,7 @@ class CrewBookViewModel(
         }
     }
 
-    // ---- Advances / Kharchi ----
+    // ---- Advances ----
 
     fun saveAdvanceEntry(entry: AdvanceEntry, onSaved: (AdvanceEntry) -> Unit = {}) {
         viewModelScope.launch {

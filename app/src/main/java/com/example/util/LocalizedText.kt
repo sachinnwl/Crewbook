@@ -72,7 +72,7 @@ object LocalizedText {
             esic = "ESIC Contribution",
             ptrc = "Professional Tax (PTRC)",
             mlwf = "Labour Welfare (MLWF)",
-            advanceRecovery = "Advance / Kharchi Recovery",
+            advanceRecovery = "Advance Recovery",
             otherDeduction = "Other Deductions",
             noDeductions = "No Deductions",
             grossEarnings = "GROSS EARNINGS",
@@ -104,7 +104,7 @@ object LocalizedText {
             esic = "कामगार विमा (ESIC)",
             ptrc = "व्यवसाय कर (PTRC)",
             mlwf = "कामगार कल्याण निधी (MLWF)",
-            advanceRecovery = "अग्रिम / खर्ची वसुली",
+            advanceRecovery = "अग्रिम / उचल वसुली",
             otherDeduction = "इतर कपात",
             noDeductions = "कपात नाही",
             grossEarnings = "एकूण उत्पन्न",
@@ -136,7 +136,7 @@ object LocalizedText {
             esic = "ईएसआईसी (ESIC)",
             ptrc = "व्यवसाय कर (PTRC)",
             mlwf = "श्रम कल्याण निधि (MLWF)",
-            advanceRecovery = "अग्रिम / खर्ची कटौती",
+            advanceRecovery = "एडवांस कटौती",
             otherDeduction = "अन्य कटौती",
             noDeductions = "कोई कटौती नहीं",
             grossEarnings = "कुल आय",
@@ -216,7 +216,7 @@ object LocalizedText {
         val isRecovery = entry.typeEnum == AdvanceType.RECOVERY
         return when (lang) {
             SlipLanguage.ENGLISH -> buildString {
-                appendLine("*$firm — ${if (isRecovery) "Advance Recovery Receipt" else "Advance / Kharchi Receipt"}*")
+                appendLine("*$firm — ${if (isRecovery) "Advance Recovery Receipt" else "Advance Receipt"}*")
                 appendLine("Employee: ${entry.employeeName}")
                 appendLine("Date: ${PayrollFormatters.formatReadableDate(entry.entryDate)}")
                 appendLine("${if (isRecovery) "Recovered" else "Amount Given"}: $amt (${entry.paymentMode})")
@@ -225,7 +225,7 @@ object LocalizedText {
             }.trim()
 
             SlipLanguage.MARATHI -> buildString {
-                appendLine("*$firm — ${if (isRecovery) "उचल वसुली पावती" else "उचल / खर्ची पावती"}*")
+                appendLine("*$firm — ${if (isRecovery) "उचल वसुली पावती" else "उचल पावती"}*")
                 appendLine("नाव: ${entry.employeeName}")
                 appendLine("तारीख: ${PayrollFormatters.formatReadableDate(entry.entryDate)}")
                 appendLine("${if (isRecovery) "वसूल रक्कम" else "दिलेली रक्कम"}: $amt (${entry.paymentMode})")
@@ -234,7 +234,7 @@ object LocalizedText {
             }.trim()
 
             SlipLanguage.HINDI -> buildString {
-                appendLine("*$firm — ${if (isRecovery) "एडवांस वसूली रसीद" else "एडवांस / खर्ची रसीद"}*")
+                appendLine("*$firm — ${if (isRecovery) "एडवांस वसूली रसीद" else "एडवांस रसीद"}*")
                 appendLine("नाम: ${entry.employeeName}")
                 appendLine("दिनांक: ${PayrollFormatters.formatReadableDate(entry.entryDate)}")
                 appendLine("${if (isRecovery) "वसूल राशि" else "दी गई राशि"}: $amt (${entry.paymentMode})")

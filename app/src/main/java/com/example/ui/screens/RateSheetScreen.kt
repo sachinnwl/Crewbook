@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -148,7 +149,18 @@ fun RateSheetScreen(
         }
     }
 
-    val selectedCount = parsedRows.count { it.selected }
+    fun matchEmployee(row: ParsedRateRow): Employee? =
+        (if (row.empCode.isNotBlank()) byCode[row.empCode.trim().uppercase(Locale.US)] else null)
+            ?: (if (row.uanNumber.isNotBlank()) byUan[row.uanNumber.trim()] else null)
+            ?: (if (row.esiNumber.isNotBlank()) byEsi[row.esiNumber.trim()] else null)
+            ?: (if (row.fullName.isNotBlank()) byName[EcrParser.normalizeName(row.fullName)] else null)
+
+    val matchedTotalCount = remember(parsedRows, byCode, byUan, byEsi, byName) {
+        parsedRows.count { matchEmployee(it) != null }
+    }
+    val matchedSelectedCount = remember(parsedRows, byCode, byUan, byEsi, byName) {
+        parsedRows.count { it.selected && matchEmployee(it) != null }
+    }
 
     Scaffold(
         topBar = {
@@ -190,7 +202,7 @@ fun RateSheetScreen(
                             firms.forEach { firm ->
                                 FilterChip(
                                     selected = selectedFirmId == firm.id,
-                                    onClick = { selectedFirmId = firm.id; parsedRows = emptyList() },
+                                    onClick = { selectedFirmId = firm.id },
                                     label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -200,14 +212,14 @@ fun RateSheetScreen(
                             SalarySheetType.entries.forEach { type ->
                                 FilterChip(
                                     selected = selectedSheetType == type,
-                                    onClick = { selectedSheetType = type; parsedRows = emptyList() },
+                                    onClick = { selectedSheetType = type },
                                     label = { Text(type.shortLabel, maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
                             }
                         }
                         Text(
-                            text = "Kept strictly separate: ${selectedSheetType.label} rates never overwrite the other sheet.",
+                            text = "Kept strictly separate: ${selectedSheetType.label} rates never overwrite the other sheet. Uploaded Daily & OT rates sync automatically across Employee Profiles, Salary Sheets, and Salary Slips.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -226,7 +238,7 @@ fun RateSheetScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("2. Export Crew List to Excel (.xlsx)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Exports all ${firmEmployees.size} employees of ${DefaultFirms.shortLabelFor(selectedFirm)} sorted site-wise (e.g. Everest, Birlanu). Add each worker's daily wage rate in Excel, then save.",
+                            text = "Exports all ${firmEmployees.size} employees of ${DefaultFirms.shortLabelFor(selectedFirm)} sorted site-wise. Enter Daily Wage Rate & OT Hourly Rate in Excel, then import back to sync everywhere. Statutory PF, ESIC, PTRC & MLWF follow the built-in 2026 rules automatically.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -342,6 +354,37 @@ fun RateSheetScreen(
             }
 
             if (parsedRows.isNotEmpty()) {
+                if (matchedTotalCount == 0) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("rate_sheet_zero_match_warning")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = "No matching employees",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                                Text(
+                                    text = "0 of ${parsedRows.size} rows matched employees in ${DefaultFirms.shortLabelFor(selectedFirm)}. Try switching the firm tab in Step 1.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -349,7 +392,7 @@ fun RateSheetScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Preview ($selectedCount of ${parsedRows.size} selected)",
+                            text = "Preview ($matchedSelectedCount matched & selected of ${parsedRows.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -365,10 +408,7 @@ fun RateSheetScreen(
                 }
 
                 itemsIndexed(parsedRows, key = { _, r -> r.rowKey }) { idx, row ->
-                    val match = (if (row.empCode.isNotBlank()) byCode[row.empCode.trim().uppercase(Locale.US)] else null)
-                        ?: (if (row.uanNumber.isNotBlank()) byUan[row.uanNumber.trim()] else null)
-                        ?: (if (row.esiNumber.isNotBlank()) byEsi[row.esiNumber.trim()] else null)
-                        ?: byName[EcrParser.normalizeName(row.fullName)]
+                    val match = matchEmployee(row)
                     val oldRate = match?.dailyRateFor(selectedSheetType) ?: 0.0
 
                     Surface(
@@ -436,7 +476,7 @@ fun RateSheetScreen(
                 item {
                     Button(
                         onClick = { onImportRates(selectedFirm, selectedSheetType, parsedRows) },
-                        enabled = !isSaving && selectedCount > 0,
+                        enabled = !isSaving && matchedSelectedCount > 0,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -450,7 +490,7 @@ fun RateSheetScreen(
                         } else {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Apply $selectedCount ${selectedSheetType.shortLabel} Rates")
+                            Text("Apply $matchedSelectedCount Matched ${selectedSheetType.shortLabel} Rates")
                         }
                     }
                     Spacer(modifier = Modifier.height(24.dp))

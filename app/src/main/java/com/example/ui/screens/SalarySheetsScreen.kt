@@ -315,7 +315,10 @@ fun SalarySheetsScreen(
                                 onClick = { onOpenRateSheets(effectiveFirmId, sheetType) },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sheets_open_rates_excel_button")
                             ) {
                                 Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -325,7 +328,10 @@ fun SalarySheetsScreen(
                                 onClick = { onOpenDeductions(effectiveFirmId, sheetType) },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sheets_open_statutory_rules_button")
                             ) {
                                 Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
@@ -333,7 +339,7 @@ fun SalarySheetsScreen(
                             }
                         }
 
-                        // Compact contractor tools row (Kharchi, Challan, Net Profit)
+                        // Compact contractor tools row (Advance, Challan, Net Profit)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -341,7 +347,7 @@ fun SalarySheetsScreen(
                             FilterChip(
                                 selected = false,
                                 onClick = onOpenAdvances,
-                                label = { Text("Kharchi", maxLines = 1) },
+                                label = { Text("Advance", maxLines = 1) },
                                 modifier = Modifier.weight(1f).testTag("sheets_open_advances_chip")
                             )
                             FilterChip(

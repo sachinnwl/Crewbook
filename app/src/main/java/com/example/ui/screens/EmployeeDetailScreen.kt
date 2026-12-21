@@ -541,7 +541,7 @@ fun EmployeeDetailScreen(
                         }
                     }
 
-                    // Live Advance / Kharchi Balance Card
+                    // Live Advance Balance Card
                     item {
                         Surface(
                             shape = RoundedCornerShape(18.dp),
@@ -560,7 +560,7 @@ fun EmployeeDetailScreen(
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Advance / Kharchi Balance",
+                                        text = "Advance Balance",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
