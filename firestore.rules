@@ -1,0 +1,295 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function optStr(data, key, maxLen) {
+      return data.get(key, '') is string && data.get(key, '').size() <= maxLen;
+    }
+
+    function optNum(data, key, minVal, maxVal) {
+      let v = data.get(key, 0);
+      return v is number && v >= minVal && v <= maxVal;
+    }
+
+    function optBool(data, key) {
+      return data.get(key, true) is bool;
+    }
+
+    function hasValidTimestamps(data) {
+      return data.createdAt is timestamp &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isOwnerCreate(data, userId) {
+      return data.userId == userId &&
+             data.createdAt <= request.time &&
+             hasValidTimestamps(data);
+    }
+
+    function isOwnerUpdate(data, prev, userId) {
+      return data.userId == userId &&
+             data.userId == prev.userId &&
+             data.createdAt == prev.createdAt &&
+             hasValidTimestamps(data);
+    }
+
+    // ---- Firm Profile & Sites ----
+    match /users/{userId}/profile/{profileId} {
+      allow get: if isOwner(userId) && isValidId(profileId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(profileId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().companyName is string &&
+                       incoming().companyName.size() >= 1 &&
+                       incoming().companyName.size() <= 120 &&
+                       optStr(incoming(), 'sitesCsv', 500) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'companyName', 'shortCode', 'ownerName', 'phone',
+                         'email', 'address', 'gstNumber', 'panNumber', 'sitesCsv',
+                         'defaultSlipFooter', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(profileId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().companyName is string &&
+                       incoming().companyName.size() >= 1 &&
+                       incoming().companyName.size() <= 120 &&
+                       optStr(incoming(), 'sitesCsv', 500) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'companyName', 'shortCode', 'ownerName', 'phone', 'email',
+                         'address', 'gstNumber', 'panNumber', 'sitesCsv',
+                         'defaultSlipFooter', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(profileId);
+    }
+
+    // ---- Deduction Rules (Actual vs Compliance per firm) ----
+    match /users/{userId}/deduction_configs/{configId} {
+      allow get: if isOwner(userId) && isValidId(configId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(configId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().firmId is string &&
+                       incoming().sheetType in ['ACTUAL', 'COMPLIANCE'] &&
+                       optNum(incoming(), 'pfPercent', 0, 100) &&
+                       optNum(incoming(), 'esicPercent', 0, 100) &&
+                        optNum(incoming(), 'hoursPerDay', 1, 24) &&
+                        optNum(incoming(), 'otMultiplier', 0.1, 10) &&
+                        optNum(incoming(), 'serviceChargePercent', 0, 100) &&
+                        incoming().keys().hasOnly([
+                          'userId', 'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfWageCap',
+                          'esicEnabled', 'esicPercent', 'esicWageCap', 'ptrcEnabled', 'ptrcMode',
+                          'ptrcFixedAmount', 'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt',
+                          'ptrcSlabHighAmt', 'hoursPerDay', 'otMultiplier', 'serviceChargePercent',
+                          'createdAt', 'updatedAt'
+                        ]);
+       allow update: if isOwner(userId) && isValidId(configId) &&
+                        isOwnerUpdate(incoming(), existing(), userId) &&
+                        incoming().sheetType in ['ACTUAL', 'COMPLIANCE'] &&
+                        optNum(incoming(), 'pfPercent', 0, 100) &&
+                        optNum(incoming(), 'esicPercent', 0, 100) &&
+                        optNum(incoming(), 'hoursPerDay', 1, 24) &&
+                        optNum(incoming(), 'otMultiplier', 0.1, 10) &&
+                        optNum(incoming(), 'serviceChargePercent', 0, 100) &&
+                        incoming().diff(existing()).affectedKeys().hasOnly([
+                          'firmId', 'sheetType', 'pfEnabled', 'pfPercent', 'pfWageCap',
+                          'esicEnabled', 'esicPercent', 'esicWageCap', 'ptrcEnabled', 'ptrcMode',
+                          'ptrcFixedAmount', 'ptrcSlabLow', 'ptrcSlabMid', 'ptrcSlabMidAmt',
+                          'ptrcSlabHighAmt', 'hoursPerDay', 'otMultiplier', 'serviceChargePercent',
+                          'updatedAt'
+                        ]);
+       allow delete: if isOwner(userId) && isValidId(configId);
+     }
+
+    // ---- Monthly Attendance Entries (drives both Actual & Compliance sheets) ----
+    match /users/{userId}/attendance_entries/{entryId} {
+      allow get: if isOwner(userId) && isValidId(entryId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(entryId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       incoming().monthYear is string && incoming().monthYear.size() >= 4 &&
+                       optNum(incoming(), 'totalWorkingDays', 0, 31) &&
+                       optNum(incoming(), 'presentDays', 0, 31) &&
+                       optNum(incoming(), 'otDays', 0, 31) &&
+                       optNum(incoming(), 'otHours', 0, 500) &&
+                       optNum(incoming(), 'pieceUnits', 0, 1000000) &&
+                       optNum(incoming(), 'pieceRate', 0, 100000) &&
+                       optNum(incoming(), 'advanceCarryForward', 0, 10000000) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'firmName', 'siteLocation', 'employeeId',
+                         'employeeName', 'empCode', 'monthYear', 'totalWorkingDays',
+                         'presentDays', 'otDays', 'otHours', 'pieceUnits', 'pieceRate',
+                         'actualAdvance', 'actualOtherDeduction', 'complianceAdvance',
+                         'complianceOtherDeduction', 'advanceCarryForward',
+                         'remarks', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(entryId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optNum(incoming(), 'totalWorkingDays', 0, 31) &&
+                       optNum(incoming(), 'presentDays', 0, 31) &&
+                       optNum(incoming(), 'otDays', 0, 31) &&
+                       optNum(incoming(), 'otHours', 0, 500) &&
+                       optNum(incoming(), 'pieceUnits', 0, 1000000) &&
+                       optNum(incoming(), 'pieceRate', 0, 100000) &&
+                       optNum(incoming(), 'advanceCarryForward', 0, 10000000) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'firmName', 'siteLocation', 'employeeId',
+                         'employeeName', 'empCode', 'monthYear', 'totalWorkingDays',
+                         'presentDays', 'otDays', 'otHours', 'pieceUnits', 'pieceRate',
+                         'actualAdvance', 'actualOtherDeduction', 'complianceAdvance',
+                         'complianceOtherDeduction', 'advanceCarryForward',
+                         'remarks', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(entryId);
+    }
+
+    // ---- Monthly Billing & Margin Tracker (Service Charge % & Client Bill) ----
+    match /users/{userId}/monthly_billing/{billingId} {
+      allow get: if isOwner(userId) && isValidId(billingId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(billingId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().firmId is string &&
+                       incoming().monthYear is string && incoming().monthYear.size() >= 4 &&
+                       optNum(incoming(), 'serviceChargePercent', 0, 100) &&
+                       optNum(incoming(), 'clientBillAmount', 0, 100000000) &&
+                       optStr(incoming(), 'notes', 300) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'monthYear',
+                         'serviceChargePercent', 'clientBillAmount', 'notes',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(billingId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optNum(incoming(), 'serviceChargePercent', 0, 100) &&
+                       optNum(incoming(), 'clientBillAmount', 0, 100000000) &&
+                       optStr(incoming(), 'notes', 300) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'monthYear',
+                         'serviceChargePercent', 'clientBillAmount', 'notes',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(billingId);
+    }
+
+    // ---- Employees (with separate Actual & Compliance rates) ----
+    function isValidEmployeeCore(data) {
+      return data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+             data.employmentStatus in ['ACTIVE', 'ON_LEAVE', 'INACTIVE'] &&
+             optStr(data, 'photoBase64', 80000) &&
+             optNum(data, 'baseMonthlySalary', 0, 10000000) &&
+             optNum(data, 'actualDailyRate', 0, 500000) &&
+             optNum(data, 'complianceDailyRate', 0, 500000) &&
+             optBool(data, 'pfApplicable') &&
+             optBool(data, 'esicApplicable') &&
+             optBool(data, 'ptrcApplicable');
+    }
+
+    match /users/{userId}/employees/{employeeId} {
+      allow get: if isOwner(userId) && isValidId(employeeId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(employeeId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       isValidEmployeeCore(incoming()) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'firmName', 'empCode', 'fullName', 'designation',
+                         'department', 'siteLocation', 'employmentStatus', 'dateOfJoining', 'dateOfBirth',
+                         'gender', 'mobileNumber', 'emergencyContact', 'aadhaarNumber',
+                         'panNumber', 'uanNumber', 'esiNumber', 'bankName',
+                         'bankAccountNumber', 'ifscCode', 'address', 'baseMonthlySalary',
+                         'hraAmount', 'otherAllowance', 'actualDailyRate', 'actualOtHourlyRate',
+                         'complianceDailyRate', 'complianceOtHourlyRate', 'pfApplicable',
+                         'esicApplicable', 'ptrcApplicable', 'actualPfPctOverride',
+                         'actualEsicPctOverride', 'actualPtrcOverride', 'compPfPctOverride',
+                         'compEsicPctOverride', 'compPtrcOverride', 'photoBase64', 'notes',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(employeeId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       isValidEmployeeCore(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'firmName', 'empCode', 'fullName', 'designation',
+                         'department', 'siteLocation', 'employmentStatus', 'dateOfJoining', 'dateOfBirth',
+                         'gender', 'mobileNumber', 'emergencyContact', 'aadhaarNumber',
+                         'panNumber', 'uanNumber', 'esiNumber', 'bankName',
+                         'bankAccountNumber', 'ifscCode', 'address', 'baseMonthlySalary',
+                         'hraAmount', 'otherAllowance', 'actualDailyRate', 'actualOtHourlyRate',
+                         'complianceDailyRate', 'complianceOtHourlyRate', 'pfApplicable',
+                         'esicApplicable', 'ptrcApplicable', 'actualPfPctOverride',
+                         'actualEsicPctOverride', 'actualPtrcOverride', 'compPfPctOverride',
+                         'compEsicPctOverride', 'compPtrcOverride', 'photoBase64', 'notes',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(employeeId);
+    }
+
+    // ---- Salary Slips (tagged Actual vs Compliance, with PTRC) ----
+    function isValidSlipCore(data) {
+      return data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 100 &&
+             data.monthYear is string && data.monthYear.size() >= 4 && data.monthYear.size() <= 20 &&
+             data.periodLabel is string && data.periodLabel.size() >= 3 && data.periodLabel.size() <= 40 &&
+             data.paymentStatus in ['PAID', 'PENDING'] &&
+             data.netPay is number && data.netPay >= -10000000 && data.netPay <= 50000000 &&
+             data.get('sheetType', 'ACTUAL') in ['ACTUAL', 'COMPLIANCE'] &&
+             optNum(data, 'totalWorkingDays', 0, 31) &&
+             optNum(data, 'daysPresent', 0, 31) &&
+             optNum(data, 'ptrcDeduction', 0, 100000);
+    }
+
+    match /users/{userId}/salary_slips/{slipId} {
+      allow get: if isOwner(userId) && isValidId(slipId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(slipId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       isValidSlipCore(incoming()) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'firmName', 'sheetType', 'employeeId', 'employeeName',
+                         'empCode', 'designation', 'siteLocation', 'employeeMobile', 'aadhaarMasked',
+                         'panNumber', 'bankSummary', 'monthYear', 'periodLabel', 'totalWorkingDays',
+                         'daysPresent', 'otDays', 'overtimeHours', 'dailyRateUsed', 'basicSalary',
+                         'hra', 'conveyanceAllowance', 'overtimePay', 'bonus', 'otherEarnings',
+                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'advanceDeduction',
+                         'otherDeductions', 'grossEarnings', 'totalDeductions', 'netPay',
+                         'paymentStatus', 'paymentMode', 'paymentDate', 'remarks',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(slipId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       isValidSlipCore(incoming()) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'firmName', 'sheetType', 'employeeId', 'employeeName',
+                         'empCode', 'designation', 'siteLocation', 'employeeMobile', 'aadhaarMasked',
+                         'panNumber', 'bankSummary', 'monthYear', 'periodLabel', 'totalWorkingDays',
+                         'daysPresent', 'otDays', 'overtimeHours', 'dailyRateUsed', 'basicSalary',
+                         'hra', 'conveyanceAllowance', 'overtimePay', 'bonus', 'otherEarnings',
+                         'pfDeduction', 'esiDeduction', 'ptrcDeduction', 'advanceDeduction',
+                         'otherDeductions', 'grossEarnings', 'totalDeductions', 'netPay',
+                         'paymentStatus', 'paymentMode', 'paymentDate', 'remarks',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(slipId);
+    }
+  }
+}

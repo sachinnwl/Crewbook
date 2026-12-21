@@ -1,0 +1,867 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.model.AttendanceEntry
+import com.example.data.model.BusinessProfile
+import com.example.data.model.DeductionConfig
+import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
+import com.example.data.model.Employee
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.MonthlyBilling
+import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
+import com.example.ui.components.BillingSummaryCard
+import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FirmSwitcherBar
+import com.example.ui.components.SiteSwitcherBar
+import com.example.ui.components.StatusPill
+import com.example.ui.theme.JetBrainsMono
+import com.example.util.PayrollCalculator
+import com.example.util.SalarySheetRow
+import com.example.util.SalarySheetTotals
+
+@Composable
+fun SalarySheetsScreen(
+    firms: List<BusinessProfile>,
+    selectedFirmId: String,
+    selectedSite: String,
+    employees: List<Employee>,
+    attendanceRecords: List<AttendanceEntry>,
+    deductionConfigs: List<DeductionConfig>,
+    monthlyBillings: List<MonthlyBilling>,
+    isSaving: Boolean,
+    onSelectFirm: (String) -> Unit,
+    onSelectSite: (String) -> Unit,
+    onAddSite: (BusinessProfile, String) -> Unit,
+    onOpenDeductions: (firmId: String, sheetType: SalarySheetType) -> Unit,
+    onOpenRateSheets: (firmId: String, sheetType: SalarySheetType) -> Unit,
+    onSaveAttendance: (List<AttendanceEntry>) -> Unit,
+    onSaveBilling: (MonthlyBilling) -> Unit,
+    onExportExcel: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
+    onExportPdf: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
+    onGenerateSlips: (monthYear: String, rows: List<SalarySheetRow>, attendanceToSave: List<AttendanceEntry>) -> Unit
+) {
+    // Salary sheets always operate on a single firm for clean accounting
+    val effectiveFirmId = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) {
+        DefaultFirms.UTILITY_ID
+    } else selectedFirmId
+    val activeFirm = firms.firstOrNull { it.id == effectiveFirmId } ?: DefaultFirms.list.first()
+
+    val monthOptions = remember { PayrollFormatters.recentMonthOptions(18) }
+    var selectedMonth by remember { mutableStateOf(PayrollFormatters.currentMonthYear()) }
+    var showMonthMenu by remember { mutableStateOf(false) }
+
+    var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
+    var showAddSiteDialog by remember { mutableStateOf(false) }
+    var newSiteName by remember { mutableStateOf("") }
+    var showFillAllDialog by remember { mutableStateOf(false) }
+    var fillPresentText by remember { mutableStateOf("26") }
+    var fillWorkingText by remember { mutableStateOf("26") }
+
+    val availableSites = remember(activeFirm, employees) {
+        DefaultSites.sitesForFirm(activeFirm, employees)
+    }
+
+    val targetEmployees = remember(employees, effectiveFirmId, selectedSite) {
+        employees.filter { emp ->
+            emp.statusEnum != EmploymentStatus.INACTIVE &&
+                emp.firmId == effectiveFirmId &&
+                (selectedSite == DefaultSites.ALL_SITES || emp.siteLocation.equals(selectedSite, ignoreCase = true))
+        }.sortedWith(
+            compareBy(
+                { it.siteLocation.ifBlank { "ZZZ" }.lowercase() },
+                { it.fullName.lowercase() }
+            )
+        )
+    }
+
+    val prevMonthKey = remember(selectedMonth) { PayrollFormatters.previousMonthKey(selectedMonth) }
+    val prevCarryByEmp = remember(attendanceRecords, prevMonthKey) {
+        attendanceRecords
+            .filter { it.monthYear == prevMonthKey && it.advanceCarryForward > 0.0 }
+            .associate { it.employeeId to it.advanceCarryForward }
+    }
+    val pendingPullCount = targetEmployees.count { emp -> (prevCarryByEmp[emp.id] ?: 0.0) > 0.0 }
+
+    val savedByEmp = remember(attendanceRecords, selectedMonth) {
+        attendanceRecords.filter { it.monthYear == selectedMonth }.associateBy { it.employeeId }
+    }
+
+    // Local draft edits per (month, employee) so typing is instant and zero-lag
+    val drafts = remember(selectedMonth) { mutableStateMapOf<String, AttendanceEntry>() }
+
+    fun entryFor(emp: Employee): AttendanceEntry =
+        drafts[emp.id] ?: savedByEmp[emp.id] ?: AttendanceEntry(
+            id = AttendanceEntry.docIdFor(selectedMonth, emp.id),
+            firmId = emp.firmId,
+            firmName = emp.firmName,
+            siteLocation = emp.siteLocation,
+            employeeId = emp.id,
+            employeeName = emp.fullName,
+            empCode = emp.empCode,
+            monthYear = selectedMonth,
+            totalWorkingDays = 26.0,
+            presentDays = 0.0,
+            otDays = 0.0,
+            otHours = 0.0
+        )
+
+    fun updateDraft(emp: Employee, transform: (AttendanceEntry) -> AttendanceEntry) {
+        val current = entryFor(emp)
+        drafts[emp.id] = transform(current).copy(
+            firmId = emp.firmId,
+            firmName = emp.firmName,
+            siteLocation = emp.siteLocation,
+            employeeName = emp.fullName,
+            empCode = emp.empCode
+        )
+    }
+
+    val activeConfig = remember(deductionConfigs, effectiveFirmId, sheetType) {
+        val docId = DeductionConfig.docIdFor(effectiveFirmId, sheetType)
+        deductionConfigs.firstOrNull { it.id == docId } ?: DeductionConfig.defaultFor(effectiveFirmId, sheetType)
+    }
+
+    val computedRows = targetEmployees.map { emp ->
+        PayrollCalculator.calculateRow(
+            employee = emp,
+            attendance = entryFor(emp),
+            config = activeConfig,
+            sheetType = sheetType
+        )
+    }
+    val totals = PayrollCalculator.calculateTotals(computedRows)
+    val siteLabel = if (selectedSite == DefaultSites.ALL_SITES) "All Sites" else selectedSite
+    val isCompliance = sheetType == SalarySheetType.COMPLIANCE
+
+    val billingDocId = MonthlyBilling.docIdFor(effectiveFirmId, selectedSite, selectedMonth)
+    val savedBilling = remember(monthlyBillings, billingDocId) {
+        monthlyBillings.firstOrNull { it.id == billingDocId }
+    }
+    val defaultServicePct = savedBilling?.serviceChargePercent
+        ?: if (selectedSite.equals("Birlanu", ignoreCase = true)) 8.0 else activeConfig.serviceChargePercent
+    var serviceChargePctDraft by remember(billingDocId, savedBilling, activeConfig.serviceChargePercent) {
+        mutableStateOf(defaultServicePct)
+    }
+    var clientBillDraft by remember(billingDocId, savedBilling) {
+        mutableStateOf(savedBilling?.clientBillAmount ?: 0.0)
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Firm switcher (selects active firm directly)
+            item {
+                FirmSwitcherBar(
+                    firms = firms,
+                    selectedFirmId = effectiveFirmId,
+                    onSelectFirm = onSelectFirm
+                )
+            }
+
+            // Site switcher (Everest, Birlanu, custom sites)
+            item {
+                SiteSwitcherBar(
+                    sites = availableSites,
+                    selectedSite = selectedSite,
+                    onSelectSite = onSelectSite,
+                    onAddSiteClick = { showAddSiteDialog = true }
+                )
+            }
+
+            // Month + Sheet Type Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OutlinedButton(
+                                onClick = { showMonthMenu = true },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(PayrollFormatters.monthLabelFromKey(selectedMonth), maxLines = 1)
+                            }
+                            DropdownMenu(expanded = showMonthMenu, onDismissRequest = { showMonthMenu = false }) {
+                                monthOptions.forEach { (key, label) ->
+                                    DropdownMenuItem(
+                                        text = { Text(label) },
+                                        onClick = { selectedMonth = key; showMonthMenu = false }
+                                    )
+                                }
+                            }
+
+                            TextButton(onClick = { showFillAllDialog = true }) {
+                                Text("Fill Days")
+                            }
+                        }
+
+                        // Strictly separated Actual vs Compliance toggle
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            SalarySheetType.entries.forEach { type ->
+                                val selected = sheetType == type
+                                val activeContainer = if (type == SalarySheetType.COMPLIANCE) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                }
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { sheetType = type },
+                                    label = { Text(type.label.substringBefore(" Sheet"), maxLines = 1) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = activeContainer
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("sheet_type_${type.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        // Quick tools row
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onOpenRateSheets(effectiveFirmId, sheetType) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Rates Excel", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenDeductions(effectiveFirmId, sheetType) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("PF/ESI/PTRC", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+
+                        if (pendingPullCount > 0) {
+                            TextButton(
+                                onClick = {
+                                    targetEmployees.forEach { emp ->
+                                        val carried = prevCarryByEmp[emp.id] ?: 0.0
+                                        if (carried > 0.0) {
+                                            updateDraft(emp) { cur ->
+                                                if (isCompliance) cur.copy(complianceAdvance = carried)
+                                                else cur.copy(actualAdvance = carried)
+                                            }
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("pull_prev_advances_button")
+                            ) {
+                                Text("Pull $pendingPullCount advance(s) carried from ${PayrollFormatters.monthLabelFromKey(prevMonthKey)}")
+                            }
+                        }
+
+                        // Active Deduction Rule Summary
+                        val ruleHint = buildList {
+                            if (activeConfig.pfEnabled) add("PF ${PayrollFormatters.formatNumber(activeConfig.pfPercent)}%")
+                            if (activeConfig.esicEnabled) add("ESIC ${PayrollFormatters.formatNumber(activeConfig.esicPercent)}%")
+                            if (activeConfig.ptrcEnabled) add("PTRC ${activeConfig.ptrcMode}")
+                            if (serviceChargePctDraft > 0.0) add("Svc ${PayrollFormatters.formatNumber(serviceChargePctDraft)}%")
+                        }.joinToString(" • ").ifEmpty { "No statutory deductions enabled on ${sheetType.shortLabel}" }
+                        Text(
+                            text = ruleHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Export Actions Row
+            if (targetEmployees.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onExportExcel(
+                                    activeFirm, siteLabel, selectedMonth, sheetType,
+                                    computedRows, totals, serviceChargePctDraft, clientBillDraft
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_sheet_excel_button")
+                        ) {
+                            Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Excel (.xlsx)", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onExportPdf(
+                                    activeFirm, siteLabel, selectedMonth, sheetType,
+                                    computedRows, totals, serviceChargePctDraft, clientBillDraft
+                                )
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("export_sheet_pdf_button")
+                        ) {
+                            Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Print / PDF", maxLines = 1)
+                        }
+                    }
+                }
+
+                // Live Contractor Service Charge & Profit Tracker Card
+                item {
+                    BillingSummaryCard(
+                        siteLabel = siteLabel,
+                        totalGross = totals.totalGross,
+                        totalCarryForward = totals.totalCarryForward,
+                        serviceChargePercent = serviceChargePctDraft,
+                        clientBillAmount = clientBillDraft,
+                        isSaving = isSaving,
+                        onServiceChargeChange = { serviceChargePctDraft = it },
+                        onClientBillChange = { clientBillDraft = it },
+                        onSaveBilling = {
+                            onSaveBilling(
+                                MonthlyBilling(
+                                    id = billingDocId,
+                                    firmId = effectiveFirmId,
+                                    siteLocation = selectedSite,
+                                    monthYear = selectedMonth,
+                                    serviceChargePercent = serviceChargePctDraft,
+                                    clientBillAmount = clientBillDraft
+                                )
+                            )
+                        }
+                    )
+                }
+            }
+
+            if (targetEmployees.isEmpty()) {
+                item {
+                    EmptyStateView(
+                        drawableRes = R.drawable.img_empty_crew,
+                        title = "No employees for $siteLabel",
+                        description = "Import your PF/ESIC ECR into ${DefaultFirms.shortLabelFor(activeFirm)} or assign employees to this site.",
+                        actionLabel = "Open Rate Sheets",
+                        onActionClick = { onOpenRateSheets(effectiveFirmId, sheetType) }
+                    )
+                }
+            } else {
+                items(computedRows, key = { it.employee.id }) { row ->
+                    AttendanceSalaryCard(
+                        row = row,
+                        isCompliance = isCompliance,
+                        prevCarryForward = prevCarryByEmp[row.employee.id] ?: 0.0,
+                        onChangePresent = { valNum ->
+                            updateDraft(row.employee) { it.copy(presentDays = valNum.coerceIn(0.0, 31.0)) }
+                        },
+                        onChangeOtDays = { valNum ->
+                            updateDraft(row.employee) { it.copy(otDays = valNum.coerceIn(0.0, 31.0)) }
+                        },
+                        onChangeOtHours = { valNum ->
+                            updateDraft(row.employee) { it.copy(otHours = valNum.coerceIn(0.0, 500.0)) }
+                        },
+                        onChangePieceUnits = { valNum ->
+                            updateDraft(row.employee) { it.copy(pieceUnits = valNum.coerceIn(0.0, 1_000_000.0)) }
+                        },
+                        onChangePieceRate = { valNum ->
+                            updateDraft(row.employee) { it.copy(pieceRate = valNum.coerceIn(0.0, 100_000.0)) }
+                        },
+                        onChangeAdvance = { valNum ->
+                            updateDraft(row.employee) {
+                                if (isCompliance) it.copy(complianceAdvance = valNum.coerceAtLeast(0.0))
+                                else it.copy(actualAdvance = valNum.coerceAtLeast(0.0))
+                            }
+                        },
+                        onChangeCarryForward = { valNum ->
+                            updateDraft(row.employee) { it.copy(advanceCarryForward = valNum.coerceIn(0.0, 10_000_000.0)) }
+                        },
+                        onChangeOther = { valNum ->
+                            updateDraft(row.employee) {
+                                if (isCompliance) it.copy(complianceOtherDeduction = valNum.coerceAtLeast(0.0))
+                                else it.copy(actualOtherDeduction = valNum.coerceAtLeast(0.0))
+                            }
+                        }
+                    )
+                }
+            }
+        }
+
+        // Sticky Totals & Save/Generate Bar
+        if (targetEmployees.isNotEmpty()) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                tonalElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "${sheetType.shortLabel} Total (${totals.employeeCount} crew)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "Gross ${PayrollFormatters.formatInr(totals.totalGross)}  •  Ded ${PayrollFormatters.formatInr(totals.totalDeductions)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = PayrollFormatters.formatInr(totals.totalNetPay),
+                            style = MaterialTheme.typography.titleLarge.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCompliance) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onSaveAttendance(targetEmployees.map { entryFor(it) }) },
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(0.42f)
+                                .testTag("save_attendance_button")
+                        ) {
+                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Save")
+                        }
+                        Button(
+                            onClick = {
+                                onGenerateSlips(
+                                    selectedMonth,
+                                    computedRows,
+                                    targetEmployees.map { entryFor(it) }
+                                )
+                            },
+                            enabled = !isSaving,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCompliance) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .weight(0.58f)
+                                .testTag("generate_batch_slips_button")
+                        ) {
+                            Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Make ${sheetType.shortLabel} Slips", maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddSiteDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddSiteDialog = false },
+            title = { Text("Add Company / Site") },
+            text = {
+                OutlinedTextField(
+                    value = newSiteName,
+                    onValueChange = { newSiteName = it },
+                    label = { Text("Site / Client Name") },
+                    placeholder = { Text("e.g. Everest, Birlanu, Plant 2") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val cleaned = newSiteName.trim()
+                        if (cleaned.isNotEmpty()) {
+                            onAddSite(activeFirm, cleaned)
+                            onSelectSite(cleaned)
+                        }
+                        newSiteName = ""
+                        showAddSiteDialog = false
+                    }
+                ) { Text("Add") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddSiteDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showFillAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showFillAllDialog = false },
+            title = { Text("Fill Attendance for Visible Crew") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Quickly set Working & Present days for all ${targetEmployees.size} employees shown, then tweak absentees.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = fillWorkingText,
+                        onValueChange = { fillWorkingText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Working Days") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = fillPresentText,
+                        onValueChange = { fillPresentText = it.filter { c -> c.isDigit() || c == '.' } },
+                        label = { Text("Present Days") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val w = fillWorkingText.toDoubleOrNull()?.coerceIn(0.0, 31.0) ?: 26.0
+                        val p = fillPresentText.toDoubleOrNull()?.coerceIn(0.0, 31.0) ?: 26.0
+                        targetEmployees.forEach { emp ->
+                            updateDraft(emp) { it.copy(totalWorkingDays = w, presentDays = p) }
+                        }
+                        showFillAllDialog = false
+                    }
+                ) { Text("Apply") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showFillAllDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AttendanceSalaryCard(
+    row: SalarySheetRow,
+    isCompliance: Boolean,
+    prevCarryForward: Double,
+    onChangePresent: (Double) -> Unit,
+    onChangeOtDays: (Double) -> Unit,
+    onChangeOtHours: (Double) -> Unit,
+    onChangePieceUnits: (Double) -> Unit,
+    onChangePieceRate: (Double) -> Unit,
+    onChangeAdvance: (Double) -> Unit,
+    onChangeCarryForward: (Double) -> Unit,
+    onChangeOther: (Double) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val showPieceRowInline = row.employee.department.contains("Molding", ignoreCase = true) || row.pieceUnits > 0.0
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .clickable { expanded = !expanded }
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = row.employee.fullName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (row.employee.siteLocation.isNotBlank()) {
+                            StatusPill(
+                                text = row.employee.siteLocation,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                    Text(
+                        text = buildList {
+                            if (row.employee.department.isNotBlank()) add(row.employee.department)
+                            add("Rate: ${PayrollFormatters.formatInr(row.dailyRate)}/d")
+                            if (row.pieceRate > 0.0) add("₹${PayrollFormatters.formatNumber(row.pieceRate)}/unit")
+                        }.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = PayrollFormatters.formatInr(row.netPay),
+                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = if (isCompliance) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Net Payable",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (prevCarryForward > 0.0) {
+                StatusPill(
+                    text = "Carried from last mo.: ${PayrollFormatters.formatInr(prevCarryForward)}",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                )
+            }
+
+            // Compact inline inputs for Present Days, OT Days, OT Hours
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CompactNumField(
+                    label = "P. Days",
+                    value = row.presentDays,
+                    onValueChange = onChangePresent,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactNumField(
+                    label = "OT Days",
+                    value = row.otDays,
+                    onValueChange = onChangeOtDays,
+                    modifier = Modifier.weight(1f)
+                )
+                CompactNumField(
+                    label = "OT Hrs",
+                    value = row.otHours,
+                    onValueChange = onChangeOtHours,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Inline piece-rate row for Molding crew (or anyone with piece units entered)
+            if (showPieceRowInline) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CompactNumField(
+                        label = "Units (Pc.)",
+                        value = row.pieceUnits,
+                        onValueChange = onChangePieceUnits,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactNumField(
+                        label = "₹ / Unit",
+                        value = row.pieceRate,
+                        onValueChange = onChangePieceRate,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "= ${PayrollFormatters.formatInr(row.piecePay)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            // Live breakdown summary strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Gross: ${PayrollFormatters.formatInr(row.grossPay)}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "PF ${row.pfDeduction.toInt()} • ESI ${row.esicDeduction.toInt()} • PT ${row.ptrcDeduction.toInt()}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+
+            if (expanded) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CompactNumField(
+                        label = "Advance (₹)",
+                        value = row.advanceDeduction,
+                        onValueChange = onChangeAdvance,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactNumField(
+                        label = "Next Mo. Adv",
+                        value = row.advanceCarryForward,
+                        onValueChange = onChangeCarryForward,
+                        modifier = Modifier.weight(1f)
+                    )
+                    CompactNumField(
+                        label = "Other Ded",
+                        value = row.otherDeduction,
+                        onValueChange = onChangeOther,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (!showPieceRowInline) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CompactNumField(
+                            label = "Piece Units",
+                            value = row.pieceUnits,
+                            onValueChange = onChangePieceUnits,
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactNumField(
+                            label = "₹ / Unit",
+                            value = row.pieceRate,
+                            onValueChange = onChangePieceRate,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactNumField(
+    label: String,
+    value: Double,
+    onValueChange: (Double) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var text by remember(value) {
+        mutableStateOf(if (value == 0.0) "" else PayrollFormatters.formatNumber(value))
+    }
+    OutlinedTextField(
+        value = text,
+        onValueChange = { raw ->
+            val filtered = raw.filter { it.isDigit() || it == '.' }
+            text = filtered
+            onValueChange(filtered.toDoubleOrNull() ?: 0.0)
+        },
+        label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+        placeholder = { Text("0") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        shape = RoundedCornerShape(10.dp),
+        modifier = modifier
+    )
+}

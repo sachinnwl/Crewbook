@@ -1,0 +1,745 @@
+package com.example.ui.viewmodel
+
+import android.content.Context
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.firestore.CrewBookRepository
+import com.example.data.model.AttendanceEntry
+import com.example.data.model.BusinessProfile
+import com.example.data.model.DeductionConfig
+import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
+import com.example.data.model.Employee
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.MonthlyBilling
+import com.example.data.model.PaymentStatus
+import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
+import com.example.data.model.SalarySlip
+import com.example.data.model.UiState
+import com.example.data.seed.UtilityRosterGroup
+import com.example.data.seed.UtilityVerifiedRoster
+import com.example.util.ParsedEcrEntry
+import com.example.util.ParsedRateRow
+import com.example.util.SalarySheetPdfGenerator
+import com.example.util.SalarySheetRow
+import com.example.util.SalarySheetTotals
+import com.example.util.SalarySlipPdfGenerator
+import com.example.util.XlsxEngine
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.io.File
+
+enum class EmployeeFilter(val label: String) {
+    ALL("All"),
+    ACTIVE("Active"),
+    ON_LEAVE("On Leave"),
+    INACTIVE("Inactive"),
+    KYC_PENDING("KYC Pending")
+}
+
+data class DashboardSummary(
+    val totalEmployees: Int = 0,
+    val activeEmployees: Int = 0,
+    val kycPendingCount: Int = 0,
+    val utilityCount: Int = 0,
+    val vedantCount: Int = 0,
+    val everestCount: Int = 0,
+    val birlanuCount: Int = 0,
+    val currentMonthKey: String = PayrollFormatters.currentMonthYear(),
+    val currentMonthPayrollTotal: Double = 0.0,
+    val currentMonthPaidCount: Int = 0,
+    val pendingSlipsCount: Int = 0,
+    val recentSlips: List<SalarySlip> = emptyList()
+)
+
+sealed interface CrewBookEvent {
+    data class ShowMessage(val message: String) : CrewBookEvent
+    data class ShowError(val message: String) : CrewBookEvent
+    data class PdfReady(
+        val file: File,
+        val slip: SalarySlip,
+        val action: PdfAction
+    ) : CrewBookEvent
+    data class SheetPdfReady(
+        val file: File,
+        val subject: String,
+        val body: String,
+        val preview: Boolean
+    ) : CrewBookEvent
+    data class XlsxReady(
+        val file: File,
+        val subject: String,
+        val body: String
+    ) : CrewBookEvent
+}
+
+enum class PdfAction {
+    PREVIEW,
+    SHARE,
+    WHATSAPP
+}
+
+class CrewBookViewModel(
+    private val repository: CrewBookRepository,
+    val currentUserId: String
+) : ViewModel() {
+
+    init {
+        viewModelScope.launch {
+            repository.ensureDefaultFirmsSeeded(currentUserId)
+        }
+    }
+
+    val firmsState: StateFlow<List<BusinessProfile>> =
+        repository.observeFirms(currentUserId)
+            .catch { error ->
+                handleStreamError("firms", error)
+                emit(DefaultFirms.list.map { it.copy(userId = currentUserId) })
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = DefaultFirms.list.map { it.copy(userId = currentUserId) }
+            )
+
+    val deductionConfigsState: StateFlow<List<DeductionConfig>> =
+        repository.observeDeductionConfigs(currentUserId)
+            .catch { error ->
+                handleStreamError("deduction_configs", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val attendanceState: StateFlow<List<AttendanceEntry>> =
+        repository.observeAttendance(currentUserId)
+            .catch { error ->
+                handleStreamError("attendance", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    val monthlyBillingState: StateFlow<List<MonthlyBilling>> =
+        repository.observeMonthlyBilling(currentUserId)
+            .catch { error ->
+                handleStreamError("monthly_billing", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
+            )
+
+    private val _selectedFirmId = MutableStateFlow(DefaultFirms.ALL_FIRMS_ID)
+    val selectedFirmId: StateFlow<String> = _selectedFirmId.asStateFlow()
+
+    private val _selectedSite = MutableStateFlow(DefaultSites.ALL_SITES)
+    val selectedSite: StateFlow<String> = _selectedSite.asStateFlow()
+
+    val employeesState: StateFlow<UiState<List<Employee>>> =
+        repository.observeEmployees(currentUserId)
+            .map<List<Employee>, UiState<List<Employee>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = handleStreamError("employees", error)
+                emit(UiState.Error(root?.message ?: "Unable to load employees"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    val salarySlipsState: StateFlow<UiState<List<SalarySlip>>> =
+        repository.observeSalarySlips(currentUserId)
+            .map<List<SalarySlip>, UiState<List<SalarySlip>>> { UiState.Success(it) }
+            .catch { error ->
+                val root = handleStreamError("salary_slips", error)
+                emit(UiState.Error(root?.message ?: "Unable to load salary slips"))
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
+    val dashboardSummary: StateFlow<DashboardSummary> =
+        combine(employeesState, salarySlipsState, selectedFirmId) { empState, slipState, firmFilter ->
+            val allEmployees = (empState as? UiState.Success)?.data.orEmpty()
+            val allSlips = (slipState as? UiState.Success)?.data.orEmpty()
+
+            val employees = if (firmFilter == DefaultFirms.ALL_FIRMS_ID) {
+                allEmployees
+            } else {
+                allEmployees.filter { it.firmId == firmFilter }
+            }
+            val slips = if (firmFilter == DefaultFirms.ALL_FIRMS_ID) {
+                allSlips
+            } else {
+                allSlips.filter { it.firmId == firmFilter }
+            }
+
+            val currentMonth = PayrollFormatters.currentMonthYear()
+            val currentMonthSlips = slips.filter { it.monthYear == currentMonth }
+            DashboardSummary(
+                totalEmployees = employees.size,
+                activeEmployees = employees.count { it.statusEnum == EmploymentStatus.ACTIVE },
+                kycPendingCount = employees.count { !it.hasCompleteKyc },
+                utilityCount = allEmployees.count { it.firmId == DefaultFirms.UTILITY_ID },
+                vedantCount = allEmployees.count { it.firmId == DefaultFirms.VEDANT_ID },
+                everestCount = allEmployees.count { it.siteLocation.equals("Everest", ignoreCase = true) },
+                birlanuCount = allEmployees.count { it.siteLocation.equals("Birlanu", ignoreCase = true) },
+                currentMonthKey = currentMonth,
+                currentMonthPayrollTotal = currentMonthSlips.sumOf { it.netPay },
+                currentMonthPaidCount = currentMonthSlips.count { it.paymentStatusEnum == PaymentStatus.PAID },
+                pendingSlipsCount = slips.count { it.paymentStatusEnum == PaymentStatus.PENDING },
+                recentSlips = slips.take(4)
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = DashboardSummary()
+        )
+
+    private val _employeeSearch = MutableStateFlow("")
+    val employeeSearch: StateFlow<String> = _employeeSearch.asStateFlow()
+
+    private val _employeeFilter = MutableStateFlow(EmployeeFilter.ALL)
+    val employeeFilter: StateFlow<EmployeeFilter> = _employeeFilter.asStateFlow()
+
+    private val _slipMonthFilter = MutableStateFlow("ALL")
+    val slipMonthFilter: StateFlow<String> = _slipMonthFilter.asStateFlow()
+
+    private val _isSaving = MutableStateFlow(false)
+    val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _events = MutableSharedFlow<CrewBookEvent>()
+    val events: SharedFlow<CrewBookEvent> = _events.asSharedFlow()
+
+    fun setSelectedFirm(firmId: String) {
+        _selectedFirmId.value = firmId
+        _selectedSite.value = DefaultSites.ALL_SITES
+    }
+
+    fun setSelectedSite(site: String) {
+        _selectedSite.value = site
+    }
+
+    fun setEmployeeSearch(query: String) {
+        _employeeSearch.value = query
+    }
+
+    fun setEmployeeFilter(filter: EmployeeFilter) {
+        _employeeFilter.value = filter
+    }
+
+    fun setSlipMonthFilter(monthKey: String) {
+        _slipMonthFilter.value = monthKey
+    }
+
+    fun resolveFirmForSlip(slip: SalarySlip): BusinessProfile? {
+        val firms = firmsState.value
+        return firms.firstOrNull { it.id == slip.firmId && slip.firmId.isNotBlank() }
+            ?: firms.firstOrNull { it.companyName.equals(slip.firmName, ignoreCase = true) && slip.firmName.isNotBlank() }
+            ?: firms.firstOrNull()
+    }
+
+    fun deductionConfigFor(firmId: String, sheetType: SalarySheetType): DeductionConfig {
+        val id = DeductionConfig.docIdFor(firmId, sheetType)
+        return deductionConfigsState.value.firstOrNull { it.id == id }
+            ?: DeductionConfig.defaultFor(firmId, sheetType, currentUserId)
+    }
+
+    fun currentEmployees(): List<Employee> =
+        (employeesState.value as? UiState.Success)?.data.orEmpty()
+
+    fun currentSlips(): List<SalarySlip> =
+        (salarySlipsState.value as? UiState.Success)?.data.orEmpty()
+
+    fun addSiteToFirm(firm: BusinessProfile, newSite: String) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.addSiteToFirm(currentUserId, firm, newSite)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Added site \"$newSite\" to ${DefaultFirms.shortLabelFor(firm)}")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to add site")) }
+            )
+        }
+    }
+
+    fun saveDeductionConfig(config: DeductionConfig, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveDeductionConfig(currentUserId, config)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("${config.sheetTypeEnum.shortLabel} deduction rules saved"))
+                    onDone()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save deduction rules")) }
+            )
+        }
+    }
+
+    fun saveAttendanceEntries(entries: List<AttendanceEntry>, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val existingIds = attendanceState.value.map { it.id }.toSet()
+            val res = repository.saveAttendanceBatch(currentUserId, entries, existingIds)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    _events.emit(CrewBookEvent.ShowMessage("Saved attendance for $count employees"))
+                    onDone()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save attendance")) }
+            )
+        }
+    }
+
+    fun saveMonthlyBilling(billing: MonthlyBilling) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveMonthlyBilling(currentUserId, billing)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Billing & margin saved")) },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to save billing")) }
+            )
+        }
+    }
+
+    fun saveEmployee(employee: Employee, onSuccess: (String) -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveEmployee(currentUserId, employee)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { savedId ->
+                    _events.emit(
+                        CrewBookEvent.ShowMessage(
+                            if (employee.id.isBlank()) "Employee added to ${employee.firmName.ifBlank { "crew" }}"
+                            else "Employee record updated"
+                        )
+                    )
+                    onSuccess(savedId)
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to save employee"))
+                }
+            )
+        }
+    }
+
+    fun importEcrEntries(
+        targetFirm: BusinessProfile,
+        targetSiteLocation: String,
+        entries: List<ParsedEcrEntry>,
+        updateDuplicates: Boolean,
+        importGrossWagesAsBase: Boolean,
+        onComplete: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.importEcrEmployees(
+                userId = currentUserId,
+                targetFirm = targetFirm,
+                targetSiteLocation = targetSiteLocation,
+                entries = entries,
+                existingEmployees = currentEmployees(),
+                updateDuplicates = updateDuplicates,
+                importGrossWagesAsBase = importGrossWagesAsBase
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { stats ->
+                    val summary = buildList {
+                        if (stats.createdCount > 0) add("${stats.createdCount} added")
+                        if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
+                        if (stats.skippedCount > 0) add("${stats.skippedCount} skipped")
+                    }.joinToString(", ").ifEmpty { "No changes" }
+                    _events.emit(CrewBookEvent.ShowMessage("Import complete: $summary"))
+                    onComplete()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "ECR import failed"))
+                }
+            )
+        }
+    }
+
+    fun syncVerifiedUtilityRoster(
+        groupASite: String,
+        groupBSite: String,
+        groupCSite: String,
+        onComplete: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val utilityFirm = firmsState.value.firstOrNull { it.id == DefaultFirms.UTILITY_ID }
+                ?: DefaultFirms.list.first()
+            _isSaving.value = true
+            val result = repository.syncVerifiedUtilityRoster(
+                userId = currentUserId,
+                utilityFirm = utilityFirm,
+                siteByGroup = mapOf(
+                    UtilityRosterGroup.ESIC_3636 to groupASite,
+                    UtilityRosterGroup.ESIC_3536 to groupBSite,
+                    UtilityRosterGroup.PF_ONLY to groupCSite
+                ),
+                existingEmployees = currentEmployees()
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { stats ->
+                    val summary = buildList {
+                        if (stats.createdCount > 0) add("${stats.createdCount} added")
+                        if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
+                        if (stats.skippedCount > 0) add("${stats.skippedCount} already synced")
+                    }.joinToString(", ").ifEmpty { "All 45 already up to date" }
+                    _events.emit(CrewBookEvent.ShowMessage("Utility sync complete: $summary"))
+                    onComplete()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Utility roster sync failed"))
+                }
+            )
+        }
+    }
+
+    fun syncVerifiedVedantRoster(
+        defaultSiteLocation: String,
+        includeLeftService: Boolean,
+        onComplete: () -> Unit
+    ) {
+        viewModelScope.launch {
+            val vedantFirm = firmsState.value.firstOrNull { it.id == DefaultFirms.VEDANT_ID }
+                ?: DefaultFirms.list.first { it.id == DefaultFirms.VEDANT_ID }
+            _isSaving.value = true
+            val result = repository.syncVerifiedVedantRoster(
+                userId = currentUserId,
+                vedantFirm = vedantFirm,
+                defaultSiteLocation = defaultSiteLocation,
+                includeLeftService = includeLeftService,
+                existingEmployees = currentEmployees()
+            )
+            _isSaving.value = false
+            result.fold(
+                onSuccess = { stats ->
+                    val summary = buildList {
+                        if (stats.createdCount > 0) add("${stats.createdCount} added")
+                        if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
+                        if (stats.skippedCount > 0) add("${stats.skippedCount} already synced")
+                    }.joinToString(", ").ifEmpty { "All already up to date" }
+                    _events.emit(CrewBookEvent.ShowMessage("Vedant sync complete: $summary"))
+                    onComplete()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Vedant roster sync failed"))
+                }
+            )
+        }
+    }
+
+    fun exportRateTemplate(
+        context: Context,
+        firm: BusinessProfile,
+        sheetType: SalarySheetType
+    ) {
+        viewModelScope.launch {
+            val firmEmployees = currentEmployees().filter { it.firmId == firm.id }
+            if (firmEmployees.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("No employees in ${DefaultFirms.shortLabelFor(firm)} yet. Import ECR first."))
+                return@launch
+            }
+            val result = XlsxEngine.exportRateTemplateXlsx(context, firm, firmEmployees, sheetType)
+            result.fold(
+                onSuccess = { file ->
+                    _events.emit(
+                        CrewBookEvent.XlsxReady(
+                            file = file,
+                            subject = "${firm.companyName} — ${sheetType.label} Rate Sheet",
+                            body = "Employee rate sheet (${sheetType.label}) for ${firm.companyName}, sorted site-wise. Fill daily wage rates and import back into CrewBook."
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to export Excel rate sheet")) }
+            )
+        }
+    }
+
+    fun importRateSheet(
+        firm: BusinessProfile,
+        sheetType: SalarySheetType,
+        rows: List<ParsedRateRow>,
+        onComplete: () -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.importRateSheet(
+                userId = currentUserId,
+                targetFirmId = firm.id,
+                sheetType = sheetType,
+                rows = rows,
+                existingEmployees = currentEmployees()
+            )
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { stats ->
+                    val msg = buildList {
+                        add("${stats.updatedCount} updated (${sheetType.shortLabel})")
+                        if (stats.unmatchedCount > 0) add("${stats.unmatchedCount} unmatched")
+                    }.joinToString(", ")
+                    _events.emit(CrewBookEvent.ShowMessage("Rate import complete: $msg"))
+                    onComplete()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Rate import failed")) }
+            )
+        }
+    }
+
+    fun exportSalarySheetXlsx(
+        context: Context,
+        firm: BusinessProfile,
+        siteLabel: String,
+        monthYear: String,
+        sheetType: SalarySheetType,
+        rows: List<SalarySheetRow>,
+        totals: SalarySheetTotals,
+        serviceChargePercent: Double = 0.0,
+        clientBillAmount: Double = 0.0
+    ) {
+        viewModelScope.launch {
+            if (rows.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("No employees to export for this site."))
+                return@launch
+            }
+            val period = PayrollFormatters.monthLabelFromKey(monthYear)
+            val res = XlsxEngine.exportSalarySheetXlsx(
+                context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                serviceChargePercent = serviceChargePercent,
+                clientBillAmount = clientBillAmount
+            )
+            res.fold(
+                onSuccess = { file ->
+                    _events.emit(
+                        CrewBookEvent.XlsxReady(
+                            file = file,
+                            subject = "${firm.companyName} — ${sheetType.label} ($siteLabel, $period)",
+                            body = "Attached is the ${sheetType.label} Excel sheet for ${firm.companyName} • Site: $siteLabel • $period. Net Payable: ${PayrollFormatters.formatInr(totals.totalNetPay)}."
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to export salary sheet Excel")) }
+            )
+        }
+    }
+
+    fun exportSalarySheetPdf(
+        context: Context,
+        firm: BusinessProfile,
+        siteLabel: String,
+        monthYear: String,
+        sheetType: SalarySheetType,
+        rows: List<SalarySheetRow>,
+        totals: SalarySheetTotals,
+        preview: Boolean,
+        serviceChargePercent: Double = 0.0,
+        clientBillAmount: Double = 0.0
+    ) {
+        viewModelScope.launch {
+            if (rows.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("No employees to export for this site."))
+                return@launch
+            }
+            val period = PayrollFormatters.monthLabelFromKey(monthYear)
+            val res = SalarySheetPdfGenerator.generatePdf(
+                context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                serviceChargePercent = serviceChargePercent,
+                clientBillAmount = clientBillAmount
+            )
+            res.fold(
+                onSuccess = { file ->
+                    _events.emit(
+                        CrewBookEvent.SheetPdfReady(
+                            file = file,
+                            subject = "${firm.companyName} — ${sheetType.label} ($siteLabel, $period)",
+                            body = "Attached is the printable ${sheetType.label} PDF for ${firm.companyName} • Site: $siteLabel • $period. Net Payable: ${PayrollFormatters.formatInr(totals.totalNetPay)}.",
+                            preview = preview
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to generate salary sheet PDF")) }
+            )
+        }
+    }
+
+    fun generateSlipsFromSheet(
+        monthYear: String,
+        rows: List<SalarySheetRow>,
+        attendanceToSave: List<AttendanceEntry>,
+        onComplete: () -> Unit = {}
+    ) {
+        val activeRows = rows.filter { it.presentDays > 0.0 || it.otDays > 0.0 || it.otHours > 0.0 || it.pieceUnits > 0.0 }
+        if (activeRows.isEmpty()) {
+            viewModelScope.launch {
+                _events.emit(CrewBookEvent.ShowError("Enter Present Days, Piece Units, or OT for at least one employee first."))
+            }
+            return
+        }
+        viewModelScope.launch {
+            _isSaving.value = true
+            val existingAttIds = attendanceState.value.map { it.id }.toSet()
+            repository.saveAttendanceBatch(currentUserId, attendanceToSave, existingAttIds)
+            val slips = activeRows.map { it.toSalarySlip(monthYear) }
+            val res = repository.saveSalarySlipsBatch(currentUserId, slips, currentSlips())
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    val typeLabel = activeRows.first().sheetType.shortLabel
+                    _events.emit(CrewBookEvent.ShowMessage("Generated $count $typeLabel salary slips for ${PayrollFormatters.monthLabelFromKey(monthYear)}"))
+                    onComplete()
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to generate salary slips")) }
+            )
+        }
+    }
+
+    fun deleteEmployee(employeeId: String, onSuccess: () -> Unit) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteEmployee(currentUserId, employeeId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("Employee removed"))
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to delete employee"))
+                }
+            )
+        }
+    }
+
+    fun saveSalarySlip(
+        context: Context,
+        slip: SalarySlip,
+        exportAction: PdfAction? = null,
+        onSaved: (SalarySlip) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveSalarySlip(currentUserId, slip)
+            result.fold(
+                onSuccess = { savedSlip ->
+                    _isSaving.value = false
+                    _events.emit(CrewBookEvent.ShowMessage("Salary slip saved for ${savedSlip.employeeName}"))
+                    onSaved(savedSlip)
+                    if (exportAction != null) {
+                        exportSlipPdf(context, savedSlip, exportAction)
+                    }
+                },
+                onFailure = { error ->
+                    _isSaving.value = false
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to save salary slip"))
+                }
+            )
+        }
+    }
+
+    fun exportSlipPdf(context: Context, slip: SalarySlip, action: PdfAction) {
+        viewModelScope.launch {
+            val profile = resolveFirmForSlip(slip)
+            val result = SalarySlipPdfGenerator.generatePdf(context, slip, profile)
+            result.fold(
+                onSuccess = { file ->
+                    _events.emit(CrewBookEvent.PdfReady(file, slip, action))
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to generate PDF"))
+                }
+            )
+        }
+    }
+
+    fun toggleSlipStatus(slip: SalarySlip) {
+        val next = if (slip.paymentStatusEnum == PaymentStatus.PAID) PaymentStatus.PENDING else PaymentStatus.PAID
+        viewModelScope.launch {
+            val result = repository.updateSalarySlipStatus(currentUserId, slip.id, next)
+            result.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("Marked as ${next.label}"))
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to update payment status"))
+                }
+            )
+        }
+    }
+
+    fun deleteSalarySlip(slipId: String) {
+        viewModelScope.launch {
+            val result = repository.deleteSalarySlip(currentUserId, slipId)
+            result.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Salary slip deleted")) },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to delete salary slip"))
+                }
+            )
+        }
+    }
+
+    fun saveBusinessProfile(firmId: String, profile: BusinessProfile) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.saveBusinessProfile(currentUserId, firmId, profile)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("${profile.companyName} details saved"))
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to save firm details"))
+                }
+            )
+        }
+    }
+
+    private fun handleStreamError(label: String, error: Throwable): Throwable? {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        val rootError = firestoreError ?: error
+        Log.w(TAG, "Error observing $label", rootError)
+        return rootError
+    }
+
+    private companion object {
+        const val TAG = "CrewBookVM"
+        const val STOP_TIMEOUT_MILLIS = 5000L
+    }
+}

@@ -1,0 +1,681 @@
+package com.example.ui.navigation
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.ReceiptLong
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.PersonAdd
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.R
+import com.example.data.auth.signOutUser
+import com.example.data.firestore.CrewBookRepository
+import com.example.data.model.DefaultFirms
+import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
+import com.example.data.model.UiState
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DeductionConfigScreen
+import com.example.ui.screens.EcrImportScreen
+import com.example.ui.screens.EmployeeDetailScreen
+import com.example.ui.screens.EmployeeFormScreen
+import com.example.ui.screens.EmployeesScreen
+import com.example.ui.screens.RateSheetScreen
+import com.example.ui.screens.SalarySheetsScreen
+import com.example.ui.screens.SalarySlipGeneratorScreen
+import com.example.ui.screens.SalarySlipsScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.viewmodel.CrewBookEvent
+import com.example.ui.viewmodel.CrewBookViewModel
+import com.example.ui.viewmodel.EmployeeFilter
+import com.example.ui.viewmodel.PdfAction
+import com.example.util.SalarySheetPdfGenerator
+import com.example.util.SalarySlipPdfGenerator
+import com.example.util.XlsxEngine
+import com.google.firebase.firestore.FirebaseFirestore
+
+private object Routes {
+    const val DASHBOARD = "dashboard"
+    const val EMPLOYEES = "employees"
+    const val SHEETS = "sheets"
+    const val SLIPS = "slips"
+    const val SETTINGS = "settings"
+    const val EMPLOYEE_DETAIL = "employee_detail/{employeeId}"
+    const val EMPLOYEE_ADD = "employee_add"
+    const val EMPLOYEE_EDIT = "employee_edit/{employeeId}"
+    const val ECR_IMPORT = "ecr_import"
+    const val RATE_SHEETS = "rate_sheets?firmId={firmId}&sheetType={sheetType}"
+    const val DEDUCTIONS = "deductions?firmId={firmId}&sheetType={sheetType}"
+    const val SLIP_GENERATOR = "slip_generator?employeeId={employeeId}"
+
+    fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
+    fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
+    fun rateSheets(firmId: String = DefaultFirms.UTILITY_ID, sheetType: SalarySheetType = SalarySheetType.ACTUAL) =
+        "rate_sheets?firmId=$firmId&sheetType=${sheetType.name}"
+    fun deductions(firmId: String = DefaultFirms.UTILITY_ID, sheetType: SalarySheetType = SalarySheetType.COMPLIANCE) =
+        "deductions?firmId=$firmId&sheetType=${sheetType.name}"
+    fun slipGenerator(employeeId: String? = null) =
+        if (employeeId.isNullOrBlank()) "slip_generator" else "slip_generator?employeeId=$employeeId"
+}
+
+private enum class TopTab(
+    val route: String,
+    val label: String,
+    val topTitle: String,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector
+) {
+    HOME(Routes.DASHBOARD, "Home", "CrewBook", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
+    CREW(Routes.EMPLOYEES, "Crew", "Employees", Icons.Rounded.Groups, Icons.Outlined.Groups),
+    SHEETS(Routes.SHEETS, "Sheets", "Salary Sheets", Icons.Rounded.TableChart, Icons.Outlined.TableChart),
+    SLIPS(Routes.SLIPS, "Slips", "Salary Slips", Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
+    MORE(Routes.SETTINGS, "More", "Firms & Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CrewBookApp(
+    currentUserId: String,
+    userEmail: String,
+    userDisplayName: String
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val viewModel: CrewBookViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                CrewBookViewModel(CrewBookRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val currentTab = TopTab.entries.firstOrNull { it.route == currentRoute }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val firms by viewModel.firmsState.collectAsStateWithLifecycle()
+    val deductionConfigs by viewModel.deductionConfigsState.collectAsStateWithLifecycle()
+    val attendanceRecords by viewModel.attendanceState.collectAsStateWithLifecycle()
+    val monthlyBillings by viewModel.monthlyBillingState.collectAsStateWithLifecycle()
+    val selectedFirmId by viewModel.selectedFirmId.collectAsStateWithLifecycle()
+    val selectedSite by viewModel.selectedSite.collectAsStateWithLifecycle()
+    val employeesState by viewModel.employeesState.collectAsStateWithLifecycle()
+    val slipsState by viewModel.salarySlipsState.collectAsStateWithLifecycle()
+    val dashboardSummary by viewModel.dashboardSummary.collectAsStateWithLifecycle()
+    val employeeSearch by viewModel.employeeSearch.collectAsStateWithLifecycle()
+    val employeeFilter by viewModel.employeeFilter.collectAsStateWithLifecycle()
+    val slipMonthFilter by viewModel.slipMonthFilter.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+
+    val employeesList = (employeesState as? UiState.Success)?.data.orEmpty()
+    val slipsList = (slipsState as? UiState.Success)?.data.orEmpty()
+
+    val defaultFirmIdForCreate = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) {
+        DefaultFirms.UTILITY_ID
+    } else selectedFirmId
+    val defaultFirmPrefix = firms.firstOrNull { it.id == defaultFirmIdForCreate }?.shortCode ?: "UES"
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is CrewBookEvent.ShowMessage -> snackbarHostState.showSnackbar(event.message)
+                is CrewBookEvent.ShowError -> snackbarHostState.showSnackbar(event.message)
+                is CrewBookEvent.PdfReady -> {
+                    when (event.action) {
+                        PdfAction.PREVIEW -> SalarySlipPdfGenerator.previewPdfFile(context, event.file)
+                        PdfAction.SHARE -> SalarySlipPdfGenerator.sharePdfFile(
+                            context = context,
+                            pdfFile = event.file,
+                            employeeName = event.slip.employeeName,
+                            periodLabel = event.slip.periodLabel,
+                            employeeMobile = event.slip.employeeMobile,
+                            preferWhatsApp = false
+                        )
+                        PdfAction.WHATSAPP -> SalarySlipPdfGenerator.sharePdfFile(
+                            context = context,
+                            pdfFile = event.file,
+                            employeeName = event.slip.employeeName,
+                            periodLabel = event.slip.periodLabel,
+                            employeeMobile = event.slip.employeeMobile,
+                            preferWhatsApp = true
+                        )
+                    }
+                }
+                is CrewBookEvent.SheetPdfReady -> {
+                    if (event.preview) {
+                        SalarySheetPdfGenerator.previewSheetPdf(context, event.file)
+                    } else {
+                        SalarySheetPdfGenerator.shareSheetPdf(context, event.file, event.subject, event.body)
+                    }
+                }
+                is CrewBookEvent.XlsxReady -> {
+                    XlsxEngine.shareXlsxFile(context, event.file, event.subject, event.body)
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 700.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                if (currentTab != null) {
+                    TopAppBar(
+                        title = {
+                            Text(
+                                text = currentTab.topTitle,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.background
+                        )
+                    )
+                }
+            },
+            bottomBar = {
+                if (!useRail && currentTab != null) {
+                    NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                        TopTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationBarItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label, maxLines = 1) },
+                                modifier = Modifier.testTag("nav_tab_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+            },
+            floatingActionButton = {
+                when (currentTab) {
+                    TopTab.CREW -> {
+                        ExtendedFloatingActionButton(
+                            onClick = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            icon = { Icon(Icons.Rounded.PersonAdd, contentDescription = null) },
+                            text = { Text("Add Crew") },
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.testTag("fab_add_employee")
+                        )
+                    }
+                    TopTab.SLIPS -> {
+                        ExtendedFloatingActionButton(
+                            onClick = { navController.navigate(Routes.slipGenerator()) },
+                            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                            text = { Text("New Slip") },
+                            containerColor = MaterialTheme.colorScheme.secondary,
+                            contentColor = MaterialTheme.colorScheme.onSecondary,
+                            modifier = Modifier.testTag("fab_new_slip")
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (useRail && currentTab != null) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.windowInsetsPadding(WindowInsets.safeDrawing)
+                    ) {
+                        TopTab.entries.forEach { tab ->
+                            val selected = currentTab == tab
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = {
+                                    navController.navigate(tab.route) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                        contentDescription = tab.label
+                                    )
+                                },
+                                label = { Text(tab.label) }
+                            )
+                        }
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = Routes.DASHBOARD,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable(Routes.DASHBOARD) {
+                        DashboardScreen(
+                            summary = dashboardSummary,
+                            firms = firms,
+                            selectedFirmId = selectedFirmId,
+                            userDisplayName = userDisplayName,
+                            onSelectFirm = viewModel::setSelectedFirm,
+                            onAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            onGenerateSlip = { navController.navigate(Routes.slipGenerator()) },
+                            onImportEcr = { navController.navigate(Routes.ECR_IMPORT) },
+                            onOpenSalarySheets = {
+                                navController.navigate(Routes.SHEETS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenRateSheets = {
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
+                            },
+                            onOpenEmployees = { filterKycPending ->
+                                viewModel.setEmployeeFilter(
+                                    if (filterKycPending) EmployeeFilter.KYC_PENDING else EmployeeFilter.ALL
+                                )
+                                navController.navigate(Routes.EMPLOYEES) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenSlips = {
+                                navController.navigate(Routes.SLIPS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenSettings = {
+                                navController.navigate(Routes.SETTINGS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
+                            onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) }
+                        )
+                    }
+
+                    composable(Routes.EMPLOYEES) {
+                        EmployeesScreen(
+                            employeesState = employeesState,
+                            firms = firms,
+                            selectedFirmId = selectedFirmId,
+                            selectedSite = selectedSite,
+                            searchQuery = employeeSearch,
+                            activeFilter = employeeFilter,
+                            onSelectFirm = viewModel::setSelectedFirm,
+                            onSelectSite = viewModel::setSelectedSite,
+                            onSearchChange = viewModel::setEmployeeSearch,
+                            onFilterChange = viewModel::setEmployeeFilter,
+                            onEmployeeClick = { empId -> navController.navigate(Routes.employeeDetail(empId)) },
+                            onAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                            onImportEcr = { navController.navigate(Routes.ECR_IMPORT) },
+                            onOpenRateSheets = {
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
+                            },
+                            onGenerateSlipForEmployee = { empId -> navController.navigate(Routes.slipGenerator(empId)) }
+                        )
+                    }
+
+                    composable(Routes.SHEETS) {
+                        SalarySheetsScreen(
+                            firms = firms,
+                            selectedFirmId = selectedFirmId,
+                            selectedSite = selectedSite,
+                            employees = employeesList,
+                            attendanceRecords = attendanceRecords,
+                            deductionConfigs = deductionConfigs,
+                            monthlyBillings = monthlyBillings,
+                            isSaving = isSaving,
+                            onSelectFirm = viewModel::setSelectedFirm,
+                            onSelectSite = viewModel::setSelectedSite,
+                            onAddSite = viewModel::addSiteToFirm,
+                            onOpenDeductions = { firmId, sheetType ->
+                                navController.navigate(Routes.deductions(firmId, sheetType))
+                            },
+                            onOpenRateSheets = { firmId, sheetType ->
+                                navController.navigate(Routes.rateSheets(firmId, sheetType))
+                            },
+                            onSaveAttendance = { entries -> viewModel.saveAttendanceEntries(entries) },
+                            onSaveBilling = viewModel::saveMonthlyBilling,
+                            onExportExcel = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
+                                viewModel.exportSalarySheetXlsx(
+                                    context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                                    serviceChargePercent = svcPct,
+                                    clientBillAmount = billAmt
+                                )
+                            },
+                            onExportPdf = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
+                                viewModel.exportSalarySheetPdf(
+                                    context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                                    preview = false,
+                                    serviceChargePercent = svcPct,
+                                    clientBillAmount = billAmt
+                                )
+                            },
+                            onGenerateSlips = { monthYear, rows, attendance ->
+                                viewModel.generateSlipsFromSheet(monthYear, rows, attendance)
+                            }
+                        )
+                    }
+
+                    composable(Routes.SLIPS) {
+                        SalarySlipsScreen(
+                            slipsState = slipsState,
+                            firms = firms,
+                            selectedFirmId = selectedFirmId,
+                            monthFilter = slipMonthFilter,
+                            onSelectFirm = viewModel::setSelectedFirm,
+                            onMonthFilterChange = viewModel::setSlipMonthFilter,
+                            onGenerateNew = { navController.navigate(Routes.slipGenerator()) },
+                            onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) },
+                            onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
+                            onWhatsAppSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.WHATSAPP) },
+                            onTogglePaid = viewModel::toggleSlipStatus,
+                            onDeleteSlip = viewModel::deleteSalarySlip
+                        )
+                    }
+
+                    composable(Routes.SETTINGS) {
+                        SettingsScreen(
+                            firms = firms,
+                            userEmail = userEmail,
+                            isSaving = isSaving,
+                            onSaveProfile = viewModel::saveBusinessProfile,
+                            onOpenEcrImport = { navController.navigate(Routes.ECR_IMPORT) },
+                            onOpenRateSheets = {
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
+                            },
+                            onOpenDeductions = {
+                                navController.navigate(Routes.deductions(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE))
+                            },
+                            onSignOut = {
+                                signOutUser(
+                                    credentialManager = credentialManager,
+                                    scope = scope
+                                )
+                            }
+                        )
+                    }
+
+                    composable(Routes.ECR_IMPORT) {
+                        EcrImportScreen(
+                            firms = firms,
+                            initialFirmId = defaultFirmIdForCreate,
+                            existingEmployees = employeesList,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSyncVerifiedUtility = { groupASite, groupBSite, groupCSite ->
+                                viewModel.syncVerifiedUtilityRoster(
+                                    groupASite = groupASite,
+                                    groupBSite = groupBSite,
+                                    groupCSite = groupCSite
+                                ) {
+                                    viewModel.setSelectedFirm(DefaultFirms.UTILITY_ID)
+                                    navController.navigate(Routes.EMPLOYEES) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onSyncVerifiedVedant = { defaultSite, includeLeftService ->
+                                viewModel.syncVerifiedVedantRoster(
+                                    defaultSiteLocation = defaultSite,
+                                    includeLeftService = includeLeftService
+                                ) {
+                                    viewModel.setSelectedFirm(DefaultFirms.VEDANT_ID)
+                                    navController.navigate(Routes.EMPLOYEES) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            },
+                            onImport = { firm, siteLocation, entries, mergeDupes, useWages ->
+                                viewModel.importEcrEntries(
+                                    targetFirm = firm,
+                                    targetSiteLocation = siteLocation,
+                                    entries = entries,
+                                    updateDuplicates = mergeDupes,
+                                    importGrossWagesAsBase = useWages
+                                ) {
+                                    viewModel.setSelectedFirm(firm.id)
+                                    navController.navigate(Routes.EMPLOYEES) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                    }
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.RATE_SHEETS,
+                        arguments = listOf(
+                            navArgument("firmId") { type = NavType.StringType; defaultValue = DefaultFirms.UTILITY_ID },
+                            navArgument("sheetType") { type = NavType.StringType; defaultValue = SalarySheetType.ACTUAL.name }
+                        )
+                    ) { backStack ->
+                        val firmArg = backStack.arguments?.getString("firmId") ?: defaultFirmIdForCreate
+                        val typeArg = SalarySheetType.fromRaw(backStack.arguments?.getString("sheetType"))
+                        RateSheetScreen(
+                            firms = firms,
+                            initialFirmId = firmArg,
+                            initialSheetType = typeArg,
+                            employees = employeesList,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onExportTemplate = { firm, sheetType ->
+                                viewModel.exportRateTemplate(context, firm, sheetType)
+                            },
+                            onImportRates = { firm, sheetType, rows ->
+                                viewModel.importRateSheet(firm, sheetType, rows) {
+                                    navController.popBackStack()
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.DEDUCTIONS,
+                        arguments = listOf(
+                            navArgument("firmId") { type = NavType.StringType; defaultValue = DefaultFirms.UTILITY_ID },
+                            navArgument("sheetType") { type = NavType.StringType; defaultValue = SalarySheetType.COMPLIANCE.name }
+                        )
+                    ) { backStack ->
+                        val firmArg = backStack.arguments?.getString("firmId") ?: defaultFirmIdForCreate
+                        val typeArg = SalarySheetType.fromRaw(backStack.arguments?.getString("sheetType"))
+                        DeductionConfigScreen(
+                            firms = firms,
+                            initialFirmId = firmArg,
+                            initialSheetType = typeArg,
+                            configs = deductionConfigs,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSave = { config ->
+                                viewModel.saveDeductionConfig(config) {
+                                    navController.popBackStack()
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.EMPLOYEE_DETAIL,
+                        arguments = listOf(navArgument("employeeId") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        val empId = backStackEntry.arguments?.getString("employeeId").orEmpty()
+                        val employee = employeesList.firstOrNull { it.id == empId }
+                        val empSlips = slipsList.filter { it.employeeId == empId }
+                        EmployeeDetailScreen(
+                            employee = employee,
+                            slips = empSlips,
+                            onBack = { navController.popBackStack() },
+                            onEdit = { navController.navigate(Routes.employeeEdit(empId)) },
+                            onGenerateSlip = { navController.navigate(Routes.slipGenerator(empId)) },
+                            onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
+                            onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) }
+                        )
+                    }
+
+                    composable(Routes.EMPLOYEE_ADD) {
+                        EmployeeFormScreen(
+                            firms = firms,
+                            defaultFirmId = defaultFirmIdForCreate,
+                            existingEmployee = null,
+                            suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSave = { emp ->
+                                viewModel.saveEmployee(emp) {
+                                    navController.popBackStack()
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.EMPLOYEE_EDIT,
+                        arguments = listOf(navArgument("employeeId") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        val empId = backStackEntry.arguments?.getString("employeeId").orEmpty()
+                        val employee = employeesList.firstOrNull { it.id == empId }
+                        EmployeeFormScreen(
+                            firms = firms,
+                            defaultFirmId = defaultFirmIdForCreate,
+                            existingEmployee = employee,
+                            suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSave = { emp ->
+                                viewModel.saveEmployee(emp) {
+                                    navController.popBackStack()
+                                }
+                            },
+                            onDelete = {
+                                viewModel.deleteEmployee(empId) {
+                                    navController.popBackStack(Routes.EMPLOYEES, inclusive = false)
+                                }
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.SLIP_GENERATOR,
+                        arguments = listOf(
+                            navArgument("employeeId") {
+                                type = NavType.StringType
+                                nullable = true
+                                defaultValue = null
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val preselectedId = backStackEntry.arguments?.getString("employeeId")
+                        val slipCandidates = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID || preselectedId != null) {
+                            employeesList
+                        } else {
+                            employeesList.filter { it.firmId == selectedFirmId }
+                        }
+                        SalarySlipGeneratorScreen(
+                            employees = slipCandidates,
+                            preselectedEmployeeId = preselectedId,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onAddEmployeeFirst = {
+                                navController.navigate(Routes.EMPLOYEE_ADD) {
+                                    popUpTo(Routes.SLIP_GENERATOR) { inclusive = true }
+                                }
+                            },
+                            onSaveAndExport = { slip, action ->
+                                viewModel.saveSalarySlip(context, slip, action) {
+                                    navController.popBackStack()
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

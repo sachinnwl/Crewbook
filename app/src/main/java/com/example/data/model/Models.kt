@@ -1,0 +1,593 @@
+package com.example.data.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+import kotlin.math.roundToLong
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+enum class EmploymentStatus(val label: String) {
+    ACTIVE("Active"),
+    ON_LEAVE("On Leave"),
+    INACTIVE("Inactive");
+
+    companion object {
+        fun fromRaw(raw: String?): EmploymentStatus =
+            entries.firstOrNull { it.name == raw } ?: ACTIVE
+    }
+}
+
+enum class PaymentStatus(val label: String) {
+    PAID("Paid"),
+    PENDING("Pending");
+
+    companion object {
+        fun fromRaw(raw: String?): PaymentStatus =
+            entries.firstOrNull { it.name == raw } ?: PENDING
+    }
+}
+
+enum class SalarySheetType(
+    val label: String,
+    val shortLabel: String,
+    val fileTag: String
+) {
+    ACTUAL("Actual Labour Payment", "Actual", "Actual"),
+    COMPLIANCE("Compliance Salary Sheet", "Compliance", "Compliance");
+
+    companion object {
+        fun fromRaw(raw: String?): SalarySheetType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ACTUAL
+    }
+}
+
+object DefaultFirms {
+    const val ALL_FIRMS_ID = "ALL"
+    const val UTILITY_ID = "utility_eng"
+    const val VEDANT_ID = "vedant_eng"
+
+    val list: List<BusinessProfile> = listOf(
+        BusinessProfile(
+            id = UTILITY_ID,
+            companyName = "Utility Engineering Services",
+            shortCode = "UES",
+            sitesCsv = "Everest,Birlanu"
+        ),
+        BusinessProfile(
+            id = VEDANT_ID,
+            companyName = "Vedant Engineering Services",
+            shortCode = "VES",
+            sitesCsv = ""
+        )
+    )
+
+    fun shortLabelFor(firm: BusinessProfile): String {
+        val name = firm.companyName.trim()
+        return when {
+            name.contains("Utility", ignoreCase = true) -> "Utility Eng."
+            name.contains("Vedant", ignoreCase = true) -> "Vedant Eng."
+            firm.shortCode.isNotBlank() -> firm.shortCode
+            else -> name.take(14)
+        }
+    }
+
+    fun shortLabelForName(firmName: String): String {
+        val name = firmName.trim()
+        return when {
+            name.contains("Utility", ignoreCase = true) -> "Utility Eng."
+            name.contains("Vedant", ignoreCase = true) -> "Vedant Eng."
+            name.isBlank() -> ""
+            else -> name.take(14)
+        }
+    }
+}
+
+object DefaultSites {
+    const val ALL_SITES = "ALL"
+    const val UNASSIGNED_SITE = "UNASSIGNED"
+
+    val defaultsByFirm: Map<String, List<String>> = mapOf(
+        DefaultFirms.UTILITY_ID to listOf("Everest", "Birlanu"),
+        DefaultFirms.VEDANT_ID to emptyList()
+    )
+
+    fun parseCsv(csv: String): List<String> =
+        csv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase(Locale.US) }
+
+    fun toCsv(sites: List<String>): String =
+        sites.map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase(Locale.US) }
+            .joinToString(",")
+            .take(500)
+
+    fun sitesForFirm(firm: BusinessProfile?, employees: List<Employee>): List<String> {
+        val firmId = firm?.id.orEmpty()
+        val combined = mutableListOf<String>()
+        combined.addAll(defaultsByFirm[firmId].orEmpty())
+        if (firm != null) {
+            combined.addAll(parseCsv(firm.sitesCsv))
+        }
+        employees
+            .filter { firmId.isBlank() || firmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == firmId }
+            .map { it.siteLocation.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { combined.add(it) }
+        return combined.distinctBy { it.lowercase(Locale.US) }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class BusinessProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val companyName: String = "",
+    val shortCode: String = "",
+    val ownerName: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val address: String = "",
+    val gstNumber: String = "",
+    val panNumber: String = "",
+    val sitesCsv: String = "",
+    val defaultSlipFooter: String = "This is a computer-generated salary slip and does not require a physical signature.",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val sitesList: List<String>
+        get() = (DefaultSites.defaultsByFirm[id].orEmpty() + DefaultSites.parseCsv(sitesCsv))
+            .distinctBy { it.lowercase(Locale.US) }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DeductionConfig(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = DefaultFirms.UTILITY_ID,
+    val sheetType: String = SalarySheetType.COMPLIANCE.name,
+    val pfEnabled: Boolean = true,
+    val pfPercent: Double = 12.0,
+    val pfWageCap: Double = 15000.0,
+    val esicEnabled: Boolean = true,
+    val esicPercent: Double = 0.75,
+    val esicWageCap: Double = 21000.0,
+    val ptrcEnabled: Boolean = true,
+    val ptrcMode: String = "SLAB", // SLAB or FIXED
+    val ptrcFixedAmount: Double = 200.0,
+    val ptrcSlabLow: Double = 7500.0,
+    val ptrcSlabMid: Double = 10000.0,
+    val ptrcSlabMidAmt: Double = 175.0,
+    val ptrcSlabHighAmt: Double = 200.0,
+    val hoursPerDay: Double = 8.0,
+    val otMultiplier: Double = 1.0,
+    val serviceChargePercent: Double = 0.0,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val sheetTypeEnum: SalarySheetType
+        get() = SalarySheetType.fromRaw(sheetType)
+
+    companion object {
+        fun docIdFor(firmId: String, sheetType: SalarySheetType): String =
+            "${firmId.ifBlank { DefaultFirms.UTILITY_ID }}_${sheetType.name}"
+
+        fun defaultFor(firmId: String, sheetType: SalarySheetType, userId: String = ""): DeductionConfig =
+            if (sheetType == SalarySheetType.COMPLIANCE) {
+                DeductionConfig(
+                    id = docIdFor(firmId, sheetType),
+                    userId = userId,
+                    firmId = firmId,
+                    sheetType = sheetType.name,
+                    pfEnabled = true,
+                    pfPercent = 12.0,
+                    pfWageCap = 15000.0,
+                    esicEnabled = true,
+                    esicPercent = 0.75,
+                    esicWageCap = 21000.0,
+                    ptrcEnabled = true,
+                    ptrcMode = "SLAB",
+                    ptrcFixedAmount = 200.0,
+                    ptrcSlabLow = 7500.0,
+                    ptrcSlabMid = 10000.0,
+                    ptrcSlabMidAmt = 175.0,
+                    ptrcSlabHighAmt = 200.0,
+                    hoursPerDay = 8.0,
+                    otMultiplier = 1.0,
+                    serviceChargePercent = if (firmId == DefaultFirms.UTILITY_ID) 8.0 else 0.0
+                )
+            } else {
+                DeductionConfig(
+                    id = docIdFor(firmId, sheetType),
+                    userId = userId,
+                    firmId = firmId,
+                    sheetType = sheetType.name,
+                    pfEnabled = false,
+                    pfPercent = 12.0,
+                    pfWageCap = 0.0,
+                    esicEnabled = false,
+                    esicPercent = 0.75,
+                    esicWageCap = 0.0,
+                    ptrcEnabled = false,
+                    ptrcMode = "FIXED",
+                    ptrcFixedAmount = 200.0,
+                    ptrcSlabLow = 7500.0,
+                    ptrcSlabMid = 10000.0,
+                    ptrcSlabMidAmt = 175.0,
+                    ptrcSlabHighAmt = 200.0,
+                    hoursPerDay = 8.0,
+                    otMultiplier = 1.0,
+                    serviceChargePercent = if (firmId == DefaultFirms.UTILITY_ID) 8.0 else 0.0
+                )
+            }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceEntry(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val firmName: String = "",
+    val siteLocation: String = "",
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val empCode: String = "",
+    val monthYear: String = "",
+    val totalWorkingDays: Double = 26.0,
+    val presentDays: Double = 0.0,
+    val otDays: Double = 0.0,
+    val otHours: Double = 0.0,
+    val pieceUnits: Double = 0.0,
+    val pieceRate: Double = 0.0,
+    val actualAdvance: Double = 0.0,
+    val actualOtherDeduction: Double = 0.0,
+    val complianceAdvance: Double = 0.0,
+    val complianceOtherDeduction: Double = 0.0,
+    val advanceCarryForward: Double = 0.0,
+    val remarks: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        const val DEFAULT_MOLDING_PIECE_RATE = 7.50
+
+        fun docIdFor(monthYear: String, employeeId: String): String =
+            "${monthYear.replace(Regex("[^0-9\\-]"), "")}_$employeeId"
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MonthlyBilling(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val siteLocation: String = DefaultSites.ALL_SITES,
+    val monthYear: String = "",
+    val serviceChargePercent: Double = 0.0,
+    val clientBillAmount: Double = 0.0,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    companion object {
+        fun docIdFor(firmId: String, siteLocation: String, monthYear: String): String {
+            val f = firmId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { DefaultFirms.UTILITY_ID }
+            val s = siteLocation.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").ifBlank { DefaultSites.ALL_SITES }
+            val m = monthYear.replace(Regex("[^0-9\\-]"), "")
+            return "${f}_${s}_$m".take(128)
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Employee(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val firmName: String = "",
+    val empCode: String = "",
+    val fullName: String = "",
+    val designation: String = "",
+    val department: String = "",
+    val siteLocation: String = "",
+    val employmentStatus: String = EmploymentStatus.ACTIVE.name,
+    val dateOfJoining: String = "",
+    val dateOfBirth: String = "",
+    val gender: String = "",
+    val mobileNumber: String = "",
+    val emergencyContact: String = "",
+    val aadhaarNumber: String = "",
+    val panNumber: String = "",
+    val uanNumber: String = "",
+    val esiNumber: String = "",
+    val bankName: String = "",
+    val bankAccountNumber: String = "",
+    val ifscCode: String = "",
+    val address: String = "",
+    val baseMonthlySalary: Double = 0.0,
+    val hraAmount: Double = 0.0,
+    val otherAllowance: Double = 0.0,
+    // Separate rate cards for Actual Labour Payment vs Compliance Salary Sheet
+    val actualDailyRate: Double = 0.0,
+    val actualOtHourlyRate: Double = 0.0,
+    val complianceDailyRate: Double = 0.0,
+    val complianceOtHourlyRate: Double = 0.0,
+    // Per-employee statutory applicability and optional percentage/amount overrides (-1 = use firm rule)
+    val pfApplicable: Boolean = true,
+    val esicApplicable: Boolean = true,
+    val ptrcApplicable: Boolean = true,
+    val actualPfPctOverride: Double = -1.0,
+    val actualEsicPctOverride: Double = -1.0,
+    val actualPtrcOverride: Double = -1.0,
+    val compPfPctOverride: Double = -1.0,
+    val compEsicPctOverride: Double = -1.0,
+    val compPtrcOverride: Double = -1.0,
+    val photoBase64: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val statusEnum: EmploymentStatus
+        get() = EmploymentStatus.fromRaw(employmentStatus)
+
+    val hasCompleteKyc: Boolean
+        get() = aadhaarNumber.filter { it.isDigit() }.length == 12 &&
+            panNumber.trim().length == 10 &&
+            mobileNumber.filter { it.isDigit() }.length >= 10 &&
+            dateOfJoining.isNotBlank() &&
+            dateOfBirth.isNotBlank()
+
+    val missingKycItems: List<String>
+        get() = buildList {
+            if (mobileNumber.filter { it.isDigit() }.length < 10) add("Mobile")
+            if (aadhaarNumber.filter { it.isDigit() }.length != 12) add("Aadhaar")
+            if (panNumber.trim().length != 10) add("PAN")
+            if (dateOfJoining.isBlank()) add("DOJ")
+            if (dateOfBirth.isBlank()) add("DOB")
+        }
+
+    val totalPackageMonthly: Double
+        get() = baseMonthlySalary + hraAmount + otherAllowance
+
+    fun dailyRateFor(sheetType: SalarySheetType): Double =
+        when (sheetType) {
+            SalarySheetType.ACTUAL -> actualDailyRate
+            SalarySheetType.COMPLIANCE -> complianceDailyRate
+        }
+
+    fun otHourlyRateFor(sheetType: SalarySheetType): Double =
+        when (sheetType) {
+            SalarySheetType.ACTUAL -> actualOtHourlyRate
+            SalarySheetType.COMPLIANCE -> complianceOtHourlyRate
+        }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class SalarySlip(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val firmId: String = "",
+    val firmName: String = "",
+    val sheetType: String = SalarySheetType.ACTUAL.name,
+    val employeeId: String = "",
+    val employeeName: String = "",
+    val empCode: String = "",
+    val designation: String = "",
+    val siteLocation: String = "",
+    val employeeMobile: String = "",
+    val aadhaarMasked: String = "",
+    val panNumber: String = "",
+    val bankSummary: String = "",
+    val monthYear: String = "",
+    val periodLabel: String = "",
+    val totalWorkingDays: Double = 30.0,
+    val daysPresent: Double = 30.0,
+    val otDays: Double = 0.0,
+    val overtimeHours: Double = 0.0,
+    val dailyRateUsed: Double = 0.0,
+    val basicSalary: Double = 0.0,
+    val hra: Double = 0.0,
+    val conveyanceAllowance: Double = 0.0,
+    val overtimePay: Double = 0.0,
+    val bonus: Double = 0.0,
+    val otherEarnings: Double = 0.0,
+    val pfDeduction: Double = 0.0,
+    val esiDeduction: Double = 0.0,
+    val ptrcDeduction: Double = 0.0,
+    val advanceDeduction: Double = 0.0,
+    val otherDeductions: Double = 0.0,
+    val grossEarnings: Double = 0.0,
+    val totalDeductions: Double = 0.0,
+    val netPay: Double = 0.0,
+    val paymentStatus: String = PaymentStatus.PAID.name,
+    val paymentMode: String = "Bank Transfer",
+    val paymentDate: String = "",
+    val remarks: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val paymentStatusEnum: PaymentStatus
+        get() = PaymentStatus.fromRaw(paymentStatus)
+
+    val sheetTypeEnum: SalarySheetType
+        get() = SalarySheetType.fromRaw(sheetType)
+}
+
+object PayrollFormatters {
+    private val inrFormat: NumberFormat by lazy {
+        NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
+            maximumFractionDigits = 0
+        }
+    }
+
+    private val inrDecimalFormat: NumberFormat by lazy {
+        NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {
+            maximumFractionDigits = 2
+            minimumFractionDigits = 0
+        }
+    }
+
+    fun formatInr(amount: Double, showDecimals: Boolean = false): String =
+        if (showDecimals) inrDecimalFormat.format(amount) else inrFormat.format(amount.roundToLong())
+
+    fun formatNumber(value: Double): String =
+        if (value % 1.0 == 0.0) value.toInt().toString() else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+
+    fun formatAadhaarGrouped(raw: String): String {
+        val digits = raw.filter { it.isDigit() }.take(12)
+        return digits.chunked(4).joinToString(" ")
+    }
+
+    fun maskAadhaar(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        if (digits.length < 4) return if (raw.isBlank()) "Not Provided" else "XXXX-XXXX-$raw"
+        return "XXXX-XXXX-${digits.takeLast(4)}"
+    }
+
+    fun buildBankSummary(bankName: String, accountNumber: String): String {
+        val cleanAcc = accountNumber.trim()
+        val maskedAcc = if (cleanAcc.length >= 4) "••••${cleanAcc.takeLast(4)}" else cleanAcc
+        return listOf(bankName.trim(), maskedAcc).filter { it.isNotBlank() }.joinToString(" • ")
+    }
+
+    fun generateNextEmpCode(existing: List<Employee>, prefix: String = "CB"): String {
+        val cleanPrefix = prefix.trim().uppercase(Locale.US).ifEmpty { "CB" }
+        val maxNum = existing
+            .filter { it.empCode.startsWith(cleanPrefix, ignoreCase = true) }
+            .mapNotNull { emp -> emp.empCode.filter { it.isDigit() }.toIntOrNull() }
+            .maxOrNull() ?: 0
+        return "%s-%03d".format(Locale.US, cleanPrefix, maxNum + 1)
+    }
+
+    fun currentMonthYear(): String {
+        val sdf = SimpleDateFormat("yyyy-MM", Locale.US)
+        return sdf.format(Calendar.getInstance().time)
+    }
+
+    fun todayIso(): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        return sdf.format(Calendar.getInstance().time)
+    }
+
+    fun monthLabelFromKey(monthYear: String): String {
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM", Locale.US)
+            val date = parser.parse(monthYear) ?: return monthYear
+            SimpleDateFormat("MMMM yyyy", Locale.US).format(date)
+        } catch (_: Exception) {
+            monthYear
+        }
+    }
+
+    fun previousMonthKey(monthYear: String): String {
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM", Locale.US)
+            val date = parser.parse(monthYear) ?: return monthYear
+            val cal = Calendar.getInstance()
+            cal.time = date
+            cal.add(Calendar.MONTH, -1)
+            parser.format(cal.time)
+        } catch (_: Exception) {
+            monthYear
+        }
+    }
+
+    fun formatReadableDate(isoDate: String): String {
+        if (isoDate.isBlank()) return "Not Set"
+        return try {
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val date = parser.parse(isoDate) ?: return isoDate
+            SimpleDateFormat("dd MMM yyyy", Locale.US).format(date)
+        } catch (_: Exception) {
+            isoDate
+        }
+    }
+
+    fun initialsOf(name: String): String {
+        val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+        return when {
+            parts.isEmpty() -> "CB"
+            parts.size == 1 -> parts[0].take(2).uppercase(Locale.US)
+            else -> "${parts.first().first()}${parts.last().first()}".uppercase(Locale.US)
+        }
+    }
+
+    fun recentMonthOptions(count: Int = 18): List<Pair<String, String>> {
+        val cal = Calendar.getInstance()
+        val keyFmt = SimpleDateFormat("yyyy-MM", Locale.US)
+        val lblFmt = SimpleDateFormat("MMMM yyyy", Locale.US)
+        return (0 until count).map {
+            val pair = keyFmt.format(cal.time) to lblFmt.format(cal.time)
+            cal.add(Calendar.MONTH, -1)
+            pair
+        }
+    }
+
+    fun amountInWordsIndian(amount: Double): String {
+        val rounded = amount.roundToLong()
+        if (rounded == 0L) return "Rupees Zero Only"
+        val prefix = if (rounded < 0L) "Minus " else ""
+        val value = kotlin.math.abs(rounded)
+        return "${prefix}Rupees ${convertToIndianWords(value)} Only"
+    }
+
+    private val units = arrayOf(
+        "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+        "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
+        "Seventeen", "Eighteen", "Nineteen"
+    )
+    private val tens = arrayOf(
+        "", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"
+    )
+
+    private fun convertTwoDigits(n: Int): String = when {
+        n < 20 -> units[n]
+        n % 10 == 0 -> tens[n / 10]
+        else -> "${tens[n / 10]} ${units[n % 10]}"
+    }
+
+    private fun convertThreeDigits(n: Int): String {
+        val hundred = n / 100
+        val rem = n % 100
+        return buildString {
+            if (hundred > 0) append("${units[hundred]} Hundred")
+            if (rem > 0) {
+                if (isNotEmpty()) append(" ")
+                append(convertTwoDigits(rem))
+            }
+        }
+    }
+
+    private fun convertToIndianWords(n: Long): String {
+        val crore = (n / 10000000L).toInt()
+        val lakh = ((n / 100000L) % 100L).toInt()
+        val thousand = ((n / 1000L) % 100L).toInt()
+        val rest = (n % 1000L).toInt()
+        return buildList {
+            if (crore > 0) add("${convertToIndianWords(crore.toLong())} Crore")
+            if (lakh > 0) add("${convertTwoDigits(lakh)} Lakh")
+            if (thousand > 0) add("${convertTwoDigits(thousand)} Thousand")
+            if (rest > 0) add(convertThreeDigits(rest))
+        }.joinToString(" ")
+    }
+}

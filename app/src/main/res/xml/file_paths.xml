@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="salary_slips"
+        path="salary_slips/" />
+    <files-path
+        name="employee_photos"
+        path="employee_photos/" />
+</paths>

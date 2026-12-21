@@ -1,0 +1,742 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.BusinessProfile
+import com.example.data.model.DefaultFirms
+import com.example.data.model.Employee
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.PayrollFormatters
+import com.example.ui.components.DatePickerField
+import com.example.ui.components.EmployeeAvatar
+import com.example.util.PhotoUtils
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EmployeeFormScreen(
+    firms: List<BusinessProfile>,
+    defaultFirmId: String,
+    existingEmployee: Employee?,
+    suggestedEmpCode: String,
+    isSaving: Boolean,
+    onBack: () -> Unit,
+    onSave: (Employee) -> Unit,
+    onDelete: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isEdit = existingEmployee != null
+
+    var selectedFirmId by remember(existingEmployee, defaultFirmId, firms) {
+        mutableStateOf(
+            existingEmployee?.firmId?.takeIf { it.isNotBlank() }
+                ?: firms.firstOrNull { it.id == defaultFirmId }?.id
+                ?: firms.firstOrNull()?.id
+                ?: DefaultFirms.UTILITY_ID
+        )
+    }
+    val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: DefaultFirms.list.first()
+    var fullName by remember(existingEmployee) { mutableStateOf(existingEmployee?.fullName.orEmpty()) }
+    var empCode by remember(existingEmployee) { mutableStateOf(existingEmployee?.empCode?.ifBlank { suggestedEmpCode } ?: suggestedEmpCode) }
+    var designation by remember(existingEmployee) { mutableStateOf(existingEmployee?.designation.orEmpty()) }
+    var department by remember(existingEmployee) { mutableStateOf(existingEmployee?.department.orEmpty()) }
+    var siteLocation by remember(existingEmployee) { mutableStateOf(existingEmployee?.siteLocation.orEmpty()) }
+    var status by remember(existingEmployee) { mutableStateOf(existingEmployee?.statusEnum ?: EmploymentStatus.ACTIVE) }
+    var dateOfJoining by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfJoining.orEmpty()) }
+    var dateOfBirth by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfBirth.orEmpty()) }
+    var gender by remember(existingEmployee) { mutableStateOf(existingEmployee?.gender.orEmpty()) }
+    var mobileNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.mobileNumber.orEmpty()) }
+    var emergencyContact by remember(existingEmployee) { mutableStateOf(existingEmployee?.emergencyContact.orEmpty()) }
+    var aadhaarNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.aadhaarNumber.orEmpty()) }
+    var panNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.panNumber.orEmpty()) }
+    var uanNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.uanNumber.orEmpty()) }
+    var esiNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.esiNumber.orEmpty()) }
+    var bankName by remember(existingEmployee) { mutableStateOf(existingEmployee?.bankName.orEmpty()) }
+    var bankAccountNumber by remember(existingEmployee) { mutableStateOf(existingEmployee?.bankAccountNumber.orEmpty()) }
+    var ifscCode by remember(existingEmployee) { mutableStateOf(existingEmployee?.ifscCode.orEmpty()) }
+    var address by remember(existingEmployee) { mutableStateOf(existingEmployee?.address.orEmpty()) }
+    var baseSalary by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.baseMonthlySalary?.takeIf { it > 0 }?.toLong()?.toString().orEmpty())
+    }
+    var hraAmount by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.hraAmount?.takeIf { it > 0 }?.toLong()?.toString().orEmpty())
+    }
+    var otherAllowance by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.otherAllowance?.takeIf { it > 0 }?.toLong()?.toString().orEmpty())
+    }
+    var actualDailyRate by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.actualDailyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    }
+    var actualOtHourlyRate by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.actualOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    }
+    var complianceDailyRate by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.complianceDailyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    }
+    var complianceOtHourlyRate by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.complianceOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    }
+    var pfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.pfApplicable ?: true) }
+    var esicApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.esicApplicable ?: true) }
+    var ptrcApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.ptrcApplicable ?: true) }
+    var photoBase64 by remember(existingEmployee) { mutableStateOf(existingEmployee?.photoBase64.orEmpty()) }
+    var notes by remember(existingEmployee) { mutableStateOf(existingEmployee?.notes.orEmpty()) }
+
+    var validationError by remember { mutableStateOf<String?>(null) }
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    // Zero-permission Android Photo Picker (Play Policy compliant)
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val res = PhotoUtils.encodeUriToThumbnailBase64(context, uri)
+                res.onSuccess { encoded ->
+                    photoBase64 = encoded
+                }.onFailure { err ->
+                    validationError = err.message ?: "Could not load selected photo"
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        if (isEdit) "Edit Employee" else "Add Employee",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("form_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    if (isEdit && onDelete != null) {
+                        IconButton(
+                            onClick = { showDeleteDialog = true },
+                            modifier = Modifier.testTag("form_delete_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete employee",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            // Photo Picker Section
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    EmployeeAvatar(
+                        fullName = fullName.ifBlank { "New Crew" },
+                        photoBase64 = photoBase64,
+                        size = 72.dp,
+                        modifier = Modifier.clickable {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        }
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Employee Photo",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Auto-compressed for fast cloud backup & sync.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                modifier = Modifier.testTag("pick_photo_button")
+                            ) {
+                                Icon(Icons.Rounded.AddAPhoto, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (photoBase64.isBlank()) "Choose Photo" else "Change")
+                            }
+                            if (photoBase64.isNotBlank()) {
+                                TextButton(onClick = { photoBase64 = "" }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Remove")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Basic Info
+            FormCard("Firm & Basic Information") {
+                Text("Assigned Firm", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    firms.forEach { firm ->
+                        FilterChip(
+                            selected = selectedFirmId == firm.id,
+                            onClick = { selectedFirmId = firm.id },
+                            label = { Text(DefaultFirms.shortLabelFor(firm)) },
+                            modifier = Modifier.testTag("form_firm_${firm.id}")
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = fullName,
+                    onValueChange = { fullName = it; validationError = null },
+                    label = { Text("Full Name *") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("emp_name_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = empCode,
+                        onValueChange = { empCode = it },
+                        label = { Text("Emp Code") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(0.45f)
+                    )
+                    OutlinedTextField(
+                        value = designation,
+                        onValueChange = { designation = it },
+                        label = { Text("Role / Trade") },
+                        placeholder = { Text("Electrician") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(0.55f)
+                            .testTag("emp_designation_input")
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = department,
+                        onValueChange = { department = it },
+                        label = { Text("Department") },
+                        placeholder = { Text("Maintenance") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = siteLocation,
+                        onValueChange = { siteLocation = it },
+                        label = { Text("Company / Site") },
+                        placeholder = { Text("Everest / Birlanu") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (selectedFirm.sitesList.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        selectedFirm.sitesList.take(4).forEach { preset ->
+                            FilterChip(
+                                selected = siteLocation.equals(preset, ignoreCase = true),
+                                onClick = { siteLocation = preset },
+                                label = { Text(preset, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+                Text("Status", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmploymentStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = status == st,
+                            onClick = { status = st },
+                            label = { Text(st.label) }
+                        )
+                    }
+                }
+            }
+
+            // Dates & Contact
+            FormCard("Dates & Contact") {
+                DatePickerField(
+                    label = "Date of Joining",
+                    isoDate = dateOfJoining,
+                    onDateSelected = { dateOfJoining = it },
+                    testTag = "emp_doj_picker"
+                )
+                DatePickerField(
+                    label = "Date of Birth",
+                    isoDate = dateOfBirth,
+                    onDateSelected = { dateOfBirth = it },
+                    testTag = "emp_dob_picker"
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = mobileNumber,
+                        onValueChange = { mobileNumber = it.filter { ch -> ch.isDigit() || ch == '+' }.take(15) },
+                        label = { Text("Mobile Number") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("emp_mobile_input")
+                    )
+                    OutlinedTextField(
+                        value = emergencyContact,
+                        onValueChange = { emergencyContact = it.filter { ch -> ch.isDigit() || ch == '+' }.take(15) },
+                        label = { Text("Emergency No.") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf("Male", "Female", "Other").forEach { g ->
+                        FilterChip(
+                            selected = gender == g,
+                            onClick = { gender = if (gender == g) "" else g },
+                            label = { Text(g) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = address,
+                    onValueChange = { address = it.take(250) },
+                    label = { Text("Residential Address") },
+                    maxLines = 2,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // KYC & Statutory
+            FormCard("KYC & Statutory IDs") {
+                OutlinedTextField(
+                    value = aadhaarNumber,
+                    onValueChange = { aadhaarNumber = it.filter { ch -> ch.isDigit() }.take(12) },
+                    label = { Text("Aadhaar Number (12 digits)") },
+                    supportingText = {
+                        if (aadhaarNumber.isNotEmpty()) {
+                            Text(PayrollFormatters.formatAadhaarGrouped(aadhaarNumber))
+                        }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("emp_aadhaar_input")
+                )
+                OutlinedTextField(
+                    value = panNumber,
+                    onValueChange = { panNumber = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(10) },
+                    label = { Text("PAN Number (10 chars)") },
+                    placeholder = { Text("ABCDE1234F") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("emp_pan_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = uanNumber,
+                        onValueChange = { uanNumber = it.filter { ch -> ch.isDigit() }.take(12) },
+                        label = { Text("PF UAN (Optional)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = esiNumber,
+                        onValueChange = { esiNumber = it.take(20) },
+                        label = { Text("ESI No. (Optional)") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // Bank Details
+            FormCard("Bank Details") {
+                OutlinedTextField(
+                    value = bankName,
+                    onValueChange = { bankName = it.take(80) },
+                    label = { Text("Bank Name") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = bankAccountNumber,
+                        onValueChange = { bankAccountNumber = it.filter { ch -> ch.isDigit() }.take(24) },
+                        label = { Text("Account Number") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1.2f)
+                    )
+                    OutlinedTextField(
+                        value = ifscCode,
+                        onValueChange = { ifscCode = it.uppercase().filter { ch -> ch.isLetterOrDigit() }.take(11) },
+                        label = { Text("IFSC Code") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(0.8f)
+                    )
+                }
+            }
+
+            // Monthly Salary Template
+            FormCard("Default Monthly Salary (INR)") {
+                Text(
+                    text = "Pre-fills automatically whenever you generate a salary slip.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = baseSalary,
+                    onValueChange = { baseSalary = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                    label = { Text("Basic Salary (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("emp_basic_salary_input")
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = hraAmount,
+                        onValueChange = { hraAmount = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("HRA (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = otherAllowance,
+                        onValueChange = { otherAllowance = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Allowances (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it.take(500) },
+                    label = { Text("Notes / Remarks") },
+                    maxLines = 3,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Separate Actual vs Compliance Daily Rates
+            FormCard("Daily Wage Rates — Actual vs Compliance") {
+                Text(
+                    text = "Kept separate so Actual Labour Payment and Compliance sheets never mix.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text("Actual Labour Payment Rate", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = actualDailyRate,
+                        onValueChange = { actualDailyRate = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Daily Rate (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = actualOtHourlyRate,
+                        onValueChange = { actualOtHourlyRate = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("OT / Hr (Opt)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text("Compliance Salary Sheet Rate", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = complianceDailyRate,
+                        onValueChange = { complianceDailyRate = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("Daily Rate (₹)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = complianceOtHourlyRate,
+                        onValueChange = { complianceOtHourlyRate = it.filter { ch -> ch.isDigit() || ch == '.' } },
+                        label = { Text("OT / Hr (Opt)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text("Statutory Applicability", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = pfApplicable, onClick = { pfApplicable = !pfApplicable }, label = { Text("PF") })
+                    FilterChip(selected = esicApplicable, onClick = { esicApplicable = !esicApplicable }, label = { Text("ESIC") })
+                    FilterChip(selected = ptrcApplicable, onClick = { ptrcApplicable = !ptrcApplicable }, label = { Text("PTRC") })
+                }
+            }
+
+            if (validationError != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = validationError ?: "",
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+
+            Button(
+                onClick = {
+                    val trimmedName = fullName.trim()
+                    if (trimmedName.isEmpty()) {
+                        validationError = "Please enter the employee's full name."
+                        return@Button
+                    }
+                    if (aadhaarNumber.isNotEmpty() && aadhaarNumber.length != 12) {
+                        validationError = "Aadhaar number should be exactly 12 digits."
+                        return@Button
+                    }
+                    if (panNumber.isNotEmpty() && panNumber.length != 10) {
+                        validationError = "PAN number should be exactly 10 characters."
+                        return@Button
+                    }
+                    validationError = null
+                    val model = Employee(
+                        id = existingEmployee?.id.orEmpty(),
+                        firmId = selectedFirm.id,
+                        firmName = selectedFirm.companyName,
+                        empCode = empCode.trim(),
+                        fullName = trimmedName,
+                        designation = designation.trim(),
+                        department = department.trim(),
+                        siteLocation = siteLocation.trim(),
+                        employmentStatus = status.name,
+                        dateOfJoining = dateOfJoining,
+                        dateOfBirth = dateOfBirth,
+                        gender = gender,
+                        mobileNumber = mobileNumber.trim(),
+                        emergencyContact = emergencyContact.trim(),
+                        aadhaarNumber = aadhaarNumber,
+                        panNumber = panNumber.trim().uppercase(),
+                        uanNumber = uanNumber.trim(),
+                        esiNumber = esiNumber.trim(),
+                        bankName = bankName.trim(),
+                        bankAccountNumber = bankAccountNumber.trim(),
+                        ifscCode = ifscCode.trim().uppercase(),
+                        address = address.trim(),
+                        baseMonthlySalary = baseSalary.toDoubleOrNull() ?: 0.0,
+                        hraAmount = hraAmount.toDoubleOrNull() ?: 0.0,
+                        otherAllowance = otherAllowance.toDoubleOrNull() ?: 0.0,
+                        actualDailyRate = actualDailyRate.toDoubleOrNull() ?: 0.0,
+                        actualOtHourlyRate = actualOtHourlyRate.toDoubleOrNull() ?: 0.0,
+                        complianceDailyRate = complianceDailyRate.toDoubleOrNull() ?: 0.0,
+                        complianceOtHourlyRate = complianceOtHourlyRate.toDoubleOrNull() ?: 0.0,
+                        pfApplicable = pfApplicable,
+                        esicApplicable = esicApplicable,
+                        ptrcApplicable = ptrcApplicable,
+                        actualPfPctOverride = existingEmployee?.actualPfPctOverride ?: -1.0,
+                        actualEsicPctOverride = existingEmployee?.actualEsicPctOverride ?: -1.0,
+                        actualPtrcOverride = existingEmployee?.actualPtrcOverride ?: -1.0,
+                        compPfPctOverride = existingEmployee?.compPfPctOverride ?: -1.0,
+                        compEsicPctOverride = existingEmployee?.compEsicPctOverride ?: -1.0,
+                        compPtrcOverride = existingEmployee?.compPtrcOverride ?: -1.0,
+                        photoBase64 = photoBase64,
+                        notes = notes.trim()
+                    )
+                    onSave(model)
+                },
+                enabled = !isSaving,
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("save_employee_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("Saving...")
+                } else {
+                    Text(
+                        if (isEdit) "Save Changes" else "Add Employee",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+
+    if (showDeleteDialog && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("Remove Employee?") },
+            text = { Text("This removes ${existingEmployee?.fullName} from your crew directory. Existing salary slips remain safely archived.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        onDelete()
+                    }
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FormCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            content()
+        }
+    }
+}

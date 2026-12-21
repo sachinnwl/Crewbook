@@ -1,0 +1,6 @@
+{
+  "name": "CrewBook",
+  "description": "Workforce directory, KYC records, and PDF salary slip generator for manpower and maintenance contractors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,119 @@
+{
+  "entities": {
+    "BusinessProfile": {
+      "title": "BusinessProfile",
+      "description": "Contractor firm profile and letterhead details printed on generated PDF salary slips. Supports multiple firms (e.g., Utility Engineering Services and Vedant Engineering Services).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "companyName": { "type": "string", "description": "Contractor firm or company name." },
+        "shortCode": { "type": "string", "description": "Short firm prefix used for employee codes (e.g., UES, VES)." },
+        "ownerName": { "type": "string", "description": "Proprietor or authorized signatory name." },
+        "phone": { "type": "string", "description": "Business contact mobile number." },
+        "email": { "type": "string", "description": "Business contact email address." },
+        "address": { "type": "string", "description": "Registered office or site address." },
+        "gstNumber": { "type": "string", "description": "Optional GSTIN number." },
+        "panNumber": { "type": "string", "description": "Optional company PAN number." },
+        "defaultSlipFooter": { "type": "string", "description": "Default footer disclaimer printed on PDF salary slips." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "companyName", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Master record for a manpower or maintenance worker scoped to a firm, including KYC, PF/ESI, bank details, photo thumbnail, and base salary.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "firmId": { "type": "string", "description": "Firm document ID under profile collection." },
+        "firmName": { "type": "string", "description": "Snapshot of assigned firm name." },
+        "empCode": { "type": "string", "description": "Contractor-assigned employee code." },
+        "fullName": { "type": "string", "description": "Employee full name." },
+        "designation": { "type": "string", "description": "Trade or job role." },
+        "department": { "type": "string", "description": "Work category or department." },
+        "siteLocation": { "type": "string", "description": "Assigned client site or facility." },
+        "employmentStatus": { "type": "string", "enum": ["ACTIVE", "ON_LEAVE", "INACTIVE"], "description": "Current employment status." },
+        "dateOfJoining": { "type": "string", "description": "Date of joining (YYYY-MM-DD)." },
+        "dateOfBirth": { "type": "string", "description": "Date of birth (YYYY-MM-DD)." },
+        "gender": { "type": "string", "description": "Gender." },
+        "mobileNumber": { "type": "string", "description": "Primary mobile number." },
+        "emergencyContact": { "type": "string", "description": "Emergency contact mobile number." },
+        "aadhaarNumber": { "type": "string", "description": "12-digit Aadhaar identity number." },
+        "panNumber": { "type": "string", "description": "10-character PAN number." },
+        "uanNumber": { "type": "string", "description": "PF UAN number (12 digits)." },
+        "esiNumber": { "type": "string", "description": "ESI IP number." },
+        "bankName": { "type": "string", "description": "Bank name." },
+        "bankAccountNumber": { "type": "string", "description": "Bank account number." },
+        "ifscCode": { "type": "string", "description": "Bank IFSC code." },
+        "address": { "type": "string", "description": "Residential address." },
+        "baseMonthlySalary": { "type": "number", "description": "Default monthly basic salary in INR." },
+        "hraAmount": { "type": "number", "description": "Default monthly HRA in INR." },
+        "otherAllowance": { "type": "number", "description": "Default other monthly allowance in INR." },
+        "photoBase64": { "type": "string", "description": "Compressed square JPEG avatar thumbnail encoded in Base64." },
+        "notes": { "type": "string", "description": "Additional contractor notes." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "employmentStatus", "createdAt", "updatedAt"]
+    },
+    "SalarySlip": {
+      "title": "SalarySlip",
+      "description": "Generated monthly salary slip record linked to a firm with earnings, deductions, attendance summary, and payment status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "firmId": { "type": "string", "description": "Firm document ID." },
+        "firmName": { "type": "string", "description": "Snapshot of firm name printed on the slip." },
+        "employeeId": { "type": "string", "description": "Referenced Employee document ID." },
+        "employeeName": { "type": "string", "description": "Snapshot of employee full name." },
+        "empCode": { "type": "string", "description": "Snapshot of employee code." },
+        "designation": { "type": "string", "description": "Snapshot of employee designation." },
+        "siteLocation": { "type": "string", "description": "Snapshot of site location." },
+        "employeeMobile": { "type": "string", "description": "Snapshot of employee mobile number for direct sharing." },
+        "aadhaarMasked": { "type": "string", "description": "Masked Aadhaar number printed on slip." },
+        "panNumber": { "type": "string", "description": "PAN number printed on slip." },
+        "bankSummary": { "type": "string", "description": "Bank and masked account summary printed on slip." },
+        "monthYear": { "type": "string", "description": "Payroll month key (YYYY-MM)." },
+        "periodLabel": { "type": "string", "description": "Readable payroll period (e.g., December 2026)." },
+        "totalWorkingDays": { "type": "number", "description": "Total working days in month." },
+        "daysPresent": { "type": "number", "description": "Paid days present." },
+        "overtimeHours": { "type": "number", "description": "Overtime hours worked." },
+        "basicSalary": { "type": "number", "description": "Basic salary earned." },
+        "hra": { "type": "number", "description": "House rent allowance." },
+        "conveyanceAllowance": { "type": "number", "description": "Conveyance or site allowance." },
+        "overtimePay": { "type": "number", "description": "Overtime earnings." },
+        "bonus": { "type": "number", "description": "Bonus or incentive." },
+        "otherEarnings": { "type": "number", "description": "Other earnings." },
+        "pfDeduction": { "type": "number", "description": "PF deduction." },
+        "esiDeduction": { "type": "number", "description": "ESI deduction." },
+        "advanceDeduction": { "type": "number", "description": "Salary advance recovery." },
+        "otherDeductions": { "type": "number", "description": "Other deductions." },
+        "grossEarnings": { "type": "number", "description": "Sum of all earnings." },
+        "totalDeductions": { "type": "number", "description": "Sum of all deductions." },
+        "netPay": { "type": "number", "description": "Gross earnings minus total deductions." },
+        "paymentStatus": { "type": "string", "enum": ["PAID", "PENDING"], "description": "Disbursement status." },
+        "paymentMode": { "type": "string", "description": "Bank Transfer, UPI, Cash, or Cheque." },
+        "paymentDate": { "type": "string", "description": "Date paid (YYYY-MM-DD)." },
+        "remarks": { "type": "string", "description": "Optional slip remarks." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "employeeId", "employeeName", "monthYear", "periodLabel", "netPay", "paymentStatus", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{profileId}": {
+      "schema": { "$ref": "#/entities/BusinessProfile" },
+      "description": "Contractor firm letterheads (Utility Engineering Services, Vedant Engineering Services, etc.) scoped to the authenticated user."
+    },
+    "/users/{userId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employee master records scoped to the authenticated contractor and assigned to a firm."
+    },
+    "/users/{userId}/salary_slips/{slipId}": {
+      "schema": { "$ref": "#/entities/SalarySlip" },
+      "description": "Monthly salary slips scoped to the authenticated contractor and assigned to a firm."
+    }
+  }
+}

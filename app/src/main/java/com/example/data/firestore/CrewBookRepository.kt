@@ -1,0 +1,1274 @@
+package com.example.data.firestore
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.AttendanceEntry
+import com.example.data.model.BusinessProfile
+import com.example.data.model.DeductionConfig
+import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
+import com.example.data.model.Employee
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.MonthlyBilling
+import com.example.data.model.PaymentStatus
+import com.example.data.model.SalarySheetType
+import com.example.data.model.SalarySlip
+import com.example.data.seed.UtilityRosterGroup
+import com.example.data.seed.UtilityVerifiedRoster
+import com.example.data.seed.VedantRosterGroup
+import com.example.data.seed.VedantVerifiedRoster
+import com.example.util.EcrParser
+import com.example.util.ParsedEcrEntry
+import com.example.util.ParsedRateRow
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.WriteBatch
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.Locale
+
+data class EcrImportResult(
+    val createdCount: Int,
+    val updatedCount: Int,
+    val skippedCount: Int
+)
+
+data class RateImportResult(
+    val updatedCount: Int,
+    val unmatchedCount: Int
+)
+
+class CrewBookRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireMatchingUid(expectedUid: String): String {
+        val currentUid = auth.currentUser?.uid
+            ?: throw IllegalStateException("Please sign in with Google to save your data.")
+        check(currentUid == expectedUid) { "Active account changed; please try again." }
+        return currentUid
+    }
+
+    fun observeFirms(userId: String): Flow<List<BusinessProfile>> =
+        db.collection("users").document(userId).collection("profile")
+            .snapshots()
+            .map { snapshot ->
+                val docs = snapshot.toObjects(
+                    BusinessProfile::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                val byId = docs.associateBy { it.id }
+                val orderedDefaults = DefaultFirms.list.map { defaultFirm ->
+                    byId[defaultFirm.id] ?: defaultFirm.copy(userId = userId)
+                }
+                val extras = docs.filter { doc ->
+                    doc.id != DefaultFirms.UTILITY_ID &&
+                        doc.id != DefaultFirms.VEDANT_ID &&
+                        doc.id != LEGACY_PROFILE_DOC_ID
+                }
+                orderedDefaults + extras
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/profile", userId)
+                throw error
+            }
+
+    fun observeDeductionConfigs(userId: String): Flow<List<DeductionConfig>> =
+        db.collection("users").document(userId).collection("deduction_configs")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    DeductionConfig::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/deduction_configs", userId)
+                throw error
+            }
+
+    fun observeAttendance(userId: String): Flow<List<AttendanceEntry>> =
+        db.collection("users").document(userId).collection("attendance_entries")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    AttendanceEntry::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/attendance_entries", userId)
+                throw error
+            }
+
+    fun observeMonthlyBilling(userId: String): Flow<List<MonthlyBilling>> =
+        db.collection("users").document(userId).collection("monthly_billing")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    MonthlyBilling::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/monthly_billing", userId)
+                throw error
+            }
+
+    suspend fun ensureDefaultFirmsSeeded(userId: String): Result<Unit> {
+        val path = "users/$userId/profile"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val profileCol = db.collection("users").document(uid).collection("profile")
+            val existingDocs = profileCol.get().await().documents.map { it.id }.toSet()
+            val batch = db.batch()
+            var needsCommit = false
+            DefaultFirms.list.forEach { firm ->
+                if (!existingDocs.contains(firm.id)) {
+                    val docRef = profileCol.document(firm.id)
+                    batch.set(
+                        docRef,
+                        mapOf(
+                            "userId" to uid,
+                            "companyName" to firm.companyName,
+                            "shortCode" to firm.shortCode,
+                            "ownerName" to "",
+                            "phone" to "",
+                            "email" to (auth.currentUser?.email.orEmpty()),
+                            "address" to "",
+                            "gstNumber" to "",
+                            "panNumber" to "",
+                            "sitesCsv" to firm.sitesCsv,
+                            "defaultSlipFooter" to firm.defaultSlipFooter,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    needsCommit = true
+                }
+            }
+            if (needsCommit) {
+                batch.commit().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeEmployees(userId: String): Flow<List<Employee>> =
+        db.collection("users").document(userId).collection("employees")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(Employee::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareBy(
+                            { it.statusEnum.ordinal },
+                            { it.siteLocation.ifBlank { "ZZZ" }.lowercase(Locale.US) },
+                            { it.fullName.lowercase(Locale.US) }
+                        )
+                    )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/employees", userId)
+                throw error
+            }
+
+    fun observeSalarySlips(userId: String): Flow<List<SalarySlip>> =
+        db.collection("users").document(userId).collection("salary_slips")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(SalarySlip::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .sortedWith(
+                        compareByDescending<SalarySlip> { it.monthYear }
+                            .thenByDescending { it.createdAt?.seconds ?: 0L }
+                    )
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/salary_slips", userId)
+                throw error
+            }
+
+    suspend fun saveBusinessProfile(userId: String, firmId: String, profile: BusinessProfile): Result<Unit> {
+        val targetId = firmId.ifBlank { DefaultFirms.UTILITY_ID }
+        val docPath = "users/$userId/profile/$targetId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val company = profile.companyName.trim()
+            require(company.isNotEmpty() && company.length <= 120) { "Company name is required (max 120 characters)." }
+
+            val docRef = db.collection("users").document(uid).collection("profile").document(targetId)
+            val existing = docRef.get().await()
+
+            val updatePayload = mapOf(
+                "companyName" to company,
+                "shortCode" to profile.shortCode.trim().uppercase(Locale.US).take(12),
+                "ownerName" to profile.ownerName.trim().take(100),
+                "phone" to profile.phone.trim().take(20),
+                "email" to profile.email.trim().take(120),
+                "address" to profile.address.trim().take(250),
+                "gstNumber" to profile.gstNumber.trim().uppercase(Locale.US).take(20),
+                "panNumber" to profile.panNumber.trim().uppercase(Locale.US).take(15),
+                "sitesCsv" to DefaultSites.toCsv(DefaultSites.parseCsv(profile.sitesCsv)),
+                "defaultSlipFooter" to profile.defaultSlipFooter.trim().take(250),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (existing.exists()) {
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = updatePayload.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSiteToFirm(userId: String, firm: BusinessProfile, newSite: String): Result<Unit> {
+        val clean = newSite.trim()
+        if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Site name cannot be empty."))
+        val updatedSites = (firm.sitesList + clean).distinctBy { it.lowercase(Locale.US) }
+        return saveBusinessProfile(
+            userId = userId,
+            firmId = firm.id,
+            profile = firm.copy(sitesCsv = DefaultSites.toCsv(updatedSites))
+        )
+    }
+
+    suspend fun saveDeductionConfig(userId: String, config: DeductionConfig): Result<Unit> {
+        val docId = DeductionConfig.docIdFor(config.firmId, config.sheetTypeEnum)
+        val docPath = "users/$userId/deduction_configs/$docId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val docRef = db.collection("users").document(uid).collection("deduction_configs").document(docId)
+            val existing = docRef.get().await()
+
+            val fields = mapOf(
+                "firmId" to config.firmId.ifBlank { DefaultFirms.UTILITY_ID },
+                "sheetType" to config.sheetTypeEnum.name,
+                "pfEnabled" to config.pfEnabled,
+                "pfPercent" to config.pfPercent.coerceIn(0.0, 100.0),
+                "pfWageCap" to config.pfWageCap.coerceAtLeast(0.0),
+                "esicEnabled" to config.esicEnabled,
+                "esicPercent" to config.esicPercent.coerceIn(0.0, 100.0),
+                "esicWageCap" to config.esicWageCap.coerceAtLeast(0.0),
+                "ptrcEnabled" to config.ptrcEnabled,
+                "ptrcMode" to if (config.ptrcMode.equals("FIXED", ignoreCase = true)) "FIXED" else "SLAB",
+                "ptrcFixedAmount" to config.ptrcFixedAmount.coerceAtLeast(0.0),
+                "ptrcSlabLow" to config.ptrcSlabLow.coerceAtLeast(0.0),
+                "ptrcSlabMid" to config.ptrcSlabMid.coerceAtLeast(0.0),
+                "ptrcSlabMidAmt" to config.ptrcSlabMidAmt.coerceAtLeast(0.0),
+                "ptrcSlabHighAmt" to config.ptrcSlabHighAmt.coerceAtLeast(0.0),
+                "hoursPerDay" to config.hoursPerDay.coerceIn(1.0, 24.0),
+                "otMultiplier" to config.otMultiplier.coerceIn(0.1, 10.0),
+                "serviceChargePercent" to config.serviceChargePercent.coerceIn(0.0, 100.0),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                docRef.update(fields).await()
+            } else {
+                val createPayload = fields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveMonthlyBilling(userId: String, billing: MonthlyBilling): Result<Unit> {
+        val docId = MonthlyBilling.docIdFor(billing.firmId, billing.siteLocation, billing.monthYear)
+        val docPath = "users/$userId/monthly_billing/$docId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val docRef = db.collection("users").document(uid).collection("monthly_billing").document(docId)
+            val existing = docRef.get().await()
+            val fields = mapOf(
+                "firmId" to billing.firmId.ifBlank { DefaultFirms.UTILITY_ID },
+                "siteLocation" to billing.siteLocation.ifBlank { DefaultSites.ALL_SITES }.take(120),
+                "monthYear" to billing.monthYear.trim().take(20),
+                "serviceChargePercent" to billing.serviceChargePercent.coerceIn(0.0, 100.0),
+                "clientBillAmount" to billing.clientBillAmount.coerceIn(0.0, 100_000_000.0),
+                "notes" to billing.notes.trim().take(300),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (existing.exists()) {
+                docRef.update(fields).await()
+            } else {
+                val createPayload = fields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveAttendanceBatch(
+        userId: String,
+        entries: List<AttendanceEntry>,
+        existingIds: Set<String>
+    ): Result<Int> {
+        val path = "users/$userId/attendance_entries"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val col = db.collection("users").document(uid).collection("attendance_entries")
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+
+            entries.forEach { entry ->
+                if (entry.employeeId.isBlank() || entry.monthYear.isBlank()) return@forEach
+                val docId = AttendanceEntry.docIdFor(entry.monthYear, entry.employeeId)
+                val ref = col.document(docId)
+                val fields = mapOf(
+                    "firmId" to entry.firmId.trim().take(128),
+                    "firmName" to entry.firmName.trim().take(120),
+                    "siteLocation" to entry.siteLocation.trim().take(120),
+                    "employeeId" to entry.employeeId.trim().take(128),
+                    "employeeName" to entry.employeeName.trim().take(100),
+                    "empCode" to entry.empCode.trim().take(32),
+                    "monthYear" to entry.monthYear.trim().take(20),
+                    "totalWorkingDays" to entry.totalWorkingDays.coerceIn(0.0, 31.0),
+                    "presentDays" to entry.presentDays.coerceIn(0.0, 31.0),
+                    "otDays" to entry.otDays.coerceIn(0.0, 31.0),
+                    "otHours" to entry.otHours.coerceIn(0.0, 500.0),
+                    "pieceUnits" to entry.pieceUnits.coerceIn(0.0, 1_000_000.0),
+                    "pieceRate" to entry.pieceRate.coerceIn(0.0, 100_000.0),
+                    "actualAdvance" to entry.actualAdvance.coerceAtLeast(0.0),
+                    "actualOtherDeduction" to entry.actualOtherDeduction.coerceAtLeast(0.0),
+                    "complianceAdvance" to entry.complianceAdvance.coerceAtLeast(0.0),
+                    "complianceOtherDeduction" to entry.complianceOtherDeduction.coerceAtLeast(0.0),
+                    "advanceCarryForward" to entry.advanceCarryForward.coerceIn(0.0, 10_000_000.0),
+                    "remarks" to entry.remarks.trim().take(300),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (existingIds.contains(docId)) {
+                    ops.add { batch -> batch.update(ref, fields) }
+                } else {
+                    val createMap = fields.toMutableMap().apply {
+                        put("userId", uid)
+                        put("createdAt", FieldValue.serverTimestamp())
+                    }
+                    ops.add { batch -> batch.set(ref, createMap) }
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+            Result.success(ops.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveEmployee(userId: String, employee: Employee): Result<String> {
+        val isCreate = employee.id.isBlank()
+        var docPath = "users/$userId/employees/${employee.id}"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val name = employee.fullName.trim()
+            require(name.isNotEmpty() && name.length <= 100) { "Employee full name is required (max 100 characters)." }
+            require(employee.baseMonthlySalary in 0.0..10_000_000.0) { "Basic salary must be between 0 and 1,00,00,000." }
+            require(employee.photoBase64.length <= 80_000) { "Photo thumbnail is too large." }
+
+            val status = EmploymentStatus.fromRaw(employee.employmentStatus).name
+            val collectionRef = db.collection("users").document(uid).collection("employees")
+            val docRef = if (isCreate) collectionRef.document() else collectionRef.document(employee.id)
+            docPath = docRef.path
+
+            val fields = mapOf(
+                "firmId" to employee.firmId.trim().take(128),
+                "firmName" to employee.firmName.trim().take(120),
+                "empCode" to employee.empCode.trim().take(32),
+                "fullName" to name,
+                "designation" to employee.designation.trim().take(80),
+                "department" to employee.department.trim().take(80),
+                "siteLocation" to employee.siteLocation.trim().take(120),
+                "employmentStatus" to status,
+                "dateOfJoining" to employee.dateOfJoining.trim().take(20),
+                "dateOfBirth" to employee.dateOfBirth.trim().take(20),
+                "gender" to employee.gender.trim().take(20),
+                "mobileNumber" to employee.mobileNumber.trim().take(20),
+                "emergencyContact" to employee.emergencyContact.trim().take(20),
+                "aadhaarNumber" to employee.aadhaarNumber.filter { it.isDigit() }.take(12),
+                "panNumber" to employee.panNumber.trim().uppercase(Locale.US).take(15),
+                "uanNumber" to employee.uanNumber.filter { it.isDigit() }.take(20),
+                "esiNumber" to employee.esiNumber.trim().take(25),
+                "bankName" to employee.bankName.trim().take(80),
+                "bankAccountNumber" to employee.bankAccountNumber.trim().take(30),
+                "ifscCode" to employee.ifscCode.trim().uppercase(Locale.US).take(15),
+                "address" to employee.address.trim().take(250),
+                "baseMonthlySalary" to employee.baseMonthlySalary,
+                "hraAmount" to employee.hraAmount,
+                "otherAllowance" to employee.otherAllowance,
+                "actualDailyRate" to employee.actualDailyRate.coerceIn(0.0, 500_000.0),
+                "actualOtHourlyRate" to employee.actualOtHourlyRate.coerceIn(0.0, 100_000.0),
+                "complianceDailyRate" to employee.complianceDailyRate.coerceIn(0.0, 500_000.0),
+                "complianceOtHourlyRate" to employee.complianceOtHourlyRate.coerceIn(0.0, 100_000.0),
+                "pfApplicable" to employee.pfApplicable,
+                "esicApplicable" to employee.esicApplicable,
+                "ptrcApplicable" to employee.ptrcApplicable,
+                "actualPfPctOverride" to employee.actualPfPctOverride,
+                "actualEsicPctOverride" to employee.actualEsicPctOverride,
+                "actualPtrcOverride" to employee.actualPtrcOverride,
+                "compPfPctOverride" to employee.compPfPctOverride,
+                "compEsicPctOverride" to employee.compEsicPctOverride,
+                "compPtrcOverride" to employee.compPtrcOverride,
+                "photoBase64" to employee.photoBase64,
+                "notes" to employee.notes.trim().take(500),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+
+            if (isCreate) {
+                val createPayload = fields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createPayload).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importEcrEmployees(
+        userId: String,
+        targetFirm: BusinessProfile,
+        targetSiteLocation: String,
+        entries: List<ParsedEcrEntry>,
+        existingEmployees: List<Employee>,
+        updateDuplicates: Boolean,
+        importGrossWagesAsBase: Boolean
+    ): Result<EcrImportResult> {
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+            val cleanSite = targetSiteLocation.trim().take(120)
+
+            val firmEmployees = existingEmployees.filter {
+                it.firmId == targetFirm.id ||
+                    (it.firmId.isBlank() && it.firmName.equals(targetFirm.companyName, ignoreCase = true))
+            }
+            val byUan = firmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber }.toMutableMap()
+            val byEsi = firmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber }.toMutableMap()
+            val byName = firmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }.toMutableMap()
+
+            val prefix = targetFirm.shortCode.trim().uppercase(Locale.US).ifEmpty { "CB" }
+            var nextNumber = (firmEmployees
+                .filter { it.empCode.startsWith(prefix, ignoreCase = true) }
+                .mapNotNull { it.empCode.filter { ch -> ch.isDigit() }.toIntOrNull() }
+                .maxOrNull() ?: 0) + 1
+
+            var created = 0
+            var updated = 0
+            var skipped = 0
+            val operations = mutableListOf<(WriteBatch) -> Unit>()
+
+            entries.filter { it.selected && it.fullName.isNotBlank() }.forEach { entry ->
+                val normName = EcrParser.normalizeName(entry.fullName)
+                val match = (if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] else null)
+                    ?: (if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] else null)
+                    ?: byName[normName]
+
+                if (match != null) {
+                    if (!updateDuplicates) {
+                        skipped++
+                        return@forEach
+                    }
+                    val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                    if (entry.uanNumber.isNotBlank() && match.uanNumber != entry.uanNumber) {
+                        updates["uanNumber"] = entry.uanNumber.take(20)
+                    }
+                    if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
+                        updates["esiNumber"] = entry.esiNumber.take(25)
+                    }
+                    if (cleanSite.isNotBlank() && match.siteLocation.isBlank()) {
+                        updates["siteLocation"] = cleanSite
+                    }
+                    if (importGrossWagesAsBase && entry.grossWages > 0.0 && match.baseMonthlySalary == 0.0) {
+                        updates["baseMonthlySalary"] = entry.grossWages.coerceAtMost(10_000_000.0)
+                    }
+                    if (match.firmId.isBlank()) {
+                        updates["firmId"] = targetFirm.id.take(128)
+                        updates["firmName"] = targetFirm.companyName.take(120)
+                    }
+                    if (updates.size > 1) {
+                        val docRef = empCol.document(match.id)
+                        operations.add { batch -> batch.update(docRef, updates) }
+                        updated++
+                    } else {
+                        skipped++
+                    }
+                } else {
+                    val empCode = "%s-%03d".format(Locale.US, prefix, nextNumber++)
+                    val docRef = empCol.document()
+                    val basePay = if (importGrossWagesAsBase && entry.grossWages > 0.0) {
+                        entry.grossWages.coerceAtMost(10_000_000.0)
+                    } else 0.0
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "firmId" to targetFirm.id.take(128),
+                        "firmName" to targetFirm.companyName.take(120),
+                        "empCode" to empCode,
+                        "fullName" to entry.fullName.trim().take(100),
+                        "designation" to "",
+                        "department" to "",
+                        "siteLocation" to cleanSite,
+                        "employmentStatus" to EmploymentStatus.ACTIVE.name,
+                        "dateOfJoining" to "",
+                        "dateOfBirth" to "",
+                        "gender" to "",
+                        "mobileNumber" to "",
+                        "emergencyContact" to "",
+                        "aadhaarNumber" to "",
+                        "panNumber" to "",
+                        "uanNumber" to entry.uanNumber.filter { it.isDigit() }.take(20),
+                        "esiNumber" to entry.esiNumber.trim().take(25),
+                        "bankName" to "",
+                        "bankAccountNumber" to "",
+                        "ifscCode" to "",
+                        "address" to "",
+                        "baseMonthlySalary" to basePay,
+                        "hraAmount" to 0.0,
+                        "otherAllowance" to 0.0,
+                        "actualDailyRate" to 0.0,
+                        "actualOtHourlyRate" to 0.0,
+                        "complianceDailyRate" to 0.0,
+                        "complianceOtHourlyRate" to 0.0,
+                        "pfApplicable" to true,
+                        "esicApplicable" to true,
+                        "ptrcApplicable" to true,
+                        "actualPfPctOverride" to -1.0,
+                        "actualEsicPctOverride" to -1.0,
+                        "actualPtrcOverride" to -1.0,
+                        "compPfPctOverride" to -1.0,
+                        "compEsicPctOverride" to -1.0,
+                        "compPtrcOverride" to -1.0,
+                        "photoBase64" to "",
+                        "notes" to "Imported from ${entry.source}",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    operations.add { batch -> batch.set(docRef, payload) }
+                    val synthetic = Employee(
+                        id = docRef.id,
+                        firmId = targetFirm.id,
+                        siteLocation = cleanSite,
+                        fullName = entry.fullName,
+                        uanNumber = entry.uanNumber,
+                        esiNumber = entry.esiNumber
+                    )
+                    if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
+                    if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
+                    byName[normName] = synthetic
+                    created++
+                }
+            }
+
+            operations.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(EcrImportResult(created, updated, skipped))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncVerifiedUtilityRoster(
+        userId: String,
+        utilityFirm: BusinessProfile,
+        siteByGroup: Map<UtilityRosterGroup, String>,
+        existingEmployees: List<Employee>
+    ): Result<EcrImportResult> {
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+
+            // Match strictly within Utility Engineering Services first, then check legacy unassigned
+            val firmEmployees = existingEmployees.filter {
+                it.firmId == utilityFirm.id ||
+                    (it.firmId.isBlank() && it.firmName.equals(utilityFirm.companyName, ignoreCase = true))
+            }
+            val byId = existingEmployees.associateBy { it.id }.toMutableMap()
+            val byUan = firmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }.toMutableMap()
+            val byEsi = firmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }.toMutableMap()
+            val byName = firmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }.toMutableMap()
+
+            val prefix = utilityFirm.shortCode.trim().uppercase(Locale.US).ifEmpty { "UES" }
+            var nextNumber = (firmEmployees
+                .filter { it.empCode.startsWith(prefix, ignoreCase = true) }
+                .mapNotNull { it.empCode.filter { ch -> ch.isDigit() }.toIntOrNull() }
+                .maxOrNull() ?: 0) + 1
+
+            var created = 0
+            var updated = 0
+            var skipped = 0
+            val operations = mutableListOf<(WriteBatch) -> Unit>()
+
+            UtilityVerifiedRoster.entries.forEach { entry ->
+                val deterministicId = "ues_" + entry.stableKey
+                    .replace(Regex("[^a-zA-Z0-9]"), "")
+                    .lowercase(Locale.US)
+                    .take(64)
+                val targetSite = siteByGroup[entry.group].orEmpty().trim().take(120)
+                val normName = EcrParser.normalizeName(entry.fullName)
+
+                val match = byId[deterministicId]
+                    ?: (if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] else null)
+                    ?: (if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] else null)
+                    ?: byName[normName]
+
+                if (match != null) {
+                    val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                    if (entry.uanNumber.isNotBlank() && match.uanNumber != entry.uanNumber) {
+                        updates["uanNumber"] = entry.uanNumber
+                        updates["pfApplicable"] = true
+                    }
+                    if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
+                        updates["esiNumber"] = entry.esiNumber
+                        updates["esicApplicable"] = true
+                    }
+                    if (targetSite.isNotBlank() && match.siteLocation.isBlank()) {
+                        updates["siteLocation"] = targetSite
+                    }
+                    if (entry.department.isNotBlank() && match.department.isBlank()) {
+                        updates["department"] = entry.department.take(80)
+                    }
+                    if (entry.designation.isNotBlank() && match.designation.isBlank()) {
+                        updates["designation"] = entry.designation.take(80)
+                    }
+                    if (entry.dateOfJoining.isNotBlank() && match.dateOfJoining.isBlank()) {
+                        updates["dateOfJoining"] = entry.dateOfJoining.take(20)
+                    }
+                    if (entry.dateOfBirth.isNotBlank() && match.dateOfBirth.isBlank()) {
+                        updates["dateOfBirth"] = entry.dateOfBirth.take(20)
+                    }
+                    if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
+                        updates["actualDailyRate"] = entry.dailyRate
+                    }
+                    if (entry.dailyRate > 0.0 && match.complianceDailyRate == 0.0) {
+                        updates["complianceDailyRate"] = entry.dailyRate
+                    }
+                    if (entry.otHourlyRate > 0.0 && match.actualOtHourlyRate == 0.0) {
+                        updates["actualOtHourlyRate"] = entry.otHourlyRate
+                    }
+                    if (entry.otHourlyRate > 0.0 && match.complianceOtHourlyRate == 0.0) {
+                        updates["complianceOtHourlyRate"] = entry.otHourlyRate
+                    }
+                    if (entry.fullName == "GOVIND CHOUDHARI" && match.employmentStatus == EmploymentStatus.ON_LEAVE.name) {
+                        updates["employmentStatus"] = EmploymentStatus.ACTIVE.name
+                    }
+                    if (entry.status == EmploymentStatus.INACTIVE && match.employmentStatus == EmploymentStatus.ON_LEAVE.name) {
+                        updates["employmentStatus"] = EmploymentStatus.INACTIVE.name
+                    }
+                    if (match.firmId.isBlank()) {
+                        updates["firmId"] = utilityFirm.id.take(128)
+                        updates["firmName"] = utilityFirm.companyName.take(120)
+                    }
+                    if (match.notes.isBlank() && entry.notes.isNotBlank()) {
+                        updates["notes"] = entry.notes.take(500)
+                    }
+                    if (updates.size > 1) {
+                        val docRef = empCol.document(match.id)
+                        operations.add { batch -> batch.update(docRef, updates) }
+                        updated++
+                    } else {
+                        skipped++
+                    }
+                } else {
+                    val empCode = "%s-%03d".format(Locale.US, prefix, nextNumber++)
+                    val docRef = empCol.document(deterministicId)
+                    val noteText = listOf(
+                        "Synced from Utility Nov 2026 PF/ESIC & Rate CSV",
+                        entry.notes
+                    ).filter { it.isNotBlank() }.joinToString(" • ").take(500)
+
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "firmId" to utilityFirm.id.take(128),
+                        "firmName" to utilityFirm.companyName.take(120),
+                        "empCode" to empCode,
+                        "fullName" to entry.fullName.take(100),
+                        "designation" to entry.designation.take(80),
+                        "department" to entry.department.take(80),
+                        "siteLocation" to targetSite,
+                        "employmentStatus" to entry.status.name,
+                        "dateOfJoining" to entry.dateOfJoining.take(20),
+                        "dateOfBirth" to entry.dateOfBirth.take(20),
+                        "gender" to "",
+                        "mobileNumber" to "",
+                        "emergencyContact" to "",
+                        "aadhaarNumber" to "",
+                        "panNumber" to "",
+                        "uanNumber" to entry.uanNumber,
+                        "esiNumber" to entry.esiNumber,
+                        "bankName" to "",
+                        "bankAccountNumber" to "",
+                        "ifscCode" to "",
+                        "address" to "",
+                        "baseMonthlySalary" to 0.0,
+                        "hraAmount" to 0.0,
+                        "otherAllowance" to 0.0,
+                        "actualDailyRate" to entry.dailyRate,
+                        "actualOtHourlyRate" to entry.otHourlyRate,
+                        "complianceDailyRate" to entry.dailyRate,
+                        "complianceOtHourlyRate" to entry.otHourlyRate,
+                        "pfApplicable" to entry.pfApplicable,
+                        "esicApplicable" to entry.esicApplicable,
+                        "ptrcApplicable" to true,
+                        "actualPfPctOverride" to -1.0,
+                        "actualEsicPctOverride" to -1.0,
+                        "actualPtrcOverride" to -1.0,
+                        "compPfPctOverride" to -1.0,
+                        "compEsicPctOverride" to -1.0,
+                        "compPtrcOverride" to -1.0,
+                        "photoBase64" to "",
+                        "notes" to noteText,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    operations.add { batch -> batch.set(docRef, payload) }
+                    val synthetic = Employee(
+                        id = deterministicId,
+                        firmId = utilityFirm.id,
+                        siteLocation = targetSite,
+                        fullName = entry.fullName,
+                        uanNumber = entry.uanNumber,
+                        esiNumber = entry.esiNumber
+                    )
+                    byId[deterministicId] = synthetic
+                    if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
+                    if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
+                    byName[normName] = synthetic
+                    created++
+                }
+            }
+
+            operations.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(EcrImportResult(created, updated, skipped))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncVerifiedVedantRoster(
+        userId: String,
+        vedantFirm: BusinessProfile,
+        defaultSiteLocation: String,
+        includeLeftService: Boolean,
+        existingEmployees: List<Employee>
+    ): Result<EcrImportResult> {
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+            val cleanSite = defaultSiteLocation.trim().take(120)
+
+            // Strictly scoped to Vedant so shared ESIC IPs with Utility stay separated per firm
+            val firmEmployees = existingEmployees.filter {
+                it.firmId == vedantFirm.id ||
+                    (it.firmId.isBlank() && it.firmName.equals(vedantFirm.companyName, ignoreCase = true))
+            }
+            val byId = existingEmployees.associateBy { it.id }.toMutableMap()
+            val byUan = firmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }.toMutableMap()
+            val byEsi = firmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }.toMutableMap()
+            val byName = firmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }.toMutableMap()
+
+            val prefix = vedantFirm.shortCode.trim().uppercase(Locale.US).ifEmpty { "VES" }
+            var nextNumber = (firmEmployees
+                .filter { it.empCode.startsWith(prefix, ignoreCase = true) }
+                .mapNotNull { it.empCode.filter { ch -> ch.isDigit() }.toIntOrNull() }
+                .maxOrNull() ?: 0) + 1
+
+            var created = 0
+            var updated = 0
+            var skipped = 0
+            val operations = mutableListOf<(WriteBatch) -> Unit>()
+
+            val targets = if (includeLeftService) {
+                VedantVerifiedRoster.entries
+            } else {
+                VedantVerifiedRoster.entries.filter { it.group == VedantRosterGroup.ACTIVE_PF_ESIC }
+            }
+
+            targets.forEach { entry ->
+                val deterministicId = "ves_" + entry.stableKey
+                    .replace(Regex("[^a-zA-Z0-9]"), "")
+                    .lowercase(Locale.US)
+                    .take(64)
+                val normName = EcrParser.normalizeName(entry.fullName)
+
+                val match = byId[deterministicId]
+                    ?: (if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] else null)
+                    ?: (if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] else null)
+                    ?: byName[normName]
+
+                if (match != null) {
+                    val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                    if (entry.uanNumber.isNotBlank() && match.uanNumber != entry.uanNumber) {
+                        updates["uanNumber"] = entry.uanNumber
+                        updates["pfApplicable"] = true
+                    }
+                    if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
+                        updates["esiNumber"] = entry.esiNumber
+                        updates["esicApplicable"] = true
+                    }
+                    if (cleanSite.isNotBlank() && match.siteLocation.isBlank()) {
+                        updates["siteLocation"] = cleanSite
+                    }
+                    if (entry.department.isNotBlank() && match.department.isBlank()) {
+                        updates["department"] = entry.department.take(80)
+                    }
+                    if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
+                        updates["actualDailyRate"] = entry.dailyRate
+                    }
+                    if (entry.dailyRate > 0.0 && match.complianceDailyRate == 0.0) {
+                        updates["complianceDailyRate"] = entry.dailyRate
+                    }
+                    if (entry.otHourlyRate > 0.0 && match.actualOtHourlyRate == 0.0) {
+                        updates["actualOtHourlyRate"] = entry.otHourlyRate
+                    }
+                    if (entry.otHourlyRate > 0.0 && match.complianceOtHourlyRate == 0.0) {
+                        updates["complianceOtHourlyRate"] = entry.otHourlyRate
+                    }
+                    if (match.firmId.isBlank()) {
+                        updates["firmId"] = vedantFirm.id.take(128)
+                        updates["firmName"] = vedantFirm.companyName.take(120)
+                    }
+                    if (match.notes.isBlank() && entry.notes.isNotBlank()) {
+                        updates["notes"] = entry.notes.take(500)
+                    }
+                    if (updates.size > 1) {
+                        val docRef = empCol.document(match.id)
+                        operations.add { batch -> batch.update(docRef, updates) }
+                        updated++
+                    } else {
+                        skipped++
+                    }
+                } else {
+                    val empCode = "%s-%03d".format(Locale.US, prefix, nextNumber++)
+                    val docRef = empCol.document(deterministicId)
+                    val noteText = listOf(
+                        "Synced from Vedant Nov 2026 PF/ESIC & Rate Sheet",
+                        if (entry.otDayRate > 0.0) "OT Day Rate: ₹${entry.otDayRate}" else "",
+                        entry.notes
+                    ).filter { it.isNotBlank() }.joinToString(" • ").take(500)
+
+                    val payload = mapOf(
+                        "userId" to uid,
+                        "firmId" to vedantFirm.id.take(128),
+                        "firmName" to vedantFirm.companyName.take(120),
+                        "empCode" to empCode,
+                        "fullName" to entry.fullName.take(100),
+                        "designation" to "",
+                        "department" to entry.department.take(80),
+                        "siteLocation" to cleanSite,
+                        "employmentStatus" to entry.status.name,
+                        "dateOfJoining" to "",
+                        "dateOfBirth" to "",
+                        "gender" to "",
+                        "mobileNumber" to "",
+                        "emergencyContact" to "",
+                        "aadhaarNumber" to "",
+                        "panNumber" to "",
+                        "uanNumber" to entry.uanNumber,
+                        "esiNumber" to entry.esiNumber,
+                        "bankName" to "",
+                        "bankAccountNumber" to "",
+                        "ifscCode" to "",
+                        "address" to "",
+                        "baseMonthlySalary" to 0.0,
+                        "hraAmount" to 0.0,
+                        "otherAllowance" to 0.0,
+                        "actualDailyRate" to entry.dailyRate,
+                        "actualOtHourlyRate" to entry.otHourlyRate,
+                        "complianceDailyRate" to entry.dailyRate,
+                        "complianceOtHourlyRate" to entry.otHourlyRate,
+                        "pfApplicable" to entry.pfApplicable,
+                        "esicApplicable" to entry.esicApplicable,
+                        "ptrcApplicable" to true,
+                        "actualPfPctOverride" to -1.0,
+                        "actualEsicPctOverride" to -1.0,
+                        "actualPtrcOverride" to -1.0,
+                        "compPfPctOverride" to -1.0,
+                        "compEsicPctOverride" to -1.0,
+                        "compPtrcOverride" to -1.0,
+                        "photoBase64" to "",
+                        "notes" to noteText,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    operations.add { batch -> batch.set(docRef, payload) }
+                    val synthetic = Employee(
+                        id = deterministicId,
+                        firmId = vedantFirm.id,
+                        siteLocation = cleanSite,
+                        fullName = entry.fullName,
+                        uanNumber = entry.uanNumber,
+                        esiNumber = entry.esiNumber
+                    )
+                    byId[deterministicId] = synthetic
+                    if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
+                    if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
+                    byName[normName] = synthetic
+                    created++
+                }
+            }
+
+            operations.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(EcrImportResult(created, updated, skipped))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importRateSheet(
+        userId: String,
+        targetFirmId: String,
+        sheetType: SalarySheetType,
+        rows: List<ParsedRateRow>,
+        existingEmployees: List<Employee>
+    ): Result<RateImportResult> {
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+            val firmEmps = existingEmployees.filter {
+                targetFirmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == targetFirmId
+            }
+            val byCode = firmEmps.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
+            val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
+            val byEsi = firmEmps.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
+            val byName = firmEmps.associateBy { EcrParser.normalizeName(it.fullName) }
+
+            var updated = 0
+            var unmatched = 0
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+
+            rows.filter { it.selected }.forEach { r ->
+                val emp = (if (r.empCode.isNotBlank()) byCode[r.empCode.trim().uppercase(Locale.US)] else null)
+                    ?: (if (r.uanNumber.isNotBlank()) byUan[r.uanNumber.trim()] else null)
+                    ?: (if (r.esiNumber.isNotBlank()) byEsi[r.esiNumber.trim()] else null)
+                    ?: (if (r.fullName.isNotBlank()) byName[EcrParser.normalizeName(r.fullName)] else null)
+
+                if (emp == null) {
+                    unmatched++
+                    return@forEach
+                }
+
+                val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
+                if (r.siteLocation.isNotBlank()) {
+                    updates["siteLocation"] = r.siteLocation.trim().take(120)
+                }
+                if (sheetType == SalarySheetType.ACTUAL) {
+                    r.dailyRate?.let { updates["actualDailyRate"] = it.coerceIn(0.0, 500_000.0) }
+                    r.otHourlyRate?.let { updates["actualOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
+                    r.pfPctOverride?.let { updates["actualPfPctOverride"] = it.coerceIn(-1.0, 100.0) }
+                    r.esicPctOverride?.let { updates["actualEsicPctOverride"] = it.coerceIn(-1.0, 100.0) }
+                    r.ptrcOverride?.let { updates["actualPtrcOverride"] = it.coerceIn(-1.0, 100_000.0) }
+                } else {
+                    r.dailyRate?.let { updates["complianceDailyRate"] = it.coerceIn(0.0, 500_000.0) }
+                    r.otHourlyRate?.let { updates["complianceOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
+                    r.pfPctOverride?.let { updates["compPfPctOverride"] = it.coerceIn(-1.0, 100.0) }
+                    r.esicPctOverride?.let { updates["compEsicPctOverride"] = it.coerceIn(-1.0, 100.0) }
+                    r.ptrcOverride?.let { updates["compPtrcOverride"] = it.coerceIn(-1.0, 100_000.0) }
+                }
+                r.pfApplicable?.let { updates["pfApplicable"] = it }
+                r.esicApplicable?.let { updates["esicApplicable"] = it }
+                r.ptrcApplicable?.let { updates["ptrcApplicable"] = it }
+
+                if (updates.size > 1) {
+                    val docRef = empCol.document(emp.id)
+                    ops.add { batch -> batch.update(docRef, updates) }
+                    updated++
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+            Result.success(RateImportResult(updated, unmatched))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteEmployee(userId: String, employeeId: String): Result<Unit> {
+        val docPath = "users/$userId/employees/$employeeId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(employeeId.isNotBlank()) { "Employee ID is required." }
+            db.collection("users").document(uid)
+                .collection("employees").document(employeeId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSalarySlip(userId: String, slip: SalarySlip): Result<SalarySlip> {
+        val isCreate = slip.id.isBlank()
+        var docPath = "users/$userId/salary_slips/${slip.id}"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(slip.employeeId.isNotBlank()) { "Please select an employee." }
+            require(slip.employeeName.trim().isNotEmpty()) { "Employee name is required." }
+            require(slip.monthYear.trim().length in 4..20) { "Invalid payroll month." }
+            require(slip.periodLabel.trim().length in 3..40) { "Invalid payroll period label." }
+            require(slip.totalWorkingDays in 0.0..31.0) { "Working days must be between 0 and 31." }
+            require(slip.daysPresent in 0.0..31.0) { "Days present must be between 0 and 31." }
+            require(slip.netPay in -10_000_000.0..50_000_000.0) { "Net pay is out of allowed bounds." }
+
+            val status = PaymentStatus.fromRaw(slip.paymentStatus).name
+            val collectionRef = db.collection("users").document(uid).collection("salary_slips")
+            val docRef = if (isCreate) collectionRef.document() else collectionRef.document(slip.id)
+            docPath = docRef.path
+
+            val fields = buildSlipFields(slip, status)
+
+            if (isCreate) {
+                val createPayload = fields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createPayload).await()
+            } else {
+                docRef.update(fields).await()
+            }
+            Result.success(slip.copy(id = docRef.id, userId = uid, paymentStatus = status))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveSalarySlipsBatch(
+        userId: String,
+        slips: List<SalarySlip>,
+        existingSlips: List<SalarySlip>
+    ): Result<Int> {
+        val path = "users/$userId/salary_slips"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val col = db.collection("users").document(uid).collection("salary_slips")
+            val existingByKey = existingSlips.associateBy {
+                "${it.monthYear}_${it.sheetType}_${it.employeeId}"
+            }
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            slips.forEach { slip ->
+                if (slip.employeeId.isBlank() || slip.monthYear.isBlank()) return@forEach
+                val key = "${slip.monthYear}_${slip.sheetType}_${slip.employeeId}"
+                val match = existingByKey[key]
+                val status = match?.paymentStatus ?: PaymentStatus.fromRaw(slip.paymentStatus).name
+                val fields = buildSlipFields(slip, status)
+                if (match != null) {
+                    val ref = col.document(match.id)
+                    ops.add { batch -> batch.update(ref, fields) }
+                } else {
+                    val docId = "${slip.monthYear.replace(Regex("[^0-9\\-]"), "")}_${slip.sheetType}_${slip.employeeId}"
+                    val ref = col.document(docId)
+                    val createPayload = fields.toMutableMap().apply {
+                        put("userId", uid)
+                        put("createdAt", FieldValue.serverTimestamp())
+                    }
+                    ops.add { batch -> batch.set(ref, createPayload) }
+                }
+            }
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+            Result.success(ops.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun buildSlipFields(slip: SalarySlip, status: String): Map<String, Any> = mapOf(
+        "firmId" to slip.firmId.trim().take(128),
+        "firmName" to slip.firmName.trim().take(120),
+        "sheetType" to slip.sheetTypeEnum.name,
+        "employeeId" to slip.employeeId.trim().take(128),
+        "employeeName" to slip.employeeName.trim().take(100),
+        "empCode" to slip.empCode.trim().take(32),
+        "designation" to slip.designation.trim().take(80),
+        "siteLocation" to slip.siteLocation.trim().take(120),
+        "employeeMobile" to slip.employeeMobile.trim().take(20),
+        "aadhaarMasked" to slip.aadhaarMasked.trim().take(24),
+        "panNumber" to slip.panNumber.trim().uppercase(Locale.US).take(15),
+        "bankSummary" to slip.bankSummary.trim().take(120),
+        "monthYear" to slip.monthYear.trim().take(20),
+        "periodLabel" to slip.periodLabel.trim().take(40),
+        "totalWorkingDays" to slip.totalWorkingDays.coerceIn(0.0, 31.0),
+        "daysPresent" to slip.daysPresent.coerceIn(0.0, 31.0),
+        "otDays" to slip.otDays.coerceIn(0.0, 31.0),
+        "overtimeHours" to slip.overtimeHours.coerceIn(0.0, 500.0),
+        "dailyRateUsed" to slip.dailyRateUsed.coerceAtLeast(0.0),
+        "basicSalary" to slip.basicSalary.coerceIn(0.0, 10_000_000.0),
+        "hra" to slip.hra.coerceIn(0.0, 10_000_000.0),
+        "conveyanceAllowance" to slip.conveyanceAllowance.coerceIn(0.0, 10_000_000.0),
+        "overtimePay" to slip.overtimePay.coerceIn(0.0, 10_000_000.0),
+        "bonus" to slip.bonus.coerceIn(0.0, 10_000_000.0),
+        "otherEarnings" to slip.otherEarnings.coerceIn(0.0, 10_000_000.0),
+        "pfDeduction" to slip.pfDeduction.coerceIn(0.0, 10_000_000.0),
+        "esiDeduction" to slip.esiDeduction.coerceIn(0.0, 10_000_000.0),
+        "ptrcDeduction" to slip.ptrcDeduction.coerceIn(0.0, 100_000.0),
+        "advanceDeduction" to slip.advanceDeduction.coerceIn(0.0, 10_000_000.0),
+        "otherDeductions" to slip.otherDeductions.coerceIn(0.0, 10_000_000.0),
+        "grossEarnings" to slip.grossEarnings.coerceIn(0.0, 50_000_000.0),
+        "totalDeductions" to slip.totalDeductions.coerceIn(0.0, 50_000_000.0),
+        "netPay" to slip.netPay,
+        "paymentStatus" to status,
+        "paymentMode" to slip.paymentMode.trim().take(30),
+        "paymentDate" to slip.paymentDate.trim().take(20),
+        "remarks" to slip.remarks.trim().take(300),
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    suspend fun updateSalarySlipStatus(userId: String, slipId: String, newStatus: PaymentStatus): Result<Unit> {
+        val docPath = "users/$userId/salary_slips/$slipId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(slipId.isNotBlank()) { "Slip ID is required." }
+            db.collection("users").document(uid)
+                .collection("salary_slips").document(slipId)
+                .update(
+                    mapOf(
+                        "paymentStatus" to newStatus.name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSalarySlip(userId: String, slipId: String): Result<Unit> {
+        val docPath = "users/$userId/salary_slips/$slipId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(slipId.isNotBlank()) { "Slip ID is required." }
+            db.collection("users").document(uid)
+                .collection("salary_slips").document(slipId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    private fun logIfActiveFirestoreError(
+        error: Throwable,
+        operationType: OperationType,
+        path: String,
+        expectedUid: String
+    ) {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) return
+        val exceptionToLog = firestoreError ?: (error as? Exception)
+        if (exceptionToLog != null && auth.currentUser?.uid == expectedUid) {
+            handleFirestoreError(exceptionToLog, operationType, path)
+        }
+    }
+
+    companion object {
+        const val LEGACY_PROFILE_DOC_ID = "business"
+    }
+}
