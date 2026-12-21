@@ -26,7 +26,6 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -50,21 +49,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.DeductionConfig
 import com.example.data.model.Employee
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.ui.components.DatePickerField
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SteelEmerald
 import com.example.ui.viewmodel.PdfAction
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.roundToLong
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +75,7 @@ import kotlin.math.roundToLong
 fun SalarySlipGeneratorScreen(
     employees: List<Employee>,
     preselectedEmployeeId: String?,
+    deductionConfigs: List<DeductionConfig> = emptyList(),
     isSaving: Boolean,
     onBack: () -> Unit,
     onAddEmployeeFirst: () -> Unit,
@@ -83,30 +87,80 @@ fun SalarySlipGeneratorScreen(
             employees.firstOrNull { it.id == preselectedEmployeeId } ?: employees.firstOrNull()
         )
     }
+    var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
     var employeeMenuExpanded by remember { mutableStateOf(false) }
     var monthMenuExpanded by remember { mutableStateOf(false) }
-
     var selectedMonthPair by remember { mutableStateOf(monthOptions.first()) }
-    var totalWorkingDays by remember { mutableStateOf("30") }
-    var daysPresent by remember { mutableStateOf("30") }
-    var autoProRata by remember { mutableStateOf(true) }
-    var overtimeHours by remember { mutableStateOf("0") }
 
-    var baseBasic by remember(selectedEmployee) {
-        mutableStateOf(selectedEmployee?.baseMonthlySalary?.takeIf { it > 0 }?.roundToLong()?.toString().orEmpty())
+    // Attendance & Overtime — strictly TWO boxes + OT Hours / OT Days flip switch (OT Hours default).
+    var daysPresent by remember { mutableStateOf("26") }
+    var otInput by remember { mutableStateOf("0") }
+    var useOtDays by remember { mutableStateOf(false) } // false = OT Hours (default), true = OT Days
+
+    val activeConfig = remember(selectedEmployee?.firmId, sheetType, deductionConfigs) {
+        val firmId = selectedEmployee?.firmId.orEmpty()
+        deductionConfigs.firstOrNull {
+            it.firmId == firmId && it.sheetTypeEnum == sheetType
+        } ?: DeductionConfig.defaultFor(firmId, sheetType)
     }
-    var baseHra by remember(selectedEmployee) {
-        mutableStateOf(selectedEmployee?.hraAmount?.takeIf { it > 0 }?.roundToLong()?.toString().orEmpty())
+    val hoursPerDay = activeConfig.hoursPerDay.takeIf { it > 0.0 } ?: 8.0
+
+    // Resolve rates accurately from the employee profile (with safe cross-sheet / monthly fallback)
+    val resolvedDailyRate = remember(selectedEmployee, sheetType) {
+        val emp = selectedEmployee ?: return@remember 0.0
+        val primary = emp.dailyRateFor(sheetType)
+        val other = emp.dailyRateFor(
+            if (sheetType == SalarySheetType.ACTUAL) SalarySheetType.COMPLIANCE else SalarySheetType.ACTUAL
+        )
+        when {
+            primary > 0.0 -> primary
+            other > 0.0 -> other
+            emp.baseMonthlySalary > 0.0 -> emp.baseMonthlySalary / 26.0
+            else -> 0.0
+        }
     }
-    var conveyance by remember(selectedEmployee) {
-        mutableStateOf(selectedEmployee?.otherAllowance?.takeIf { it > 0 }?.roundToLong()?.toString().orEmpty())
+    val resolvedOtHourlyRate = remember(selectedEmployee, sheetType, resolvedDailyRate, hoursPerDay) {
+        val emp = selectedEmployee ?: return@remember 0.0
+        val primary = emp.otHourlyRateFor(sheetType)
+        val other = emp.otHourlyRateFor(
+            if (sheetType == SalarySheetType.ACTUAL) SalarySheetType.COMPLIANCE else SalarySheetType.ACTUAL
+        )
+        when {
+            primary > 0.0 -> primary
+            other > 0.0 -> other
+            resolvedDailyRate > 0.0 -> (resolvedDailyRate / hoursPerDay) * (activeConfig.otMultiplier.takeIf { it > 0.0 } ?: 1.0)
+            else -> 0.0
+        }
     }
-    var overtimePay by remember { mutableStateOf("") }
+
+    // Editable rate overrides (pre-populated automatically from employee profile!)
+    var dailyRateText by remember(selectedEmployee?.id, sheetType, resolvedDailyRate) {
+        mutableStateOf(
+            resolvedDailyRate.takeIf { it > 0.0 }?.let { formatCompactDecimal(it) }.orEmpty()
+        )
+    }
+    var otHourlyRateText by remember(selectedEmployee?.id, sheetType, resolvedOtHourlyRate) {
+        mutableStateOf(
+            resolvedOtHourlyRate.takeIf { it > 0.0 }?.let { formatCompactDecimal(it) }.orEmpty()
+        )
+    }
+
+    var hraText by remember(selectedEmployee?.id) {
+        mutableStateOf(selectedEmployee?.hraAmount?.takeIf { it > 0.0 }?.roundToLong()?.toString().orEmpty())
+    }
+    var conveyanceText by remember(selectedEmployee?.id) {
+        mutableStateOf(selectedEmployee?.otherAllowance?.takeIf { it > 0.0 }?.roundToLong()?.toString().orEmpty())
+    }
     var bonus by remember { mutableStateOf("") }
     var otherEarnings by remember { mutableStateOf("") }
 
-    var pfDeduction by remember { mutableStateOf("") }
-    var esiDeduction by remember { mutableStateOf("") }
+    // Manual override toggles for Basic / OT Pay (null = auto-calculate live)
+    var basicOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
+    var otPayOverride by remember(selectedEmployee?.id, sheetType) { mutableStateOf<String?>(null) }
+
+    var pfDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
+    var esiDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
+    var ptrcDeduction by remember(selectedEmployee?.id, sheetType) { mutableStateOf("") }
     var advanceDeduction by remember { mutableStateOf("") }
     var otherDeductions by remember { mutableStateOf("") }
 
@@ -116,24 +170,75 @@ fun SalarySlipGeneratorScreen(
     var remarks by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val wDays = (totalWorkingDays.toDoubleOrNull() ?: 30.0).coerceIn(1.0, 31.0)
-    val pDays = (daysPresent.toDoubleOrNull() ?: wDays).coerceIn(0.0, 31.0)
-    val proRataFactor = if (autoProRata) (pDays / wDays).coerceIn(0.0, 1.5) else 1.0
+    val pDays = (daysPresent.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 31.0)
+    val rawOtVal = (otInput.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val effectiveOtHours = if (useOtDays) rawOtVal * hoursPerDay else rawOtVal
+    val effectiveOtDays = if (useOtDays) rawOtVal else rawOtVal / hoursPerDay
 
-    val earnedBasic = (baseBasic.toDoubleOrNull() ?: 0.0) * proRataFactor
-    val earnedHra = (baseHra.toDoubleOrNull() ?: 0.0) * proRataFactor
-    val earnedConv = (conveyance.toDoubleOrNull() ?: 0.0) * proRataFactor
-    val otPayVal = overtimePay.toDoubleOrNull() ?: 0.0
+    val dailyRateVal = (dailyRateText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+    val otRatePerHourVal = (otHourlyRateText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
+
+    val autoEarnedBasic = pDays * dailyRateVal
+    val autoOtPay = effectiveOtHours * otRatePerHourVal
+
+    val earnedBasic = basicOverride?.toDoubleOrNull() ?: autoEarnedBasic
+    val otPayVal = otPayOverride?.toDoubleOrNull() ?: autoOtPay
+
+    val standardMonthDays = remember(selectedMonthPair.first) { daysInMonth(selectedMonthPair.first).toDouble() }
+    val empHasMonthlyHraOrConv = (hraText.toDoubleOrNull() ?: 0.0) > 0.0 || (conveyanceText.toDoubleOrNull() ?: 0.0) > 0.0
+    val proRataScale = if (empHasMonthlyHraOrConv && standardMonthDays > 0.0) {
+        (pDays / standardMonthDays).coerceIn(0.0, 1.5)
+    } else 1.0
+
+    val earnedHra = (hraText.toDoubleOrNull() ?: 0.0) * proRataScale
+    val earnedConv = (conveyanceText.toDoubleOrNull() ?: 0.0) * proRataScale
     val bonusVal = bonus.toDoubleOrNull() ?: 0.0
     val otherEarnVal = otherEarnings.toDoubleOrNull() ?: 0.0
     val grossEarnings = earnedBasic + earnedHra + earnedConv + otPayVal + bonusVal + otherEarnVal
 
     val pfVal = pfDeduction.toDoubleOrNull() ?: 0.0
     val esiVal = esiDeduction.toDoubleOrNull() ?: 0.0
+    val ptrcVal = ptrcDeduction.toDoubleOrNull() ?: 0.0
     val advVal = advanceDeduction.toDoubleOrNull() ?: 0.0
     val otherDedVal = otherDeductions.toDoubleOrNull() ?: 0.0
-    val totalDeductions = pfVal + esiVal + advVal + otherDedVal
+    val totalDeductions = pfVal + esiVal + ptrcVal + advVal + otherDedVal
     val netPay = grossEarnings - totalDeductions
+
+    // Helper: compute statutory defaults for Compliance sheet on tap
+    fun autoFillStatutory() {
+        val emp = selectedEmployee ?: return
+        val baseForPf = if (activeConfig.pfWageCap > 0.0) minOf(earnedBasic, activeConfig.pfWageCap) else earnedBasic
+        val pfPct = if (sheetType == SalarySheetType.COMPLIANCE && emp.compPfPctOverride >= 0.0) {
+            emp.compPfPctOverride
+        } else if (sheetType == SalarySheetType.ACTUAL && emp.actualPfPctOverride >= 0.0) {
+            emp.actualPfPctOverride
+        } else activeConfig.pfPercent
+        val pfAmt = if (activeConfig.pfEnabled && emp.pfApplicable) (baseForPf * pfPct / 100.0).roundToLong().toDouble() else 0.0
+
+        val esicPct = if (sheetType == SalarySheetType.COMPLIANCE && emp.compEsicPctOverride >= 0.0) {
+            emp.compEsicPctOverride
+        } else if (sheetType == SalarySheetType.ACTUAL && emp.actualEsicPctOverride >= 0.0) {
+            emp.actualEsicPctOverride
+        } else activeConfig.esicPercent
+        val esicCap = activeConfig.esicWageCap
+        val esiEligible = activeConfig.esicEnabled && emp.esicApplicable && (esicCap <= 0.0 || grossEarnings <= esicCap)
+        val esiAmt = if (esiEligible) Math.ceil(grossEarnings * esicPct / 100.0) else 0.0
+
+        val ptrcAmt = if (activeConfig.ptrcEnabled && emp.ptrcApplicable) {
+            val override = if (sheetType == SalarySheetType.COMPLIANCE) emp.compPtrcOverride else emp.actualPtrcOverride
+            when {
+                override >= 0.0 -> override
+                activeConfig.ptrcMode == "FIXED" -> activeConfig.ptrcFixedAmount
+                grossEarnings <= activeConfig.ptrcSlabLow -> 0.0
+                grossEarnings <= activeConfig.ptrcSlabMid -> activeConfig.ptrcSlabMidAmt
+                else -> activeConfig.ptrcSlabHighAmt
+            }
+        } else 0.0
+
+        pfDeduction = if (pfAmt > 0.0) pfAmt.roundToLong().toString() else ""
+        esiDeduction = if (esiAmt > 0.0) esiAmt.roundToLong().toString() else ""
+        ptrcDeduction = if (ptrcAmt > 0.0) ptrcAmt.roundToLong().toString() else ""
+    }
 
     fun buildSlip(): SalarySlip? {
         val emp = selectedEmployee
@@ -145,6 +250,7 @@ fun SalarySlipGeneratorScreen(
         return SalarySlip(
             firmId = emp.firmId,
             firmName = emp.firmName,
+            sheetType = sheetType.name,
             employeeId = emp.id,
             employeeName = emp.fullName,
             empCode = emp.empCode,
@@ -156,9 +262,11 @@ fun SalarySlipGeneratorScreen(
             bankSummary = PayrollFormatters.buildBankSummary(emp.bankName, emp.bankAccountNumber),
             monthYear = selectedMonthPair.first,
             periodLabel = selectedMonthPair.second,
-            totalWorkingDays = wDays,
+            totalWorkingDays = standardMonthDays,
             daysPresent = pDays,
-            overtimeHours = overtimeHours.toDoubleOrNull() ?: 0.0,
+            otDays = effectiveOtDays,
+            overtimeHours = effectiveOtHours,
+            dailyRateUsed = dailyRateVal,
             basicSalary = earnedBasic,
             hra = earnedHra,
             conveyanceAllowance = earnedConv,
@@ -167,6 +275,7 @@ fun SalarySlipGeneratorScreen(
             otherEarnings = otherEarnVal,
             pfDeduction = pfVal,
             esiDeduction = esiVal,
+            ptrcDeduction = ptrcVal,
             advanceDeduction = advVal,
             otherDeductions = otherDedVal,
             grossEarnings = grossEarnings,
@@ -229,12 +338,12 @@ fun SalarySlipGeneratorScreen(
                 .padding(innerPadding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Live Net Pay Preview Card
+            // Live Net Pay Preview Card (compact)
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -242,29 +351,42 @@ fun SalarySlipGeneratorScreen(
                         .background(
                             Brush.linearGradient(listOf(SteelEmerald, Color(0xFF115E59)))
                         )
-                        .padding(18.dp)
+                        .padding(16.dp)
                 ) {
                     Column {
-                        Text(
-                            text = "LIVE NET PAYABLE",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFCCFBF1),
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "LIVE NET PAYABLE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFCCFBF1),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = sheetType.shortLabel.uppercase(Locale.US),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = Color(0xFFFDE68A),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = PayrollFormatters.formatInr(netPay),
-                            style = MaterialTheme.typography.displaySmall.copy(fontFamily = JetBrainsMono),
+                            style = MaterialTheme.typography.headlineLarge.copy(fontFamily = JetBrainsMono),
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = PayrollFormatters.amountInWordsIndian(netPay),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.9f)
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -275,7 +397,7 @@ fun SalarySlipGeneratorScreen(
                                 color = Color(0xFFCCFBF1)
                             )
                             Text(
-                                text = "Deductions: ${PayrollFormatters.formatInr(totalDeductions)}",
+                                text = "Ded: ${PayrollFormatters.formatInr(totalDeductions)}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                                 color = Color(0xFFFDE68A)
                             )
@@ -284,7 +406,7 @@ fun SalarySlipGeneratorScreen(
                 }
             }
 
-            // Employee & Payroll Month Selector
+            // Employee, Month & Sheet Type
             GeneratorCard("Employee & Period") {
                 Box {
                     OutlinedTextField(
@@ -323,109 +445,225 @@ fun SalarySlipGeneratorScreen(
                     }
                 }
 
-                Box {
-                    OutlinedTextField(
-                        value = selectedMonthPair.second,
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Payroll Month") },
-                        trailingIcon = {
-                            IconButton(onClick = { monthMenuExpanded = true }) {
-                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick month")
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { monthMenuExpanded = true }
-                    )
-                    DropdownMenu(
-                        expanded = monthMenuExpanded,
-                        onDismissRequest = { monthMenuExpanded = false }
+                // Auto-loaded profile rate summary pill
+                if (selectedEmployee != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        monthOptions.forEach { option ->
-                            DropdownMenuItem(
-                                text = { Text(option.second) },
-                                onClick = {
-                                    selectedMonthPair = option
-                                    monthMenuExpanded = false
+                        Text(
+                            text = if (dailyRateVal > 0.0 || otRatePerHourVal > 0.0) {
+                                "Profile rates: ₹${formatCompactDecimal(dailyRateVal)}/day • OT ₹${formatCompactDecimal(otRatePerHourVal)}/hr"
+                            } else {
+                                "No daily/OT rate saved on profile yet — enter rates below."
+                            },
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            value = selectedMonthPair.second,
+                            onValueChange = {},
+                            readOnly = true,
+                            label = { Text("Month") },
+                            trailingIcon = {
+                                IconButton(onClick = { monthMenuExpanded = true }) {
+                                    Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick month")
                                 }
-                            )
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { monthMenuExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = monthMenuExpanded,
+                            onDismissRequest = { monthMenuExpanded = false }
+                        ) {
+                            monthOptions.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.second) },
+                                    onClick = {
+                                        selectedMonthPair = option
+                                        monthMenuExpanded = false
+                                    }
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Attendance & Pro-Rata
-            GeneratorCard("Attendance & Overtime") {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("Working Days", totalWorkingDays, { totalWorkingDays = it }, Modifier.weight(1f))
-                    NumberField("Days Present", daysPresent, { daysPresent = it }, Modifier.weight(1f))
-                    NumberField("OT Hours", overtimeHours, { overtimeHours = it }, Modifier.weight(1f))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Auto Pro-Rata Calculation",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Scales Basic, HRA & Allowance by days present / working days",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SalarySheetType.entries.forEach { type ->
+                        FilterChip(
+                            selected = sheetType == type,
+                            onClick = { sheetType = type },
+                            label = { Text(type.shortLabel, maxLines = 1) },
+                            modifier = Modifier.testTag("slip_sheet_type_${type.name.lowercase()}")
                         )
                     }
-                    Switch(checked = autoProRata, onCheckedChange = { autoProRata = it })
                 }
             }
 
-            // Earnings
-            GeneratorCard("Earnings (INR)") {
+            // Attendance & Overtime — EXACTLY TWO boxes + Flip Switch (OT Hours default)
+            GeneratorCard("Attendance & Overtime") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    NumberField(
+                        label = "Present Days",
+                        value = daysPresent,
+                        onValueChange = { daysPresent = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_present_days_input")
+                    )
+                    NumberField(
+                        label = if (useOtDays) "OT Days" else "OT Hours",
+                        value = otInput,
+                        onValueChange = { otInput = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_ot_input")
+                    )
+                    // Flip switch directly beside the Overtime box
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = if (useOtDays) "Days" else "Hrs",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Switch(
+                            checked = useOtDays,
+                            onCheckedChange = { switchToDays ->
+                                val current = otInput.toDoubleOrNull() ?: 0.0
+                                if (current > 0.0) {
+                                    val converted = if (switchToDays) {
+                                        current / hoursPerDay
+                                    } else {
+                                        current * hoursPerDay
+                                    }
+                                    otInput = formatCompactDecimal(converted)
+                                }
+                                useOtDays = switchToDays
+                                otPayOverride = null
+                            },
+                            modifier = Modifier.testTag("slip_ot_unit_switch")
+                        )
+                    }
+                }
+
+                val conversionSummary = if (effectiveOtHours > 0.0) {
+                    if (useOtDays) {
+                        "${formatCompactDecimal(rawOtVal)} OT days = ${formatCompactDecimal(effectiveOtHours)} hrs × ₹${formatCompactDecimal(otRatePerHourVal)}/hr = ${PayrollFormatters.formatInr(autoOtPay)}"
+                    } else {
+                        "${formatCompactDecimal(effectiveOtHours)} OT hrs (${formatCompactDecimal(effectiveOtDays)} days) × ₹${formatCompactDecimal(otRatePerHourVal)}/hr = ${PayrollFormatters.formatInr(autoOtPay)}"
+                    }
+                } else {
+                    "Switch to Days only when entering OT days (1 day = ${formatCompactDecimal(hoursPerDay)} hrs). Default is OT Hours."
+                }
+                Text(
+                    text = conversionSummary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = if (effectiveOtHours > 0.0) JetBrainsMono else MaterialTheme.typography.labelSmall.fontFamily),
+                    color = if (effectiveOtHours > 0.0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            // Rates & Auto-Calculated Earnings
+            GeneratorCard("Rates & Earnings (INR)") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberField(
-                        if (autoProRata) "Monthly Basic" else "Basic Salary",
-                        baseBasic,
-                        { baseBasic = it },
-                        Modifier.weight(1f).testTag("slip_basic_input")
+                        label = "Daily Rate (₹)",
+                        value = dailyRateText,
+                        onValueChange = {
+                            dailyRateText = it
+                            basicOverride = null
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_daily_rate_input")
                     )
                     NumberField(
-                        if (autoProRata) "Monthly HRA" else "HRA",
-                        baseHra,
-                        { baseHra = it },
-                        Modifier.weight(1f)
+                        label = "OT Rate / Hr (₹)",
+                        value = otHourlyRateText,
+                        onValueChange = {
+                            otHourlyRateText = it
+                            otPayOverride = null
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_ot_rate_input")
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("Conveyance / Site", conveyance, { conveyance = it }, Modifier.weight(1f))
-                    NumberField("Overtime Pay", overtimePay, { overtimePay = it }, Modifier.weight(1f))
+                    NumberField(
+                        label = "Basic Wage (Auto)",
+                        value = basicOverride ?: formatCompactDecimal(autoEarnedBasic),
+                        onValueChange = { basicOverride = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_basic_input")
+                    )
+                    NumberField(
+                        label = "OT Pay (Auto)",
+                        value = otPayOverride ?: formatCompactDecimal(autoOtPay),
+                        onValueChange = { otPayOverride = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("slip_ot_pay_input")
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("Bonus / Incentive", bonus, { bonus = it }, Modifier.weight(1f))
-                    NumberField("Other Earnings", otherEarnings, { otherEarnings = it }, Modifier.weight(1f))
-                }
-                if (autoProRata && proRataFactor != 1.0) {
-                    Text(
-                        text = "Pro-rated Basic earned: ${PayrollFormatters.formatInr(earnedBasic)} (${String.format("%.1f", proRataFactor * 100)}%)",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    NumberField("Bonus / Inc.", bonus, { bonus = it }, Modifier.weight(1f))
+                    NumberField("Other Earn.", otherEarnings, { otherEarnings = it }, Modifier.weight(1f))
                 }
             }
 
             // Deductions
             GeneratorCard("Deductions (INR)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Leave blank or tap auto-fill for PF / ESIC / PTRC.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { autoFillStatutory() },
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("slip_autofill_deductions_button")
+                    ) {
+                        Text("Auto PF/ESI", maxLines = 1)
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    NumberField("PF Deduction", pfDeduction, { pfDeduction = it }, Modifier.weight(1f))
-                    NumberField("ESI Deduction", esiDeduction, { esiDeduction = it }, Modifier.weight(1f))
+                    NumberField("PF", pfDeduction, { pfDeduction = it }, Modifier.weight(1f))
+                    NumberField("ESIC", esiDeduction, { esiDeduction = it }, Modifier.weight(1f))
+                    NumberField("PTRC", ptrcDeduction, { ptrcDeduction = it }, Modifier.weight(1f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberField("Advance Recovery", advanceDeduction, { advanceDeduction = it }, Modifier.weight(1f))
-                    NumberField("Other Deductions", otherDeductions, { otherDeductions = it }, Modifier.weight(1f))
+                    NumberField("Other Ded.", otherDeductions, { otherDeductions = it }, Modifier.weight(1f))
                 }
             }
 
@@ -479,7 +717,6 @@ fun SalarySlipGeneratorScreen(
                 }
             }
 
-            // Action Buttons: Save & Share PDF, Save & WhatsApp, or Save Only
             Button(
                 onClick = { buildSlip()?.let { onSaveAndExport(it, PdfAction.SHARE) } },
                 enabled = !isSaving,
@@ -537,6 +774,23 @@ fun SalarySlipGeneratorScreen(
     }
 }
 
+private fun formatCompactDecimal(value: Double): String {
+    if (value == 0.0) return "0"
+    return if (value % 1.0 == 0.0) value.roundToLong().toString()
+    else String.format(Locale.US, "%.2f", value).trimEnd('0').trimEnd('.')
+}
+
+private fun daysInMonth(monthYear: String): Int {
+    val parts = monthYear.split("-")
+    val year = parts.getOrNull(0)?.toIntOrNull() ?: return 30
+    val month = parts.getOrNull(1)?.toIntOrNull() ?: return 30
+    return Calendar.getInstance().apply {
+        set(Calendar.YEAR, year)
+        set(Calendar.MONTH, (month - 1).coerceIn(0, 11))
+        set(Calendar.DAY_OF_MONTH, 1)
+    }.getActualMaximum(Calendar.DAY_OF_MONTH)
+}
+
 @Composable
 private fun NumberField(
     label: String,
@@ -547,7 +801,7 @@ private fun NumberField(
     OutlinedTextField(
         value = value,
         onValueChange = { raw -> onValueChange(raw.filter { it.isDigit() || it == '.' }) },
-        label = { Text(label, maxLines = 1) },
+        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         shape = RoundedCornerShape(14.dp),
@@ -561,14 +815,14 @@ private fun GeneratorCard(
     content: @Composable () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = title,

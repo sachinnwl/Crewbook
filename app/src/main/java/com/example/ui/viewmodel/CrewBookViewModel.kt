@@ -18,8 +18,6 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.UiState
-import com.example.data.seed.UtilityRosterGroup
-import com.example.data.seed.UtilityVerifiedRoster
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
 import com.example.util.SalarySheetPdfGenerator
@@ -533,78 +531,6 @@ class CrewBookViewModel(
                 },
                 onFailure = { error ->
                     _events.emit(CrewBookEvent.ShowError(error.message ?: "ECR import failed"))
-                }
-            )
-        }
-    }
-
-    fun syncVerifiedUtilityRoster(
-        groupASite: String,
-        groupBSite: String,
-        groupCSite: String,
-        onComplete: () -> Unit
-    ) {
-        viewModelScope.launch {
-            val utilityFirm = firmsState.value.firstOrNull { it.id == DefaultFirms.UTILITY_ID }
-                ?: DefaultFirms.list.first()
-            _isSaving.value = true
-            val result = repository.syncVerifiedUtilityRoster(
-                userId = currentUserId,
-                utilityFirm = utilityFirm,
-                siteByGroup = mapOf(
-                    UtilityRosterGroup.ESIC_3636 to groupASite,
-                    UtilityRosterGroup.ESIC_3536 to groupBSite,
-                    UtilityRosterGroup.PF_ONLY to groupCSite
-                ),
-                existingEmployees = currentEmployees()
-            )
-            _isSaving.value = false
-            result.fold(
-                onSuccess = { stats ->
-                    val summary = buildList {
-                        if (stats.createdCount > 0) add("${stats.createdCount} added")
-                        if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
-                        if (stats.skippedCount > 0) add("${stats.skippedCount} already synced")
-                    }.joinToString(", ").ifEmpty { "All 45 already up to date" }
-                    _events.emit(CrewBookEvent.ShowMessage("Utility sync complete: $summary"))
-                    onComplete()
-                },
-                onFailure = { error ->
-                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Utility roster sync failed"))
-                }
-            )
-        }
-    }
-
-    fun syncVerifiedVedantRoster(
-        defaultSiteLocation: String,
-        includeLeftService: Boolean,
-        onComplete: () -> Unit
-    ) {
-        viewModelScope.launch {
-            val vedantFirm = firmsState.value.firstOrNull { it.id == DefaultFirms.VEDANT_ID }
-                ?: DefaultFirms.list.first { it.id == DefaultFirms.VEDANT_ID }
-            _isSaving.value = true
-            val result = repository.syncVerifiedVedantRoster(
-                userId = currentUserId,
-                vedantFirm = vedantFirm,
-                defaultSiteLocation = defaultSiteLocation,
-                includeLeftService = includeLeftService,
-                existingEmployees = currentEmployees()
-            )
-            _isSaving.value = false
-            result.fold(
-                onSuccess = { stats ->
-                    val summary = buildList {
-                        if (stats.createdCount > 0) add("${stats.createdCount} added")
-                        if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
-                        if (stats.skippedCount > 0) add("${stats.skippedCount} already synced")
-                    }.joinToString(", ").ifEmpty { "All already up to date" }
-                    _events.emit(CrewBookEvent.ShowMessage("Vedant sync complete: $summary"))
-                    onComplete()
-                },
-                onFailure = { error ->
-                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Vedant roster sync failed"))
                 }
             )
         }

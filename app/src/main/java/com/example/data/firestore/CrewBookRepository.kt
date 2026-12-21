@@ -13,10 +13,6 @@ import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
-import com.example.data.seed.UtilityRosterGroup
-import com.example.data.seed.UtilityVerifiedRoster
-import com.example.data.seed.VedantRosterGroup
-import com.example.data.seed.VedantVerifiedRoster
 import com.example.util.EcrParser
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
@@ -535,6 +531,21 @@ class CrewBookRepository(
                     if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
                         updates["esiNumber"] = entry.esiNumber.take(25)
                     }
+                    if (entry.dateOfBirth.isNotBlank() && match.dateOfBirth.isBlank()) {
+                        updates["dateOfBirth"] = entry.dateOfBirth.take(20)
+                    }
+                    if (entry.dateOfJoining.isNotBlank() && match.dateOfJoining.isBlank()) {
+                        updates["dateOfJoining"] = entry.dateOfJoining.take(20)
+                    }
+                    if (entry.gender.isNotBlank() && match.gender.isBlank()) {
+                        updates["gender"] = entry.gender.take(20)
+                    }
+                    if (entry.mobileNumber.isNotBlank() && match.mobileNumber.isBlank()) {
+                        updates["mobileNumber"] = entry.mobileNumber.take(20)
+                    }
+                    if (entry.ifscCode.isNotBlank() && match.ifscCode.isBlank()) {
+                        updates["ifscCode"] = entry.ifscCode.take(15)
+                    }
                     if (cleanSite.isNotBlank() && match.siteLocation.isBlank()) {
                         updates["siteLocation"] = cleanSite
                     }
@@ -568,10 +579,10 @@ class CrewBookRepository(
                         "department" to "",
                         "siteLocation" to cleanSite,
                         "employmentStatus" to EmploymentStatus.ACTIVE.name,
-                        "dateOfJoining" to "",
-                        "dateOfBirth" to "",
-                        "gender" to "",
-                        "mobileNumber" to "",
+                        "dateOfJoining" to entry.dateOfJoining.take(20),
+                        "dateOfBirth" to entry.dateOfBirth.take(20),
+                        "gender" to entry.gender.take(20),
+                        "mobileNumber" to entry.mobileNumber.take(20),
                         "emergencyContact" to "",
                         "aadhaarNumber" to "",
                         "panNumber" to "",
@@ -579,7 +590,7 @@ class CrewBookRepository(
                         "esiNumber" to entry.esiNumber.trim().take(25),
                         "bankName" to "",
                         "bankAccountNumber" to "",
-                        "ifscCode" to "",
+                        "ifscCode" to entry.ifscCode.take(15),
                         "address" to "",
                         "baseMonthlySalary" to basePay,
                         "hraAmount" to 0.0,
@@ -611,407 +622,6 @@ class CrewBookRepository(
                         uanNumber = entry.uanNumber,
                         esiNumber = entry.esiNumber
                     )
-                    if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
-                    if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
-                    byName[normName] = synthetic
-                    created++
-                }
-            }
-
-            operations.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { it(batch) }
-                batch.commit().await()
-            }
-
-            Result.success(EcrImportResult(created, updated, skipped))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun syncVerifiedUtilityRoster(
-        userId: String,
-        utilityFirm: BusinessProfile,
-        siteByGroup: Map<UtilityRosterGroup, String>,
-        existingEmployees: List<Employee>
-    ): Result<EcrImportResult> {
-        val path = "users/$userId/employees"
-        return try {
-            val uid = requireMatchingUid(userId)
-            val empCol = db.collection("users").document(uid).collection("employees")
-
-            // Match strictly within Utility Engineering Services first, then check legacy unassigned
-            val firmEmployees = existingEmployees.filter {
-                it.firmId == utilityFirm.id ||
-                    (it.firmId.isBlank() && it.firmName.equals(utilityFirm.companyName, ignoreCase = true))
-            }
-            val byId = existingEmployees.associateBy { it.id }.toMutableMap()
-            val byUan = firmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }.toMutableMap()
-            val byEsi = firmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }.toMutableMap()
-            val byName = firmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }.toMutableMap()
-
-            val prefix = utilityFirm.shortCode.trim().uppercase(Locale.US).ifEmpty { "UES" }
-            var nextNumber = (firmEmployees
-                .filter { it.empCode.startsWith(prefix, ignoreCase = true) }
-                .mapNotNull { it.empCode.filter { ch -> ch.isDigit() }.toIntOrNull() }
-                .maxOrNull() ?: 0) + 1
-
-            var created = 0
-            var updated = 0
-            var skipped = 0
-            val operations = mutableListOf<(WriteBatch) -> Unit>()
-
-            UtilityVerifiedRoster.entries.forEach { entry ->
-                val deterministicId = "ues_" + entry.stableKey
-                    .replace(Regex("[^a-zA-Z0-9]"), "")
-                    .lowercase(Locale.US)
-                    .take(64)
-                val targetSite = siteByGroup[entry.group].orEmpty().trim().take(120)
-                val normName = EcrParser.normalizeName(entry.fullName)
-
-                val match = byId[deterministicId]
-                    ?: (if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] else null)
-                    ?: (if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] else null)
-                    ?: byName[normName]
-
-                if (match != null) {
-                    val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
-                    if (entry.uanNumber.isNotBlank() && match.uanNumber != entry.uanNumber) {
-                        updates["uanNumber"] = entry.uanNumber
-                        updates["pfApplicable"] = true
-                    }
-                    if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
-                        updates["esiNumber"] = entry.esiNumber
-                        updates["esicApplicable"] = true
-                    }
-                    if (targetSite.isNotBlank() && match.siteLocation.isBlank()) {
-                        updates["siteLocation"] = targetSite
-                    }
-                    if (entry.department.isNotBlank() && match.department.isBlank()) {
-                        updates["department"] = entry.department.take(80)
-                    }
-                    if (entry.designation.isNotBlank() && match.designation.isBlank()) {
-                        updates["designation"] = entry.designation.take(80)
-                    }
-                    if (entry.dateOfJoining.isNotBlank() && (
-                            match.dateOfJoining.isBlank() ||
-                                (entry.legacySiteDoj.isNotBlank() && match.dateOfJoining == entry.legacySiteDoj)
-                            )
-                    ) {
-                        updates["dateOfJoining"] = entry.dateOfJoining.take(20)
-                    }
-                    if (entry.dateOfBirth.isNotBlank() && (
-                            match.dateOfBirth.isBlank() ||
-                                (entry.legacyDob.isNotBlank() && match.dateOfBirth == entry.legacyDob)
-                            )
-                    ) {
-                        updates["dateOfBirth"] = entry.dateOfBirth.take(20)
-                    }
-                    if (entry.gender.isNotBlank() && match.gender.isBlank()) {
-                        updates["gender"] = entry.gender.take(20)
-                    }
-                    if (entry.mobileNumber.isNotBlank() && match.mobileNumber.isBlank()) {
-                        updates["mobileNumber"] = entry.mobileNumber.take(20)
-                    }
-                    if (entry.ifscCode.isNotBlank() && match.ifscCode.isBlank()) {
-                        updates["ifscCode"] = entry.ifscCode.take(15)
-                    }
-                    if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
-                        updates["actualDailyRate"] = entry.dailyRate
-                    }
-                    if (entry.dailyRate > 0.0 && match.complianceDailyRate == 0.0) {
-                        updates["complianceDailyRate"] = entry.dailyRate
-                    }
-                    if (entry.otHourlyRate > 0.0 && match.actualOtHourlyRate == 0.0) {
-                        updates["actualOtHourlyRate"] = entry.otHourlyRate
-                    }
-                    if (entry.otHourlyRate > 0.0 && match.complianceOtHourlyRate == 0.0) {
-                        updates["complianceOtHourlyRate"] = entry.otHourlyRate
-                    }
-                    if (entry.fullName == "GOVIND CHOUDHARI" && match.employmentStatus == EmploymentStatus.ON_LEAVE.name) {
-                        updates["employmentStatus"] = EmploymentStatus.ACTIVE.name
-                    }
-                    if (entry.status == EmploymentStatus.INACTIVE && match.employmentStatus == EmploymentStatus.ON_LEAVE.name) {
-                        updates["employmentStatus"] = EmploymentStatus.INACTIVE.name
-                    }
-                    if (match.firmId.isBlank()) {
-                        updates["firmId"] = utilityFirm.id.take(128)
-                        updates["firmName"] = utilityFirm.companyName.take(120)
-                    }
-                    if (match.notes.isBlank() && entry.notes.isNotBlank()) {
-                        updates["notes"] = entry.notes.take(500)
-                    } else if (entry.legacySiteDoj.isNotBlank() && !match.notes.contains("Birlanu site DOJ")) {
-                        updates["notes"] = "${match.notes} • Birlanu site DOJ: ${entry.legacySiteDoj}".take(500)
-                    }
-                    if (updates.size > 1) {
-                        val docRef = empCol.document(match.id)
-                        operations.add { batch -> batch.update(docRef, updates) }
-                        updated++
-                    } else {
-                        skipped++
-                    }
-                } else {
-                    val empCode = "%s-%03d".format(Locale.US, prefix, nextNumber++)
-                    val docRef = empCol.document(deterministicId)
-                    val noteText = listOf(
-                        "Synced from Utility Nov 2026 PF/ESIC & Rate CSV",
-                        entry.notes
-                    ).filter { it.isNotBlank() }.joinToString(" • ").take(500)
-
-                    val payload = mapOf(
-                        "userId" to uid,
-                        "firmId" to utilityFirm.id.take(128),
-                        "firmName" to utilityFirm.companyName.take(120),
-                        "empCode" to empCode,
-                        "fullName" to entry.fullName.take(100),
-                        "designation" to entry.designation.take(80),
-                        "department" to entry.department.take(80),
-                        "siteLocation" to targetSite,
-                        "employmentStatus" to entry.status.name,
-                        "dateOfJoining" to entry.dateOfJoining.take(20),
-                        "dateOfBirth" to entry.dateOfBirth.take(20),
-                        "gender" to entry.gender.take(20),
-                        "mobileNumber" to entry.mobileNumber.take(20),
-                        "emergencyContact" to "",
-                        "aadhaarNumber" to "",
-                        "panNumber" to "",
-                        "uanNumber" to entry.uanNumber,
-                        "esiNumber" to entry.esiNumber,
-                        "bankName" to "",
-                        "bankAccountNumber" to "",
-                        "ifscCode" to entry.ifscCode.take(15),
-                        "address" to "",
-                        "baseMonthlySalary" to 0.0,
-                        "hraAmount" to 0.0,
-                        "otherAllowance" to 0.0,
-                        "actualDailyRate" to entry.dailyRate,
-                        "actualOtHourlyRate" to entry.otHourlyRate,
-                        "complianceDailyRate" to entry.dailyRate,
-                        "complianceOtHourlyRate" to entry.otHourlyRate,
-                        "pfApplicable" to entry.pfApplicable,
-                        "esicApplicable" to entry.esicApplicable,
-                        "ptrcApplicable" to true,
-                        "actualPfPctOverride" to -1.0,
-                        "actualEsicPctOverride" to -1.0,
-                        "actualPtrcOverride" to -1.0,
-                        "compPfPctOverride" to -1.0,
-                        "compEsicPctOverride" to -1.0,
-                        "compPtrcOverride" to -1.0,
-                        "photoBase64" to "",
-                        "notes" to noteText,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    operations.add { batch -> batch.set(docRef, payload) }
-                    val synthetic = Employee(
-                        id = deterministicId,
-                        firmId = utilityFirm.id,
-                        siteLocation = targetSite,
-                        fullName = entry.fullName,
-                        uanNumber = entry.uanNumber,
-                        esiNumber = entry.esiNumber
-                    )
-                    byId[deterministicId] = synthetic
-                    if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
-                    if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
-                    byName[normName] = synthetic
-                    created++
-                }
-            }
-
-            operations.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { it(batch) }
-                batch.commit().await()
-            }
-
-            Result.success(EcrImportResult(created, updated, skipped))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun syncVerifiedVedantRoster(
-        userId: String,
-        vedantFirm: BusinessProfile,
-        defaultSiteLocation: String,
-        includeLeftService: Boolean,
-        existingEmployees: List<Employee>
-    ): Result<EcrImportResult> {
-        val path = "users/$userId/employees"
-        return try {
-            val uid = requireMatchingUid(userId)
-            val empCol = db.collection("users").document(uid).collection("employees")
-            val cleanSite = defaultSiteLocation.trim().take(120)
-
-            // Strictly scoped to Vedant so shared ESIC IPs with Utility stay separated per firm
-            val firmEmployees = existingEmployees.filter {
-                it.firmId == vedantFirm.id ||
-                    (it.firmId.isBlank() && it.firmName.equals(vedantFirm.companyName, ignoreCase = true))
-            }
-            val byId = existingEmployees.associateBy { it.id }.toMutableMap()
-            val byUan = firmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }.toMutableMap()
-            val byEsi = firmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }.toMutableMap()
-            val byName = firmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }.toMutableMap()
-
-            val prefix = vedantFirm.shortCode.trim().uppercase(Locale.US).ifEmpty { "VES" }
-            var nextNumber = (firmEmployees
-                .filter { it.empCode.startsWith(prefix, ignoreCase = true) }
-                .mapNotNull { it.empCode.filter { ch -> ch.isDigit() }.toIntOrNull() }
-                .maxOrNull() ?: 0) + 1
-
-            var created = 0
-            var updated = 0
-            var skipped = 0
-            val operations = mutableListOf<(WriteBatch) -> Unit>()
-
-            val targets = if (includeLeftService) {
-                VedantVerifiedRoster.entries
-            } else {
-                VedantVerifiedRoster.entries.filter { it.group == VedantRosterGroup.ACTIVE_PF_ESIC }
-            }
-
-            targets.forEach { entry ->
-                val deterministicId = "ves_" + entry.stableKey
-                    .replace(Regex("[^a-zA-Z0-9]"), "")
-                    .lowercase(Locale.US)
-                    .take(64)
-                val normName = EcrParser.normalizeName(entry.fullName)
-
-                val match = byId[deterministicId]
-                    ?: (if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] else null)
-                    ?: (if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] else null)
-                    ?: byName[normName]
-
-                if (match != null) {
-                    val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
-                    if (entry.uanNumber.isNotBlank() && match.uanNumber != entry.uanNumber) {
-                        updates["uanNumber"] = entry.uanNumber
-                        updates["pfApplicable"] = true
-                    }
-                    if (entry.esiNumber.isNotBlank() && match.esiNumber != entry.esiNumber) {
-                        updates["esiNumber"] = entry.esiNumber
-                        updates["esicApplicable"] = true
-                    }
-                    if (cleanSite.isNotBlank() && match.siteLocation.isBlank()) {
-                        updates["siteLocation"] = cleanSite
-                    }
-                    if (entry.department.isNotBlank() && match.department.isBlank()) {
-                        updates["department"] = entry.department.take(80)
-                    }
-                    if (entry.dateOfJoining.isNotBlank() && match.dateOfJoining.isBlank()) {
-                        updates["dateOfJoining"] = entry.dateOfJoining.take(20)
-                    }
-                    if (entry.dateOfBirth.isNotBlank() && match.dateOfBirth.isBlank()) {
-                        updates["dateOfBirth"] = entry.dateOfBirth.take(20)
-                    }
-                    if (entry.gender.isNotBlank() && match.gender.isBlank()) {
-                        updates["gender"] = entry.gender.take(20)
-                    }
-                    if (entry.mobileNumber.isNotBlank() && match.mobileNumber.isBlank()) {
-                        updates["mobileNumber"] = entry.mobileNumber.take(20)
-                    }
-                    if (entry.ifscCode.isNotBlank() && match.ifscCode.isBlank()) {
-                        updates["ifscCode"] = entry.ifscCode.take(15)
-                    }
-                    if (entry.dailyRate > 0.0 && match.actualDailyRate == 0.0) {
-                        updates["actualDailyRate"] = entry.dailyRate
-                    }
-                    if (entry.dailyRate > 0.0 && match.complianceDailyRate == 0.0) {
-                        updates["complianceDailyRate"] = entry.dailyRate
-                    }
-                    if (entry.otHourlyRate > 0.0 && match.actualOtHourlyRate == 0.0) {
-                        updates["actualOtHourlyRate"] = entry.otHourlyRate
-                    }
-                    if (entry.otHourlyRate > 0.0 && match.complianceOtHourlyRate == 0.0) {
-                        updates["complianceOtHourlyRate"] = entry.otHourlyRate
-                    }
-                    if (match.firmId.isBlank()) {
-                        updates["firmId"] = vedantFirm.id.take(128)
-                        updates["firmName"] = vedantFirm.companyName.take(120)
-                    }
-                    if (match.notes.isBlank() && entry.notes.isNotBlank()) {
-                        updates["notes"] = entry.notes.take(500)
-                    } else if (entry.ifscCode == "MHAB0000187" && !match.notes.contains("MHAB0000187")) {
-                        updates["notes"] = "${match.notes} • Verify IFSC: MHAB0000187 (likely MAHB0000187)".take(500)
-                    }
-                    if (updates.size > 1) {
-                        val docRef = empCol.document(match.id)
-                        operations.add { batch -> batch.update(docRef, updates) }
-                        updated++
-                    } else {
-                        skipped++
-                    }
-                } else {
-                    val empCode = "%s-%03d".format(Locale.US, prefix, nextNumber++)
-                    val docRef = empCol.document(deterministicId)
-                    val noteText = listOf(
-                        "Synced from Vedant Nov 2026 PF/ESIC & Rate Sheet",
-                        if (entry.otDayRate > 0.0) "OT Day Rate: ₹${entry.otDayRate}" else "",
-                        entry.notes
-                    ).filter { it.isNotBlank() }.joinToString(" • ").take(500)
-
-                    val payload = mapOf(
-                        "userId" to uid,
-                        "firmId" to vedantFirm.id.take(128),
-                        "firmName" to vedantFirm.companyName.take(120),
-                        "empCode" to empCode,
-                        "fullName" to entry.fullName.take(100),
-                        "designation" to "",
-                        "department" to entry.department.take(80),
-                        "siteLocation" to cleanSite,
-                        "employmentStatus" to entry.status.name,
-                        "dateOfJoining" to entry.dateOfJoining.take(20),
-                        "dateOfBirth" to entry.dateOfBirth.take(20),
-                        "gender" to entry.gender.take(20),
-                        "mobileNumber" to entry.mobileNumber.take(20),
-                        "emergencyContact" to "",
-                        "aadhaarNumber" to "",
-                        "panNumber" to "",
-                        "uanNumber" to entry.uanNumber,
-                        "esiNumber" to entry.esiNumber,
-                        "bankName" to "",
-                        "bankAccountNumber" to "",
-                        "ifscCode" to entry.ifscCode.take(15),
-                        "address" to "",
-                        "baseMonthlySalary" to 0.0,
-                        "hraAmount" to 0.0,
-                        "otherAllowance" to 0.0,
-                        "actualDailyRate" to entry.dailyRate,
-                        "actualOtHourlyRate" to entry.otHourlyRate,
-                        "complianceDailyRate" to entry.dailyRate,
-                        "complianceOtHourlyRate" to entry.otHourlyRate,
-                        "pfApplicable" to entry.pfApplicable,
-                        "esicApplicable" to entry.esicApplicable,
-                        "ptrcApplicable" to true,
-                        "actualPfPctOverride" to -1.0,
-                        "actualEsicPctOverride" to -1.0,
-                        "actualPtrcOverride" to -1.0,
-                        "compPfPctOverride" to -1.0,
-                        "compEsicPctOverride" to -1.0,
-                        "compPtrcOverride" to -1.0,
-                        "photoBase64" to "",
-                        "notes" to noteText,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                    operations.add { batch -> batch.set(docRef, payload) }
-                    val synthetic = Employee(
-                        id = deterministicId,
-                        firmId = vedantFirm.id,
-                        siteLocation = cleanSite,
-                        fullName = entry.fullName,
-                        uanNumber = entry.uanNumber,
-                        esiNumber = entry.esiNumber
-                    )
-                    byId[deterministicId] = synthetic
                     if (entry.uanNumber.isNotBlank()) byUan[entry.uanNumber] = synthetic
                     if (entry.esiNumber.isNotBlank()) byEsi[entry.esiNumber] = synthetic
                     byName[normName] = synthetic

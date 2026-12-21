@@ -36,6 +36,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -62,6 +65,7 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmployeeAvatar
+import com.example.util.ParsedEcrEntry
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
 
@@ -71,15 +75,24 @@ fun EmployeeFormScreen(
     firms: List<BusinessProfile>,
     defaultFirmId: String,
     existingEmployee: Employee?,
+    existingEmployees: List<Employee> = emptyList(),
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
     onSave: (Employee) -> Unit,
-    onDelete: (() -> Unit)? = null
+    onDelete: (() -> Unit)? = null,
+    onImportCsv: ((
+        targetFirm: BusinessProfile,
+        targetSiteLocation: String,
+        entries: List<ParsedEcrEntry>,
+        updateDuplicates: Boolean,
+        importGrossWagesAsBase: Boolean
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isEdit = existingEmployee != null
+    var addMode by remember { mutableStateOf(0) } // 0 = Single, 1 = Bulk CSV
 
     var selectedFirmId by remember(existingEmployee, defaultFirmId, firms) {
         mutableStateOf(
@@ -195,11 +208,51 @@ fun EmployeeFormScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            if (!isEdit && onImportCsv != null) {
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                ) {
+                    SegmentedButton(
+                        selected = addMode == 0,
+                        onClick = { addMode = 0 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                        modifier = Modifier.testTag("add_mode_single_tab")
+                    ) {
+                        Text("Single")
+                    }
+                    SegmentedButton(
+                        selected = addMode == 1,
+                        onClick = { addMode = 1 },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                        modifier = Modifier.testTag("add_mode_bulk_csv_tab")
+                    ) {
+                        Text("Bulk CSV")
+                    }
+                }
+            }
+
+            if (!isEdit && onImportCsv != null && addMode == 1) {
+                BulkCsvImporterContent(
+                    firms = firms,
+                    initialFirmId = defaultFirmId,
+                    existingEmployees = existingEmployees,
+                    isSaving = isSaving,
+                    modifier = Modifier.weight(1f),
+                    onImport = onImportCsv
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
             // Photo Picker Section
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -724,6 +777,8 @@ fun EmployeeFormScreen(
             }
 
             Spacer(modifier = Modifier.height(24.dp))
+                }
+            }
         }
     }
 

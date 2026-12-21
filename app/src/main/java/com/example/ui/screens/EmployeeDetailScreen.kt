@@ -45,6 +45,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -93,6 +96,7 @@ fun EmployeeDetailScreen(
     val scope = rememberCoroutineScope()
     var showFullAadhaar by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
+    var activeTab by remember { mutableStateOf(0) } // 0 = Overview, 1 = Pay & Bank, 2 = PF & Docs
 
     fun copyToClipboard(label: String, text: String) {
         if (text.isBlank()) return
@@ -155,64 +159,87 @@ fun EmployeeDetailScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Profile Hero Card
+            // Compact Profile Hero Card
             item {
                 Surface(
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        EmployeeAvatar(
-                            fullName = employee.fullName,
-                            photoBase64 = employee.photoBase64,
-                            size = 86.dp
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = employee.fullName,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = listOf(employee.designation, employee.department)
-                                .filter { it.isNotBlank() }
-                                .joinToString(" • ")
-                                .ifBlank { "Manpower & Maintenance Staff" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            EmploymentStatusPill(status = employee.statusEnum)
-                            if (employee.firmName.isNotBlank()) {
-                                FirmBadge(firmName = employee.firmName)
-                            }
-                            if (employee.empCode.isNotBlank()) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant,
-                                    shape = RoundedCornerShape(999.dp)
+                            EmployeeAvatar(
+                                fullName = employee.fullName,
+                                photoBase64 = employee.photoBase64,
+                                size = 60.dp
+                            )
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = employee.fullName,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = listOf(employee.designation, employee.siteLocation)
+                                        .filter { it.isNotBlank() }
+                                        .joinToString(" • ")
+                                        .ifBlank { "Manpower & Maintenance Staff" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = employee.empCode,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
+                                    EmploymentStatusPill(status = employee.statusEnum)
+                                    if (employee.firmName.isNotBlank()) {
+                                        FirmBadge(firmName = employee.firmName)
+                                    }
+                                    if (employee.empCode.isNotBlank()) {
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(999.dp)
+                                        ) {
+                                            Text(
+                                                text = employee.empCode,
+                                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(18.dp))
+                        // Compact Rate Strip (immediately answers owner's pay check)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            RateMiniChip(
+                                label = "ACTUAL",
+                                daily = employee.actualDailyRate,
+                                otHourly = employee.actualOtHourlyRate,
+                                modifier = Modifier.weight(1f)
+                            )
+                            RateMiniChip(
+                                label = "COMPLIANCE",
+                                daily = employee.complianceDailyRate,
+                                otHourly = employee.complianceOtHourlyRate,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -220,31 +247,29 @@ fun EmployeeDetailScreen(
                         ) {
                             Button(
                                 onClick = { showShareSheet = true },
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("detail_hero_share_button")
                             ) {
-                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Share Details", maxLines = 1)
+                                Text("Share", maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = onGenerateSlip,
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("detail_generate_slip_button")
                             ) {
-                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Salary Slip", maxLines = 1)
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(8.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -256,13 +281,13 @@ fun EmployeeDetailScreen(
                                         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${employee.mobileNumber}"))
                                         context.startActivity(intent)
                                     },
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
                                         .testTag("detail_call_button")
                                 ) {
-                                    Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Call", maxLines = 1)
                                 }
@@ -283,11 +308,11 @@ fun EmployeeDetailScreen(
                                             }
                                         }
                                     },
-                                    shape = RoundedCornerShape(14.dp),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("WhatsApp", maxLines = 1)
                                 }
@@ -316,13 +341,13 @@ fun EmployeeDetailScreen(
                                         )
                                     }
                                 },
-                                shape = RoundedCornerShape(14.dp),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("detail_idcard_button")
                             ) {
-                                Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Badge, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("ID Card", maxLines = 1)
                             }
@@ -331,273 +356,361 @@ fun EmployeeDetailScreen(
                 }
             }
 
-            // Personal & KYC Card
+            // Segmented Tabs: Overview | Pay & Bank | PF & Docs
             item {
-                DetailSectionCard(title = "Identity & Personal KYC") {
-                    MonoInfoRow(
-                        label = "AADHAAR NUMBER",
-                        value = if (showFullAadhaar) {
-                            PayrollFormatters.formatAadhaarGrouped(employee.aadhaarNumber)
-                        } else {
-                            PayrollFormatters.maskAadhaar(employee.aadhaarNumber)
-                        },
-                        trailingContent = {
-                            if (employee.aadhaarNumber.isNotBlank()) {
-                                Row {
-                                    IconButton(onClick = { showFullAadhaar = !showFullAadhaar }) {
-                                        Icon(
-                                            imageVector = if (showFullAadhaar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                            contentDescription = if (showFullAadhaar) "Mask Aadhaar" else "Show full Aadhaar",
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                val tabs = listOf("Overview", "Pay & Bank", "PF & Docs")
+                SingleChoiceSegmentedButtonRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("detail_tabs_row")
+                ) {
+                    tabs.forEachIndexed { index, label ->
+                        SegmentedButton(
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                            onClick = { activeTab = index },
+                            selected = activeTab == index,
+                            modifier = Modifier.testTag("detail_tab_$index")
+                        ) {
+                            Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+
+            when (activeTab) {
+                0 -> {
+                    item {
+                        DetailSectionCard(title = "Work & Personal") {
+                            MonoInfoRow(label = "SITE / LOCATION", value = employee.siteLocation)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(label = "DEPARTMENT", value = employee.department)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "MOBILE NUMBER",
+                                value = employee.mobileNumber,
+                                trailingContent = {
+                                    if (employee.mobileNumber.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("Mobile", employee.mobileNumber) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy mobile", modifier = Modifier.size(18.dp))
+                                        }
                                     }
-                                    IconButton(onClick = {
-                                        copyToClipboard("Aadhaar", employee.aadhaarNumber)
-                                    }) {
+                                }
+                            )
+                            if (employee.emergencyContact.isNotBlank()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(
+                                    label = "EMERGENCY CONTACT",
+                                    value = employee.emergencyContact,
+                                    trailingContent = {
+                                        IconButton(onClick = { copyToClipboard("Emergency Contact", employee.emergencyContact) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy emergency contact", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                )
+                            }
+                            if (employee.fatherOrSpouseName.isNotBlank()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "FATHER / SPOUSE", value = employee.fatherOrSpouseName)
+                            }
+                            if (employee.bloodGroup.isNotBlank()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "BLOOD GROUP", value = employee.bloodGroup)
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "DATE OF JOINING",
+                                value = PayrollFormatters.formatReadableDate(employee.dateOfJoining),
+                                trailingContent = {
+                                    if (employee.dateOfJoining.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("DOJ", employee.dateOfJoining) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOJ", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "DATE OF BIRTH",
+                                value = PayrollFormatters.formatReadableDate(employee.dateOfBirth),
+                                trailingContent = {
+                                    if (employee.dateOfBirth.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("DOB", employee.dateOfBirth) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOB", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                            if (employee.gender.isNotBlank()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "GENDER", value = employee.gender)
+                            }
+                            if (employee.address.isNotBlank()) {
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "ADDRESS", value = employee.address)
+                            }
+                        }
+                    }
+
+                    if (employee.notes.isNotBlank()) {
+                        item {
+                            DetailSectionCard(title = "Contractor Notes") {
+                                Text(
+                                    text = employee.notes,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                1 -> {
+                    item {
+                        DetailSectionCard(title = "Daily & OT Rates") {
+                            MonoInfoRow(
+                                label = "ACTUAL DAILY RATE",
+                                value = if (employee.actualDailyRate > 0.0) "${PayrollFormatters.formatInr(employee.actualDailyRate)} / day" else "Not set"
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "ACTUAL OT HOURLY RATE",
+                                value = if (employee.actualOtHourlyRate > 0.0) "${PayrollFormatters.formatInr(employee.actualOtHourlyRate)} / hr" else "Not set"
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "COMPLIANCE DAILY RATE",
+                                value = if (employee.complianceDailyRate > 0.0) "${PayrollFormatters.formatInr(employee.complianceDailyRate)} / day" else "Not set"
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "COMPLIANCE OT HOURLY RATE",
+                                value = if (employee.complianceOtHourlyRate > 0.0) "${PayrollFormatters.formatInr(employee.complianceOtHourlyRate)} / hr" else "Not set"
+                            )
+                        }
+                    }
+
+                    if (employee.totalPackageMonthly > 0.0) {
+                        item {
+                            DetailSectionCard(title = "Monthly Salary Template") {
+                                MonoInfoRow(label = "BASIC SALARY", value = PayrollFormatters.formatInr(employee.baseMonthlySalary))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "HRA", value = PayrollFormatters.formatInr(employee.hraAmount))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(label = "OTHER ALLOWANCE", value = PayrollFormatters.formatInr(employee.otherAllowance))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                MonoInfoRow(
+                                    label = "TOTAL MONTHLY PACKAGE",
+                                    value = PayrollFormatters.formatInr(employee.totalPackageMonthly)
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        DetailSectionCard(title = "Bank Details") {
+                            MonoInfoRow(label = "BANK NAME", value = employee.bankName)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "ACCOUNT NUMBER",
+                                value = employee.bankAccountNumber,
+                                trailingContent = {
+                                    if (employee.bankAccountNumber.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("Account Number", employee.bankAccountNumber) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy account number", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "IFSC CODE",
+                                value = employee.ifscCode,
+                                trailingContent = {
+                                    if (employee.ifscCode.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("IFSC", employee.ifscCode) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy IFSC", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    item {
+                        SectionHeader(
+                            title = "Salary Slip History (${slips.size})",
+                            actionLabel = "Generate",
+                            onActionClick = onGenerateSlip
+                        )
+                    }
+
+                    if (slips.isEmpty()) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.ReceiptLong,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = "No salary slips generated for ${employee.fullName} yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        items(slips, key = { it.id }) { slip ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onPreviewSlip(slip) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = slip.periodLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        PaymentStatusPill(status = slip.paymentStatusEnum)
+                                    }
+                                    Text(
+                                        text = PayrollFormatters.formatInr(slip.netPay),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    IconButton(onClick = { onShareSlip(slip) }) {
                                         Icon(
-                                            imageVector = Icons.Rounded.ContentCopy,
-                                            contentDescription = "Copy Aadhaar",
+                                            Icons.Rounded.Share,
+                                            contentDescription = "Share ${slip.periodLabel} slip PDF",
+                                            tint = MaterialTheme.colorScheme.secondary,
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
                             }
                         }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "PAN NUMBER",
-                        value = employee.panNumber,
-                        trailingContent = {
-                            if (employee.panNumber.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("PAN", employee.panNumber) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy PAN", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "MOBILE NUMBER",
-                        value = employee.mobileNumber,
-                        trailingContent = {
-                            if (employee.mobileNumber.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("Mobile", employee.mobileNumber) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy mobile", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    if (employee.emergencyContact.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(
-                            label = "EMERGENCY CONTACT",
-                            value = employee.emergencyContact,
-                            trailingContent = {
-                                IconButton(onClick = { copyToClipboard("Emergency Contact", employee.emergencyContact) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy emergency contact", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        )
-                    }
-                    if (employee.fatherOrSpouseName.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(label = "FATHER / SPOUSE", value = employee.fatherOrSpouseName)
-                    }
-                    if (employee.bloodGroup.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(label = "BLOOD GROUP", value = employee.bloodGroup)
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "DATE OF JOINING",
-                        value = PayrollFormatters.formatReadableDate(employee.dateOfJoining),
-                        trailingContent = {
-                            if (employee.dateOfJoining.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("DOJ", employee.dateOfJoining) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOJ", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "DATE OF BIRTH",
-                        value = PayrollFormatters.formatReadableDate(employee.dateOfBirth),
-                        trailingContent = {
-                            if (employee.dateOfBirth.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("DOB", employee.dateOfBirth) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOB", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    if (employee.gender.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(label = "GENDER", value = employee.gender)
-                    }
-                    if (employee.address.isNotBlank()) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        MonoInfoRow(label = "ADDRESS", value = employee.address)
                     }
                 }
-            }
 
-            // Work, Bank & Compliance Card
-            item {
-                DetailSectionCard(title = "Site, Bank & Statutory") {
-                    MonoInfoRow(label = "SITE / LOCATION", value = employee.siteLocation)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "BANK NAME", value = employee.bankName)
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "ACCOUNT NUMBER",
-                        value = employee.bankAccountNumber,
-                        trailingContent = {
-                            if (employee.bankAccountNumber.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("Account Number", employee.bankAccountNumber) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy account number", modifier = Modifier.size(18.dp))
+                2 -> {
+                    item {
+                        DetailSectionCard(title = "Statutory & PF / ESIC") {
+                            MonoInfoRow(
+                                label = "PF UAN NUMBER",
+                                value = employee.uanNumber,
+                                trailingContent = {
+                                    if (employee.uanNumber.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("UAN", employee.uanNumber) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy UAN", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
                                 }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "IFSC CODE",
-                        value = employee.ifscCode,
-                        trailingContent = {
-                            if (employee.ifscCode.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("IFSC", employee.ifscCode) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy IFSC", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "PF UAN NUMBER",
-                        value = employee.uanNumber,
-                        trailingContent = {
-                            if (employee.uanNumber.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("UAN", employee.uanNumber) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy UAN", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "ESI IP NUMBER",
-                        value = employee.esiNumber,
-                        trailingContent = {
-                            if (employee.esiNumber.isNotBlank()) {
-                                IconButton(onClick = { copyToClipboard("ESIC IP", employee.esiNumber) }) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy ESIC IP", modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                    )
-                }
-            }
-
-            // Default Salary Template
-            item {
-                DetailSectionCard(title = "Monthly Salary Template") {
-                    MonoInfoRow(label = "BASIC SALARY", value = PayrollFormatters.formatInr(employee.baseMonthlySalary))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "HRA", value = PayrollFormatters.formatInr(employee.hraAmount))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(label = "OTHER ALLOWANCE", value = PayrollFormatters.formatInr(employee.otherAllowance))
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    MonoInfoRow(
-                        label = "TOTAL MONTHLY PACKAGE",
-                        value = PayrollFormatters.formatInr(employee.totalPackageMonthly)
-                    )
-                }
-            }
-
-            if (employee.notes.isNotBlank()) {
-                item {
-                    DetailSectionCard(title = "Contractor Notes") {
-                        Text(
-                            text = employee.notes,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            // Employee's Salary Slip History
-            item {
-                SectionHeader(
-                    title = "Salary Slip History (${slips.size})",
-                    actionLabel = "Generate",
-                    onActionClick = onGenerateSlip
-                )
-            }
-
-            if (slips.isEmpty()) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Rounded.ReceiptLong,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = "No salary slips generated for ${employee.fullName} yet.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "ESI IP NUMBER",
+                                value = employee.esiNumber,
+                                trailingContent = {
+                                    if (employee.esiNumber.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("ESIC IP", employee.esiNumber) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy ESIC IP", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "DEDUCTION FLAGS",
+                                value = listOfNotNull(
+                                    if (employee.pfApplicable) "PF ✓" else "PF Off",
+                                    if (employee.esicApplicable) "ESI ✓" else "ESI Off",
+                                    if (employee.ptrcApplicable) "PTRC ✓" else "PTRC Off"
+                                ).joinToString("  •  ")
                             )
                         }
                     }
-                }
-            } else {
-                items(slips, key = { it.id }) { slip ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onPreviewSlip(slip) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
+
+                    item {
+                        DetailSectionCard(title = "Identity KYC") {
+                            MonoInfoRow(
+                                label = "AADHAAR NUMBER",
+                                value = if (showFullAadhaar) {
+                                    PayrollFormatters.formatAadhaarGrouped(employee.aadhaarNumber)
+                                } else {
+                                    PayrollFormatters.maskAadhaar(employee.aadhaarNumber)
+                                },
+                                trailingContent = {
+                                    if (employee.aadhaarNumber.isNotBlank()) {
+                                        Row {
+                                            IconButton(onClick = { showFullAadhaar = !showFullAadhaar }) {
+                                                Icon(
+                                                    imageVector = if (showFullAadhaar) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                                    contentDescription = if (showFullAadhaar) "Mask Aadhaar" else "Show full Aadhaar",
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                copyToClipboard("Aadhaar", employee.aadhaarNumber)
+                                            }) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.ContentCopy,
+                                                    contentDescription = "Copy Aadhaar",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            MonoInfoRow(
+                                label = "PAN NUMBER",
+                                value = employee.panNumber,
+                                trailingContent = {
+                                    if (employee.panNumber.isNotBlank()) {
+                                        IconButton(onClick = { copyToClipboard("PAN", employee.panNumber) }) {
+                                            Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy PAN", modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    if (!employee.hasCompleteKyc) {
+                        item {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Text(
-                                    text = slip.periodLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                PaymentStatusPill(status = slip.paymentStatusEnum)
-                            }
-                            Text(
-                                text = PayrollFormatters.formatInr(slip.netPay),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(onClick = { onShareSlip(slip) }) {
-                                Icon(
-                                    Icons.Rounded.Share,
-                                    contentDescription = "Share ${slip.periodLabel} slip PDF",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(20.dp)
+                                    text = "Missing KYC: ${employee.missingKycItems.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                                 )
                             }
                         }
@@ -630,15 +743,48 @@ private fun DetailSectionCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             content()
+        }
+    }
+}
+
+@Composable
+private fun RateMiniChip(
+    label: String,
+    daily: Double,
+    otHourly: Double,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = modifier
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = if (daily > 0.0) {
+                    val otPart = if (otHourly > 0.0) " • OT ₹${PayrollFormatters.formatNumber(otHourly)}/h" else ""
+                    "₹${PayrollFormatters.formatNumber(daily)}/d$otPart"
+                } else {
+                    "Not set"
+                },
+                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
         }
     }
 }

@@ -1,13 +1,14 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5",
+  "versionCode": 7,
+  "versionName": "1.6",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "Reliable in-app updater fix (instant GitHub API check, Cancel button, visible auto-check status/errors), Owner Command Center (Quick Find, Pinned Contacts, Firm × Site Matrix, Alerts), All-Options Share Sheet (Text/PDF/Excel/CSV/ID Cards), and Salary Slips Bulk Mark Paid.",
+  "releaseNotes": "Salary slip rate auto-fill fix with 2-box Attendance/OT & Hours/Days flip switch (default Hours), unified Add Crew Single | Bulk CSV tabs, removed old PF/ESIC files & Home banner, and tighter collapsible/tabbed layouts.",
   "changes": [
-    "In-App Updater Fix: Instant GitHub API version check (bypasses CDN delay), cache-busted APK download, Cancel button during checks, visible auto-check status/errors, and minSdk-safe APK verification.",
-    "Smart Employee Sharing: Share single profile or selected roster via WhatsApp/Text, Copy, Branded PDF, Excel (.xlsx), CSV, or 2×3 ID Card PDF sheet — with Aadhaar/PAN/Bank masking & wage-rate toggles.",
-    "Owner Command Center: Live Synced/Offline badge, Home Quick Find search with Call button, Pinned Contacts row, Firm × Site Matrix, and Birthday/Anniversary/Flagged Note alerts.",
-    "Employee Details & Bulk Pay: Added Father/Spouse Name & Blood Group fields, Pin/Unpin shortcut, one-tap copy buttons, and multi-select Bulk Mark Paid on Salary Slips."
+    "Salary Slip Fix: Auto-loads Actual & Compliance Daily Rate and OT Hourly Rate from employee profile, with a live Auto PF/ESI button.",
+    "Simplified Attendance & OT: Replaced 3 boxes with just 2 inputs (Present Days & Overtime) plus a flip switch (OT Hours default ↔ OT Days) that auto-converts using hours/day.",
+    "Streamlined Add Crew: Single | Bulk CSV tabs let you add one worker or bulk import PF/ESIC CSV with preview checkboxes, filters, and duplicate matching.",
+    "Decluttered Home & More: Removed old uploaded PF/ESIC files, seed rosters, Home ECR sync banner, and duplicate Settings ECR card.",
+    "Tighter Organized Layouts: Collapsible Home panels, compact 2-line Crew rows, tabbed Employee Profile (Overview | Pay & Bank | PF & Docs), and compact table-style Salary Slips."
   ],
   "publishedAt": "2026-12-21"
 }

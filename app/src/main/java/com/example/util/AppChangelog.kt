@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "1.6",
+            versionCode = 7,
+            date = "21 Dec 2026",
+            changes = listOf(
+                "Salary Slip Fix: Auto-loads Actual & Compliance Daily Rate and OT Hourly Rate from employee profile, with a live Auto PF/ESI button.",
+                "Simplified Attendance & OT: Replaced 3 boxes with just 2 inputs (Present Days & Overtime) plus a flip switch (OT Hours default ↔ OT Days) that auto-converts using hours/day.",
+                "Streamlined Add Crew: Single | Bulk CSV tabs let you add one worker or bulk import PF/ESIC CSV with preview checkboxes, filters, and duplicate matching.",
+                "Decluttered Home & More: Removed old uploaded PF/ESIC files, seed rosters, Home ECR sync banner, and duplicate Settings ECR card.",
+                "Tighter Organized Layouts: Collapsible Home panels, compact 2-line Crew rows, tabbed Employee Profile (Overview | Pay & Bank | PF & Docs), and compact table-style Salary Slips."
+            )
+        ),
+        AppReleaseNote(
             versionName = "1.5",
             versionCode = 6,
             date = "21 Dec 2026",

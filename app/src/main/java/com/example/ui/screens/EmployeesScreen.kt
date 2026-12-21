@@ -294,10 +294,10 @@ fun EmployeesScreen(
                     EmptyStateView(
                         drawableRes = R.drawable.img_empty_crew,
                         title = "Build your crew directory",
-                        description = "Import your PF / ESIC ECR to add names & UANs in bulk, or add employees one by one.",
-                        actionLabel = "Import PF / ESIC ECR",
-                        onActionClick = onImportEcr,
-                        actionTestTag = "employees_empty_import_button"
+                        description = "Tap Add Crew to enter employees one by one or bulk import a PF / ESIC CSV.",
+                        actionLabel = "Add Crew",
+                        onActionClick = onAddEmployee,
+                        actionTestTag = "employees_empty_add_button"
                     )
                 } else if (filtered.isEmpty()) {
                     EmptyStateView(
@@ -508,26 +508,14 @@ fun EmployeesScreen(
                                 ) {
                                     Text("Rates", maxLines = 1)
                                 }
-                                TextButton(
-                                    onClick = onImportEcr,
-                                    contentPadding = PaddingValues(horizontal = 8.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.UploadFile,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("ECR", maxLines = 1)
-                                }
                             }
                         }
                     }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filtered, key = { it.id }) { employee ->
                             val isSelected = employee.id in selectedIds
@@ -629,10 +617,9 @@ private fun EmployeeListCard(
     }
 
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = containerColor,
         border = borderStroke,
-        tonalElevation = if (selectionMode && isSelected) 2.dp else 1.dp,
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(
@@ -641,162 +628,112 @@ private fun EmployeeListCard(
             )
             .testTag("employee_card_${employee.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selectionMode) {
-                    Checkbox(
-                        checked = isSelected,
-                        onCheckedChange = { onClick() },
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .testTag("select_checkbox_${employee.id}")
-                    )
-                }
-                EmployeeAvatar(
-                    fullName = employee.fullName,
-                    photoBase64 = employee.photoBase64,
-                    size = 52.dp
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (selectionMode) {
+                Checkbox(
+                    checked = isSelected,
+                    onCheckedChange = { onClick() },
+                    modifier = Modifier.testTag("select_checkbox_${employee.id}")
                 )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (employee.isPinned) {
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Pinned",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        Text(
-                            text = employee.fullName,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+            }
+            EmployeeAvatar(
+                fullName = employee.fullName,
+                photoBase64 = employee.photoBase64,
+                size = 40.dp
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // Line 1: Pin + Name + Code
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (employee.isPinned) {
+                        Icon(
+                            imageVector = Icons.Rounded.PushPin,
+                            contentDescription = "Pinned",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp)
                         )
-                        if (employee.empCode.isNotBlank()) {
-                            Text(
-                                text = employee.empCode,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    val roleOrUan = when {
-                        employee.designation.isNotBlank() -> employee.designation
-                        employee.uanNumber.isNotBlank() -> "UAN: ${employee.uanNumber}"
-                        else -> "Manpower Staff"
                     }
                     Text(
-                        text = roleOrUan,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontFamily = if (employee.designation.isBlank() && employee.uanNumber.isNotBlank()) JetBrainsMono else MaterialTheme.typography.bodySmall.fontFamily
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = employee.fullName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        EmploymentStatusPill(status = employee.statusEnum)
-                        if (showFirmBadge && employee.firmName.isNotBlank()) {
-                            FirmBadge(firmName = employee.firmName)
-                        }
-                        if (employee.siteLocation.isNotBlank()) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(2.dp))
-                                Text(
-                                    text = employee.siteLocation,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    if (!employee.hasCompleteKyc) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.WarningAmber,
-                                contentDescription = "Incomplete KYC",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Missing: ${employee.missingKycItems.joinToString(", ")}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.secondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    } else {
+                    if (employee.statusEnum != EmploymentStatus.ACTIVE) {
                         Text(
-                            text = "Base Pkg: ${PayrollFormatters.formatInr(employee.totalPackageMonthly)}/mo",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                            color = MaterialTheme.colorScheme.primary
+                            text = "• ${employee.statusEnum.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                            maxLines = 1
                         )
                     }
                 }
-
-                if (!selectionMode) {
-                    val hasTenDigitMobile = extractIndianMobile10(employee.mobileNumber) != null
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (employee.mobileNumber.isNotBlank()) {
-                            IconButton(onClick = onCall) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = "Call ${employee.fullName}",
-                                    tint = MaterialTheme.colorScheme.tertiary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        if (hasTenDigitMobile) {
-                            IconButton(onClick = onWhatsApp) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Chat,
-                                    contentDescription = "WhatsApp ${employee.fullName}",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                        IconButton(onClick = onGenerateSlip) {
+                // Line 2: Compact metadata (Site / Firm / Rate or Missing KYC)
+                val firmShort = if (showFirmBadge && employee.firmName.isNotBlank()) {
+                    DefaultFirms.shortLabelForName(employee.firmName).replace(" Eng.", "")
+                } else ""
+                val rateTag = when {
+                    employee.actualDailyRate > 0.0 -> "₹${PayrollFormatters.formatNumber(employee.actualDailyRate)}/d"
+                    employee.complianceDailyRate > 0.0 -> "₹${PayrollFormatters.formatNumber(employee.complianceDailyRate)}/d"
+                    else -> ""
+                }
+                val line2 = buildList {
+                    if (firmShort.isNotBlank()) add(firmShort)
+                    if (employee.siteLocation.isNotBlank()) add(employee.siteLocation)
+                    if (rateTag.isNotBlank()) add(rateTag)
+                    if (employee.empCode.isNotBlank() && rateTag.isBlank()) add(employee.empCode)
+                    if (!employee.hasCompleteKyc) add("${employee.missingKycItems.size} due")
+                }.joinToString(" • ").ifBlank { "Tap for details" }
+                Text(
+                    text = line2,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFamily = if (rateTag.isNotBlank()) JetBrainsMono else MaterialTheme.typography.labelSmall.fontFamily
+                    ),
+                    color = if (!employee.hasCompleteKyc) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!selectionMode) {
+                val hasTenDigitMobile = extractIndianMobile10(employee.mobileNumber) != null
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (employee.mobileNumber.isNotBlank()) {
+                        IconButton(onClick = onCall) {
                             Icon(
-                                imageVector = Icons.Rounded.ReceiptLong,
-                                contentDescription = "Generate salary slip for ${employee.fullName}",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.Call,
+                                contentDescription = "Call ${employee.fullName}",
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+                    if (hasTenDigitMobile) {
+                        IconButton(onClick = onWhatsApp) {
+                            Icon(
+                                imageVector = Icons.Rounded.Chat,
+                                contentDescription = "WhatsApp ${employee.fullName}",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onGenerateSlip) {
+                        Icon(
+                            imageVector = Icons.Rounded.ReceiptLong,
+                            contentDescription = "Generate slip for ${employee.fullName}",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }

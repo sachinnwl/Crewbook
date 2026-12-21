@@ -374,8 +374,8 @@ fun SalarySlipsScreen(
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         items(filtered, key = { it.id }) { slip ->
                             val isSelected = slip.id in selectedIds
@@ -492,7 +492,7 @@ private fun SalarySlipCard(
     onDelete: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selectionMode && isSelected) {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         } else {
@@ -507,66 +507,52 @@ private fun SalarySlipCard(
             .combinedClickable(onClick = onPreview, onLongClick = onLongClick)
             .testTag("salary_slip_card_${slip.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (selectionMode) {
                     Checkbox(
                         checked = isSelected,
                         onCheckedChange = { onPreview() },
-                        modifier = Modifier.padding(end = 4.dp)
+                        modifier = Modifier.padding(end = 2.dp)
                     )
                 }
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.PictureAsPdf,
-                        contentDescription = "PDF Salary Slip",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
                         text = slip.employeeName,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        text = buildList {
-                            add(slip.periodLabel)
-                            if (slip.empCode.isNotBlank()) add(slip.empCode)
-                        }.joinToString(" • "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        com.example.ui.components.SheetTypeBadge(sheetType = slip.sheetTypeEnum)
+                    val meta = buildList {
+                        add(slip.periodLabel)
+                        add(if (slip.sheetType.equals("COMPLIANCE", ignoreCase = true)) "Comp." else "Actual")
                         if (showFirmBadge && slip.firmName.isNotBlank()) {
-                            FirmBadge(firmName = slip.firmName)
+                            add(DefaultFirms.shortLabelForName(slip.firmName).replace(" Eng.", ""))
+                        } else if (slip.siteLocation.isNotBlank()) {
+                            add(slip.siteLocation)
                         }
-                    }
+                    }.joinToString(" • ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
-                Column(horizontalAlignment = Alignment.End) {
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    modifier = Modifier.padding(end = 8.dp)
+                ) {
                     Text(
                         text = PayrollFormatters.formatInr(slip.netPay),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMono),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = JetBrainsMono),
                         fontWeight = FontWeight.Bold
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
                     PaymentStatusPill(status = slip.paymentStatusEnum)
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -574,7 +560,7 @@ private fun SalarySlipCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Gross ${PayrollFormatters.formatInr(slip.grossEarnings)}  •  Ded. ${PayrollFormatters.formatInr(slip.totalDeductions)}",
+                    text = "G ${PayrollFormatters.formatInr(slip.grossEarnings)} • D ${PayrollFormatters.formatInr(slip.totalDeductions)}",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -591,7 +577,7 @@ private fun SalarySlipCard(
                             } else {
                                 MaterialTheme.colorScheme.outline
                             },
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(onClick = onWhatsApp) {
@@ -599,7 +585,7 @@ private fun SalarySlipCard(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = "Share PDF via WhatsApp",
                             tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(onClick = onShare) {
@@ -607,7 +593,7 @@ private fun SalarySlipCard(
                             imageVector = Icons.Rounded.PictureAsPdf,
                             contentDescription = "Share PDF",
                             tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                     IconButton(onClick = onDelete) {
@@ -615,7 +601,7 @@ private fun SalarySlipCard(
                             imageVector = Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete slip",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }

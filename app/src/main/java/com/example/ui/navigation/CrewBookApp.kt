@@ -563,31 +563,6 @@ fun CrewBookApp(
                             existingEmployees = employeesList,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
-                            onSyncVerifiedUtility = { groupASite, groupBSite, groupCSite ->
-                                viewModel.syncVerifiedUtilityRoster(
-                                    groupASite = groupASite,
-                                    groupBSite = groupBSite,
-                                    groupCSite = groupCSite
-                                ) {
-                                    viewModel.setSelectedFirm(DefaultFirms.UTILITY_ID)
-                                    navController.navigate(Routes.EMPLOYEES) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
-                            onSyncVerifiedVedant = { defaultSite, includeLeftService ->
-                                viewModel.syncVerifiedVedantRoster(
-                                    defaultSiteLocation = defaultSite,
-                                    includeLeftService = includeLeftService
-                                ) {
-                                    viewModel.setSelectedFirm(DefaultFirms.VEDANT_ID)
-                                    navController.navigate(Routes.EMPLOYEES) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                    }
-                                }
-                            },
                             onImport = { firm, siteLocation, entries, mergeDupes, useWages ->
                                 viewModel.importEcrEntries(
                                     targetFirm = firm,
@@ -682,12 +657,28 @@ fun CrewBookApp(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = null,
+                            existingEmployees = employeesList,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onSave = { emp ->
                                 viewModel.saveEmployee(emp) {
                                     navController.popBackStack()
+                                }
+                            },
+                            onImportCsv = { firm, siteLocation, entries, mergeDupes, useWages ->
+                                viewModel.importEcrEntries(
+                                    targetFirm = firm,
+                                    targetSiteLocation = siteLocation,
+                                    entries = entries,
+                                    updateDuplicates = mergeDupes,
+                                    importGrossWagesAsBase = useWages
+                                ) {
+                                    viewModel.setSelectedFirm(firm.id)
+                                    navController.navigate(Routes.EMPLOYEES) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             }
                         )
@@ -738,6 +729,7 @@ fun CrewBookApp(
                         SalarySlipGeneratorScreen(
                             employees = slipCandidates,
                             preselectedEmployeeId = preselectedId,
+                            deductionConfigs = deductionConfigs,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onAddEmployeeFirst = {

@@ -14,6 +14,11 @@ data class ParsedEcrEntry(
     val uanNumber: String = "",
     val esiNumber: String = "",
     val grossWages: Double = 0.0,
+    val dateOfBirth: String = "",
+    val dateOfJoining: String = "",
+    val gender: String = "",
+    val mobileNumber: String = "",
+    val ifscCode: String = "",
     val source: String = "ECR",
     val selected: Boolean = true
 )
@@ -59,7 +64,12 @@ object EcrParser {
                     fullName = if (existing.fullName.length >= entry.fullName.length) existing.fullName else entry.fullName,
                     uanNumber = existing.uanNumber.ifBlank { entry.uanNumber },
                     esiNumber = existing.esiNumber.ifBlank { entry.esiNumber },
-                    grossWages = maxOf(existing.grossWages, entry.grossWages)
+                    grossWages = maxOf(existing.grossWages, entry.grossWages),
+                    dateOfBirth = existing.dateOfBirth.ifBlank { entry.dateOfBirth },
+                    dateOfJoining = existing.dateOfJoining.ifBlank { entry.dateOfJoining },
+                    gender = existing.gender.ifBlank { entry.gender },
+                    mobileNumber = existing.mobileNumber.ifBlank { entry.mobileNumber },
+                    ifscCode = existing.ifscCode.ifBlank { entry.ifscCode }
                 )
             }
         }
@@ -93,6 +103,11 @@ object EcrParser {
         var uanIdx = -1
         var nameIdx = -1
         var wagesIdx = -1
+        var dobIdx = -1
+        var dojIdx = -1
+        var genderIdx = -1
+        var mobileIdx = -1
+        var ifscIdx = -1
         val results = mutableListOf<ParsedEcrEntry>()
 
         lines.forEach { line ->
@@ -116,6 +131,11 @@ object EcrParser {
                 wagesIdx = lowered.indexOfFirst {
                     it.contains("total monthly wages") || it.contains("gross wages") || it.contains("wages")
                 }
+                dobIdx = lowered.indexOfFirst { it.contains("dob") || it.contains("birth") }
+                dojIdx = lowered.indexOfFirst { it.contains("doj") || it.contains("joining") }
+                genderIdx = lowered.indexOfFirst { it == "gender" || it == "sex" }
+                mobileIdx = lowered.indexOfFirst { it.contains("mobile") || it.contains("phone") || it.contains("contact") }
+                ifscIdx = lowered.indexOfFirst { it.contains("ifsc") }
                 return@forEach
             }
 
@@ -126,12 +146,29 @@ object EcrParser {
             var esi = ""
             var name = ""
             var wages = 0.0
+            var dob = ""
+            var doj = ""
+            var gender = ""
+            var mobile = ""
+            var ifsc = ""
 
             if (nameIdx in cols.indices) {
                 name = cleanName(cols[nameIdx])
                 if (ipIdx in cols.indices) esi = cols[ipIdx].filter { it.isDigit() }.take(20)
                 if (uanIdx in cols.indices) uan = cols[uanIdx].filter { it.isDigit() }.take(12)
                 if (wagesIdx in cols.indices) wages = cols[wagesIdx].replace(",", "").toDoubleOrNull() ?: 0.0
+                if (dobIdx in cols.indices) dob = cols[dobIdx].trim().take(20)
+                if (dojIdx in cols.indices) doj = cols[dojIdx].trim().take(20)
+                if (genderIdx in cols.indices) {
+                    gender = when (cols[genderIdx].trim().uppercase(Locale.US)) {
+                        "M", "MALE" -> "Male"
+                        "F", "FEMALE" -> "Female"
+                        "O", "OTHER", "TRANSGENDER" -> "Other"
+                        else -> ""
+                    }
+                }
+                if (mobileIdx in cols.indices) mobile = cols[mobileIdx].filter { it.isDigit() || it == '+' }.take(15)
+                if (ifscIdx in cols.indices) ifsc = cols[ifscIdx].uppercase(Locale.US).filter { it.isLetterOrDigit() }.take(11)
             } else {
                 // Headerless fallback: detect UAN (12 digits), ESIC IP (10 or 17 digits), and first alphabetic column as Name
                 for (col in cols) {
@@ -156,7 +193,12 @@ object EcrParser {
                         uanNumber = uan,
                         esiNumber = esi,
                         grossWages = wages.coerceAtLeast(0.0),
-                        source = if (uan.isNotBlank() && esi.isBlank()) "PF / CSV" else "ESIC ECR"
+                        dateOfBirth = dob,
+                        dateOfJoining = doj,
+                        gender = gender,
+                        mobileNumber = mobile,
+                        ifscCode = ifsc,
+                        source = if (uan.isNotBlank() && esi.isBlank()) "PF / CSV" else "ESIC CSV"
                     )
                 )
             }
