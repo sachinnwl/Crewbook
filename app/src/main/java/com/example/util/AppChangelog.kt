@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.4",
+            versionCode = 12,
+            date = "23 Dec 2026",
+            changes = listOf(
+                "Separate Mandays & OT Days Uploads: Added dedicated Mandays Upload and OT Days Upload buttons in Salary Sheets and inside More → Manager Tools for firm- and month-specific Excel (.xlsx) / CSV imports.",
+                "Month & Firm Pre-Fill with Multi-Sheet Support: Select firm and exact month before importing, switch between workbook tabs or paste rows directly, and export a pre-filled firm/month .xlsx template.",
+                "Column-Safe Sync & Preview: Shows old → new value previews with auto-matching by Emp Code, UAN, ESI, or Name, ambiguous OT Days/Hours unit toggle, and safe partial updates so Mandays never overwrite OT or advances and OT never overwrites Mandays."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.3",
             versionCode = 11,
             date = "21 Dec 2026",

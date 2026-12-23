@@ -75,6 +75,7 @@ import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
 import com.example.ui.screens.AdvancesScreen
+import com.example.ui.screens.AttendanceUploadScreen
 import com.example.ui.screens.BankPayoutScreen
 import com.example.ui.screens.ChallanSummaryScreen
 import com.example.ui.screens.DashboardScreen
@@ -99,6 +100,7 @@ import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
 import com.example.ui.components.VersionChangelogDialog
 import com.example.util.AppUpdaterController
+import com.example.util.AttendanceUploadMode
 import com.example.util.BankTransferEngine
 import com.example.util.LocalizedText
 import com.example.util.SalarySheetPdfGenerator
@@ -125,6 +127,7 @@ private object Routes {
     const val PPE_LOG = "ppe_log?employeeId={employeeId}"
     const val HIRING_BOARD = "hiring_board"
     const val BANK_PAYOUT = "bank_payout"
+    const val ATTENDANCE_UPLOAD = "attendance_upload?firmId={firmId}&monthYear={monthYear}&mode={mode}"
 
     fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
     fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
@@ -138,6 +141,11 @@ private object Routes {
         if (employeeId.isNullOrBlank()) "advances" else "advances?employeeId=$employeeId"
     fun ppeLog(employeeId: String? = null) =
         if (employeeId.isNullOrBlank()) "ppe_log" else "ppe_log?employeeId=$employeeId"
+    fun attendanceUpload(
+        firmId: String = DefaultFirms.UTILITY_ID,
+        monthYear: String = PayrollFormatters.currentMonthYear(),
+        mode: AttendanceUploadMode = AttendanceUploadMode.MANDAYS
+    ) = "attendance_upload?firmId=$firmId&monthYear=$monthYear&mode=${mode.name}"
 }
 
 private enum class TopTab(
@@ -534,6 +542,9 @@ fun CrewBookApp(
                             onOpenRateSheets = { firmId, sheetType ->
                                 navController.navigate(Routes.rateSheets(firmId, sheetType))
                             },
+                            onOpenAttendanceUpload = { firmId, monthYear, mode ->
+                                navController.navigate(Routes.attendanceUpload(firmId, monthYear, mode))
+                            },
                             onOpenAdvances = { navController.navigate(Routes.advances()) },
                             onOpenChallan = { navController.navigate(Routes.CHALLAN) },
                             onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
@@ -615,6 +626,24 @@ fun CrewBookApp(
                             onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
                             onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
                             onOpenBankPayout = { navController.navigate(Routes.BANK_PAYOUT) },
+                            onOpenMandaysUpload = {
+                                navController.navigate(
+                                    Routes.attendanceUpload(
+                                        firmId = defaultFirmIdForCreate,
+                                        monthYear = PayrollFormatters.currentMonthYear(),
+                                        mode = AttendanceUploadMode.MANDAYS
+                                    )
+                                )
+                            },
+                            onOpenOtDaysUpload = {
+                                navController.navigate(
+                                    Routes.attendanceUpload(
+                                        firmId = defaultFirmIdForCreate,
+                                        monthYear = PayrollFormatters.currentMonthYear(),
+                                        mode = AttendanceUploadMode.OT_DAYS
+                                    )
+                                )
+                            },
                             unreturnedPpeCount = unreturnedPpeCount,
                             openHeadcountCount = openHeadcountCount,
                             pendingBankIssuesCount = pendingBankIssuesCount,
@@ -950,6 +979,52 @@ fun CrewBookApp(
                             },
                             onImportBankRows = { firmId, rows, onlyFillBlanks, onDone ->
                                 viewModel.importBankDetails(firmId, rows, onlyFillBlanks, onDone)
+                            }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.ATTENDANCE_UPLOAD,
+                        arguments = listOf(
+                            navArgument("firmId") {
+                                type = NavType.StringType
+                                defaultValue = DefaultFirms.UTILITY_ID
+                            },
+                            navArgument("monthYear") {
+                                type = NavType.StringType
+                                defaultValue = PayrollFormatters.currentMonthYear()
+                            },
+                            navArgument("mode") {
+                                type = NavType.StringType
+                                defaultValue = AttendanceUploadMode.MANDAYS.name
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val firmArg = backStackEntry.arguments?.getString("firmId") ?: defaultFirmIdForCreate
+                        val monthArg = backStackEntry.arguments?.getString("monthYear") ?: PayrollFormatters.currentMonthYear()
+                        val modeArg = AttendanceUploadMode.fromRaw(backStackEntry.arguments?.getString("mode"))
+                        AttendanceUploadScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            attendanceRecords = attendanceRecords,
+                            deductionConfigs = deductionConfigs,
+                            initialFirmId = firmArg,
+                            initialMonthYear = monthArg,
+                            initialMode = modeArg,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onExportTemplate = { firm, monthYear, mode ->
+                                viewModel.exportAttendanceTemplate(context, firm, monthYear, mode)
+                            },
+                            onImportAttendance = { firm, monthYear, mode, rows, treatAmbiguousAsHours, onDone ->
+                                viewModel.importAttendanceUpload(
+                                    firm = firm,
+                                    monthYear = monthYear,
+                                    mode = mode,
+                                    rows = rows,
+                                    treatAmbiguousOtAsHours = treatAmbiguousAsHours,
+                                    onComplete = onDone
+                                )
                             }
                         )
                     }

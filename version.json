@@ -1,14 +1,12 @@
 {
-  "versionCode": 11,
-  "versionName": "2.3",
+  "versionCode": 12,
+  "versionName": "2.4",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.3: Added Manager Tools in More featuring PPE & Uniform Issue Log, Client Hiring Board with Hire to Crew onboarding, Bulk Bank NEFT Payout Export (Universal Excel/CSV, HDFC, ICICI, SBI), and Bank Details Excel/CSV Import with auto-matching.",
+  "releaseNotes": "CrewBook v2.4: Added separate Mandays Upload and OT Days Upload options per firm and selected month (Excel/CSV, multi-sheet picker, template export, old → new preview, and column-safe partial sync).",
   "changes": [
-    "Manager Tools in More: Added a clean Manager Tools section with live badges for PPE & Uniform Log, Hiring Board, and Bank NEFT Payout.",
-    "PPE & Uniform Issue Log: Track helmets, safety shoes, jackets, gloves, uniforms, ID badges, and tools per worker with return, lost, and damaged status plus unreturned badges inside worker profiles.",
-    "Client Hiring Board: Track open manpower needs (headcount filled vs needed, urgency, daily rate budget) and candidate pipeline with Call/WhatsApp shortcuts and one-tap Hire to Crew onboarding.",
-    "Bulk Bank NEFT Payout Export: Export monthly payouts in Universal Excel (.xlsx), Universal CSV, HDFC Bank NEFT, ICICI Bank NEFT, or SBI Bulk NEFT formats with pre-flight account & IFSC validation.",
-    "Bank Details Excel / CSV Import: Export a blank firm-wise template, upload filled Excel/CSV sheets (or paste rows), auto-match by Emp Code/UAN/ESI/Name with old → new preview, and protect existing fields with Only fill blank fields."
+    "Separate Mandays & OT Days Uploads: Added dedicated Mandays Upload and OT Days Upload buttons in Salary Sheets and inside More → Manager Tools for firm- and month-specific Excel (.xlsx) / CSV imports.",
+    "Month & Firm Pre-Fill with Multi-Sheet Support: Select firm and exact month before importing, switch between workbook tabs or paste rows directly, and export a pre-filled firm/month .xlsx template.",
+    "Column-Safe Sync & Preview: Shows old → new value previews with auto-matching by Emp Code, UAN, ESI, or Name, ambiguous OT Days/Hours unit toggle, and safe partial updates so Mandays never overwrite OT or advances and OT never overwrites Mandays."
   ],
-  "publishedAt": "2026-12-21"
+  "publishedAt": "2026-12-23"
 }

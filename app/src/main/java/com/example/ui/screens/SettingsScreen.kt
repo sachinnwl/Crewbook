@@ -23,7 +23,9 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.HealthAndSafety
+import androidx.compose.material.icons.rounded.MoreTime
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +72,8 @@ fun SettingsScreen(
     onOpenPpeLog: () -> Unit = {},
     onOpenHiringBoard: () -> Unit = {},
     onOpenBankPayout: () -> Unit = {},
+    onOpenMandaysUpload: () -> Unit = {},
+    onOpenOtDaysUpload: () -> Unit = {},
     unreturnedPpeCount: Int = 0,
     openHeadcountCount: Int = 0,
     pendingBankIssuesCount: Int = 0,
@@ -228,6 +232,30 @@ fun SettingsScreen(
                         badgeIsWarning = pendingBankIssuesCount > 0,
                         testTag = "settings_bank_payout_row",
                         onClick = onOpenBankPayout
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.EventAvailable,
+                        title = "Upload Mandays",
+                        subtitle = "Firm & month Excel/CSV mandays import",
+                        badgeText = null,
+                        testTag = "settings_upload_mandays_row",
+                        onClick = onOpenMandaysUpload
+                    )
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.MoreTime,
+                        title = "Upload OT Days",
+                        subtitle = "Firm & month Excel/CSV OT days import",
+                        badgeText = null,
+                        testTag = "settings_upload_otdays_row",
+                        onClick = onOpenOtDaysUpload
                     )
                 }
             }

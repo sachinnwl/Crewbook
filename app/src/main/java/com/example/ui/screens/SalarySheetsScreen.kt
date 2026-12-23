@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -45,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -73,6 +75,7 @@ import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.AttendanceUploadMode
 import com.example.util.PayrollCalculator
 import com.example.util.SalarySheetRow
 import com.example.util.SalarySheetTotals
@@ -93,6 +96,7 @@ fun SalarySheetsScreen(
     onAddSite: (BusinessProfile, String) -> Unit,
     onOpenDeductions: (firmId: String, sheetType: SalarySheetType) -> Unit,
     onOpenRateSheets: (firmId: String, sheetType: SalarySheetType) -> Unit,
+    onOpenAttendanceUpload: (firmId: String, monthYear: String, mode: AttendanceUploadMode) -> Unit = { _, _, _ -> },
     onOpenAdvances: () -> Unit = {},
     onOpenChallan: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
@@ -109,10 +113,11 @@ fun SalarySheetsScreen(
     val activeFirm = firms.firstOrNull { it.id == effectiveFirmId } ?: DefaultFirms.list.first()
 
     val monthOptions = remember { PayrollFormatters.recentMonthOptions(18) }
-    var selectedMonth by remember { mutableStateOf(PayrollFormatters.currentMonthYear()) }
+    var selectedMonth by rememberSaveable { mutableStateOf(PayrollFormatters.currentMonthYear()) }
     var showMonthMenu by remember { mutableStateOf(false) }
 
-    var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
+    var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
+    val sheetType = SalarySheetType.fromRaw(sheetTypeName)
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
     var showFillAllDialog by remember { mutableStateOf(false) }
@@ -294,7 +299,7 @@ fun SalarySheetsScreen(
                                 }
                                 FilterChip(
                                     selected = selected,
-                                    onClick = { sheetType = type },
+                                    onClick = { sheetTypeName = type.name },
                                     label = { Text(type.label.substringBefore(" Sheet"), maxLines = 1) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = activeContainer
@@ -336,6 +341,51 @@ fun SalarySheetsScreen(
                                 Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Statutory Rules", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+
+                        // Separate Mandays & OT Days Excel/CSV upload buttons (pre-fills firm & month)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    onOpenAttendanceUpload(
+                                        effectiveFirmId,
+                                        selectedMonth,
+                                        AttendanceUploadMode.MANDAYS
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sheets_upload_mandays_button")
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Mandays Upload", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onOpenAttendanceUpload(
+                                        effectiveFirmId,
+                                        selectedMonth,
+                                        AttendanceUploadMode.OT_DAYS
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sheets_upload_otdays_button")
+                            ) {
+                                Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("OT Days Upload", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
 

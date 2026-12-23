@@ -29,9 +29,12 @@ import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
 import com.example.data.model.UiState
+import com.example.util.AttendanceImportEngine
+import com.example.util.AttendanceUploadMode
 import com.example.util.BankExportFormat
 import com.example.util.BankPayoutRow
 import com.example.util.BankTransferEngine
+import com.example.util.ParsedAttendanceRow
 import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
@@ -1186,6 +1189,99 @@ class CrewBookViewModel(
                     }
                 },
                 onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Bank details import failed")) }
+            )
+        }
+    }
+
+    // ---- Mandays & OT Days Upload (per firm & month) ----
+
+    fun exportAttendanceTemplate(
+        context: Context,
+        firm: BusinessProfile,
+        monthYear: String,
+        mode: AttendanceUploadMode
+    ) {
+        viewModelScope.launch {
+            val firmEmployees = currentEmployees().filter {
+                it.firmId == firm.id && it.statusEnum != EmploymentStatus.INACTIVE
+            }
+            if (firmEmployees.isEmpty()) {
+                _events.emit(CrewBookEvent.ShowError("No active employees in ${DefaultFirms.shortLabelFor(firm)} yet."))
+                return@launch
+            }
+            val res = AttendanceImportEngine.exportTemplateXlsx(
+                context = context,
+                firm = firm,
+                monthYear = monthYear,
+                mode = mode,
+                employees = firmEmployees,
+                existingAttendance = attendanceState.value
+            )
+            res.fold(
+                onSuccess = { file ->
+                    val monthLabel = PayrollFormatters.monthLabelFromKey(monthYear)
+                    _events.emit(
+                        CrewBookEvent.FileReady(
+                            file = file,
+                            mimeType = XlsxEngine.MIME_XLSX,
+                            subject = "${firm.companyName} — ${mode.label} ($monthLabel)"
+                        )
+                    )
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to export ${mode.shortLabel} template")) }
+            )
+        }
+    }
+
+    fun importAttendanceUpload(
+        firm: BusinessProfile,
+        monthYear: String,
+        mode: AttendanceUploadMode,
+        rows: List<ParsedAttendanceRow>,
+        treatAmbiguousOtAsHours: Boolean = false,
+        onComplete: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val config = deductionConfigFor(firm.id, SalarySheetType.ACTUAL)
+            val res = repository.importAttendanceColumnBatch(
+                userId = currentUserId,
+                targetFirm = firm,
+                monthYear = monthYear,
+                mode = mode,
+                rows = rows,
+                existingEmployees = currentEmployees(),
+                existingAttendance = attendanceState.value,
+                hoursPerDay = config.hoursPerDay.takeIf { it > 0.0 } ?: 8.0,
+                treatAmbiguousOtAsHours = treatAmbiguousOtAsHours
+            )
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { stats ->
+                    val totalSaved = stats.createdCount + stats.updatedCount
+                    val monthLabel = PayrollFormatters.monthLabelFromKey(monthYear)
+                    if (totalSaved == 0 && stats.unmatchedCount > 0 && stats.skippedNoChangeCount == 0) {
+                        _events.emit(
+                            CrewBookEvent.ShowError(
+                                "0 rows matched ${DefaultFirms.shortLabelFor(firm)}. Switch the firm tab in Step 1 and try again."
+                            )
+                        )
+                    } else {
+                        val parts = buildList {
+                            if (stats.updatedCount > 0) add("${stats.updatedCount} updated")
+                            if (stats.createdCount > 0) add("${stats.createdCount} added")
+                            if (stats.skippedNoChangeCount > 0) add("${stats.skippedNoChangeCount} unchanged")
+                            if (stats.unmatchedCount > 0) add("${stats.unmatchedCount} unmatched")
+                        }.joinToString(", ").ifEmpty { "No changes" }
+                        _events.emit(
+                            CrewBookEvent.ShowMessage(
+                                "${mode.shortLabel} ($monthLabel • ${DefaultFirms.shortLabelFor(firm)}): $parts"
+                            )
+                        )
+                        if (totalSaved > 0) onComplete()
+                    }
+                },
+                onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "${mode.shortLabel} import failed")) }
             )
         }
     }

@@ -25,9 +25,13 @@ import com.example.data.model.RequisitionUrgency
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.util.AttendanceImportEngine
+import com.example.util.AttendanceImportResult
+import com.example.util.AttendanceUploadMode
 import com.example.util.BankImportResult
 import com.example.util.BankTransferEngine
 import com.example.util.EcrParser
+import com.example.util.ParsedAttendanceRow
 import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
@@ -1523,6 +1527,192 @@ class CrewBookRepository(
             }
 
             Result.success(BankImportResult(updatedCount = updated, skippedNoChangeCount = skippedNoChange, unmatchedCount = unmatched))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Bulk Mandays & OT Days Upload (separate column-safe batch writes per firm & month) ----
+
+    suspend fun importAttendanceColumnBatch(
+        userId: String,
+        targetFirm: BusinessProfile,
+        monthYear: String,
+        mode: AttendanceUploadMode,
+        rows: List<ParsedAttendanceRow>,
+        existingEmployees: List<Employee>,
+        existingAttendance: List<AttendanceEntry>,
+        hoursPerDay: Double,
+        treatAmbiguousOtAsHours: Boolean = false
+    ): Result<AttendanceImportResult> {
+        val path = "users/$userId/attendance_entries"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val cleanMonth = monthYear.trim().take(20)
+            require(cleanMonth.length >= 4) { "Please select a valid month." }
+
+            val col = db.collection("users").document(uid).collection("attendance_entries")
+            val firmEmps = existingEmployees.filter { it.firmId == targetFirm.id }
+            val byCode = firmEmps.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
+            val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
+            val byEsi = firmEmps.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
+            val byName = firmEmps.associateBy { EcrParser.normalizeName(it.fullName) }
+
+            val existingByEmpId = existingAttendance
+                .filter { it.monthYear == cleanMonth }
+                .associateBy { it.employeeId }
+
+            var updated = 0
+            var created = 0
+            var skippedNoChange = 0
+            var unmatched = 0
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+
+            rows.filter { it.selected }.forEach { r ->
+                val emp = (if (r.empCode.isNotBlank()) byCode[r.empCode.trim().uppercase(Locale.US)] else null)
+                    ?: (if (r.uanNumber.isNotBlank()) byUan[r.uanNumber.trim()] else null)
+                    ?: (if (r.esiNumber.isNotBlank()) byEsi[r.esiNumber.trim()] else null)
+                    ?: (if (r.fullName.isNotBlank()) byName[EcrParser.normalizeName(r.fullName)] else null)
+
+                if (emp == null) {
+                    unmatched++
+                    return@forEach
+                }
+
+                val docId = AttendanceEntry.docIdFor(cleanMonth, emp.id)
+                val existing = existingByEmpId[emp.id]
+                val ref = col.document(docId)
+
+                if (mode == AttendanceUploadMode.MANDAYS) {
+                    val newPresent = r.mandays?.coerceIn(0.0, 31.0)
+                    val newWorking = r.workingDays?.coerceIn(0.0, 31.0)
+                    if (newPresent == null && newWorking == null) {
+                        skippedNoChange++
+                        return@forEach
+                    }
+
+                    if (existing != null) {
+                        val updates = mutableMapOf<String, Any>()
+                        if (newPresent != null && kotlin.math.abs(newPresent - existing.presentDays) > 0.0001) {
+                            updates["presentDays"] = newPresent
+                        }
+                        if (newWorking != null && kotlin.math.abs(newWorking - existing.totalWorkingDays) > 0.0001) {
+                            updates["totalWorkingDays"] = newWorking
+                        }
+                        if (updates.isNotEmpty()) {
+                            updates["firmId"] = emp.firmId.trim().take(128)
+                            updates["firmName"] = emp.firmName.trim().take(120)
+                            updates["siteLocation"] = emp.siteLocation.trim().take(120)
+                            updates["employeeName"] = emp.fullName.trim().take(100)
+                            updates["empCode"] = emp.empCode.trim().take(32)
+                            updates["updatedAt"] = FieldValue.serverTimestamp()
+                            ops.add { batch -> batch.update(ref, updates) }
+                            updated++
+                        } else {
+                            skippedNoChange++
+                        }
+                    } else {
+                        val createMap = mapOf(
+                            "userId" to uid,
+                            "firmId" to emp.firmId.trim().take(128),
+                            "firmName" to emp.firmName.trim().take(120),
+                            "siteLocation" to emp.siteLocation.trim().take(120),
+                            "employeeId" to emp.id.trim().take(128),
+                            "employeeName" to emp.fullName.trim().take(100),
+                            "empCode" to emp.empCode.trim().take(32),
+                            "monthYear" to cleanMonth,
+                            "totalWorkingDays" to (newWorking ?: 26.0),
+                            "presentDays" to (newPresent ?: 0.0),
+                            "otDays" to 0.0,
+                            "otHours" to 0.0,
+                            "pieceUnits" to 0.0,
+                            "pieceRate" to 0.0,
+                            "actualAdvance" to 0.0,
+                            "actualOtherDeduction" to 0.0,
+                            "complianceAdvance" to 0.0,
+                            "complianceOtherDeduction" to 0.0,
+                            "advanceCarryForward" to 0.0,
+                            "remarks" to "",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        ops.add { batch -> batch.set(ref, createMap) }
+                        created++
+                    }
+                } else {
+                    val otPair = AttendanceImportEngine.resolveOtPair(r, hoursPerDay, treatAmbiguousOtAsHours)
+                    if (otPair == null) {
+                        skippedNoChange++
+                        return@forEach
+                    }
+                    val (newOtDays, newOtHours) = otPair
+                    if (existing != null) {
+                        val changed = kotlin.math.abs(newOtDays - existing.otDays) > 0.0001 ||
+                            kotlin.math.abs(newOtHours - existing.otHours) > 0.0001
+                        if (changed) {
+                            val updates = mapOf(
+                                "firmId" to emp.firmId.trim().take(128),
+                                "firmName" to emp.firmName.trim().take(120),
+                                "siteLocation" to emp.siteLocation.trim().take(120),
+                                "employeeName" to emp.fullName.trim().take(100),
+                                "empCode" to emp.empCode.trim().take(32),
+                                "otDays" to newOtDays.coerceIn(0.0, 31.0),
+                                "otHours" to newOtHours.coerceIn(0.0, 500.0),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            ops.add { batch -> batch.update(ref, updates) }
+                            updated++
+                        } else {
+                            skippedNoChange++
+                        }
+                    } else {
+                        val createMap = mapOf(
+                            "userId" to uid,
+                            "firmId" to emp.firmId.trim().take(128),
+                            "firmName" to emp.firmName.trim().take(120),
+                            "siteLocation" to emp.siteLocation.trim().take(120),
+                            "employeeId" to emp.id.trim().take(128),
+                            "employeeName" to emp.fullName.trim().take(100),
+                            "empCode" to emp.empCode.trim().take(32),
+                            "monthYear" to cleanMonth,
+                            "totalWorkingDays" to 26.0,
+                            "presentDays" to 0.0,
+                            "otDays" to newOtDays.coerceIn(0.0, 31.0),
+                            "otHours" to newOtHours.coerceIn(0.0, 500.0),
+                            "pieceUnits" to 0.0,
+                            "pieceRate" to 0.0,
+                            "actualAdvance" to 0.0,
+                            "actualOtherDeduction" to 0.0,
+                            "complianceAdvance" to 0.0,
+                            "complianceOtherDeduction" to 0.0,
+                            "advanceCarryForward" to 0.0,
+                            "remarks" to "",
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        ops.add { batch -> batch.set(ref, createMap) }
+                        created++
+                    }
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(
+                AttendanceImportResult(
+                    updatedCount = updated,
+                    createdCount = created,
+                    skippedNoChangeCount = skippedNoChange,
+                    unmatchedCount = unmatched
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
