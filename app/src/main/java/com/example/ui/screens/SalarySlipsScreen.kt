@@ -75,6 +75,7 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.PaymentStatusPill
+import com.example.ui.components.SegmentedViewToggle
 import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.theme.JetBrainsMono
 
@@ -93,6 +94,8 @@ fun SalarySlipsScreen(
     onTogglePaid: (SalarySlip) -> Unit,
     onDeleteSlip: (String) -> Unit,
     onOpenBankPayout: (firmId: String, site: String, monthYear: String) -> Unit = { _, _, _ -> },
+    isTableMode: Boolean = true,
+    onTableModeChange: (Boolean) -> Unit = {},
     onMarkSlipsPaidBatch: (
         slipIds: List<String>,
         paymentDate: String,
@@ -109,6 +112,7 @@ fun SalarySlipsScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showBulkPayDialog by remember { mutableStateOf(false) }
+    var expandedSlipId by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = selectionMode) {
         selectionMode = false
@@ -441,37 +445,75 @@ fun SalarySlipsScreen(
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("Bank Payout", maxLines = 1)
                             }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            SegmentedViewToggle(
+                                isTableMode = isTableMode,
+                                onToggle = onTableModeChange,
+                                testTagPrefix = "slips_view"
+                            )
                         }
                     }
 
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        contentPadding = PaddingValues(
+                            start = if (isTableMode) 0.dp else 14.dp,
+                            end = if (isTableMode) 0.dp else 14.dp,
+                            top = 4.dp,
+                            bottom = 96.dp
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(if (isTableMode) 0.dp else 6.dp)
                     ) {
-                        items(filtered, key = { it.id }) { slip ->
-                            val isSelected = slip.id in selectedIds
-                            SalarySlipCard(
-                                slip = slip,
-                                showFirmBadge = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
-                                selectionMode = selectionMode,
-                                isSelected = isSelected,
-                                onPreview = {
-                                    if (selectionMode) {
+                        if (isTableMode) {
+                            item { SlipLedgerHeader() }
+                            items(filtered.size, key = { filtered[it].id }) { idx ->
+                                val slip = filtered[idx]
+                                val isSelected = slip.id in selectedIds
+                                val isExpanded = expandedSlipId == slip.id
+                                SlipLedgerRow(
+                                    slip = slip,
+                                    index = idx,
+                                    showFirmBadge = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
+                                    selectionMode = selectionMode,
+                                    isSelected = isSelected,
+                                    expanded = isExpanded,
+                                    onToggleExpand = {
+                                        expandedSlipId = if (isExpanded) null else slip.id
+                                    },
+                                    onToggleSelect = {
                                         selectedIds = if (isSelected) selectedIds - slip.id else selectedIds + slip.id
-                                    } else {
-                                        onPreviewSlip(slip)
-                                    }
-                                },
-                                onLongClick = {
-                                    selectionMode = true
-                                    selectedIds = selectedIds + slip.id
-                                },
-                                onShare = { onShareSlip(slip) },
-                                onWhatsApp = { onWhatsAppSlip(slip) },
-                                onTogglePaid = { onTogglePaid(slip) },
-                                onDelete = { pendingDeleteSlip = slip }
-                            )
+                                    },
+                                    onPreview = { onPreviewSlip(slip) },
+                                    onWhatsApp = { onWhatsAppSlip(slip) },
+                                    onTogglePaid = { onTogglePaid(slip) },
+                                    onDelete = { pendingDeleteSlip = slip }
+                                )
+                            }
+                        } else {
+                            items(filtered, key = { it.id }) { slip ->
+                                val isSelected = slip.id in selectedIds
+                                SalarySlipCard(
+                                    slip = slip,
+                                    showFirmBadge = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
+                                    selectionMode = selectionMode,
+                                    isSelected = isSelected,
+                                    onPreview = {
+                                        if (selectionMode) {
+                                            selectedIds = if (isSelected) selectedIds - slip.id else selectedIds + slip.id
+                                        } else {
+                                            onPreviewSlip(slip)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        selectionMode = true
+                                        selectedIds = selectedIds + slip.id
+                                    },
+                                    onShare = { onShareSlip(slip) },
+                                    onWhatsApp = { onWhatsAppSlip(slip) },
+                                    onTogglePaid = { onTogglePaid(slip) },
+                                    onDelete = { pendingDeleteSlip = slip }
+                                )
+                            }
                         }
                     }
                 }

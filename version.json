@@ -1,13 +1,13 @@
 {
-  "versionCode": 13,
-  "versionName": "2.5",
+  "versionCode": 14,
+  "versionName": "2.6",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.5: Added site-wise Mandays & OT Days uploads, site-wise Rate Sheets & Bank NEFT payout filtering, auto-loaded sheet attendance in Salary Slip Generator, WhatsApp site summaries, audit filters, and Home quick shortcuts.",
+  "releaseNotes": "CrewBook v2.6: Redesigned Home with 6-Step Payroll Flow & Smart Action Inbox, dedicated Site Command Center, live anomaly alerts, Ledger Table | Cards view toggles for Sheets & Slips, and in-app System / Light / Dark theme switcher.",
   "changes": [
-    "Site-Wise Mandays & OT Days Upload: Choose Firm, Contract Site, and Month before exporting templates or importing Excel/CSV sheets, with strict site-scoped matching and cross-site hints ('At <OtherSite>').",
-    "Site-Wise Rate Sheets & Bank NEFT Payout: Filter Rate Excel imports/exports and bulk Bank NEFT payout releases by specific contract site to match each client RA bill.",
-    "Auto-Load Sheet Attendance in Slip Generator: Added Firm & Site filter chips and automatic Mandays/OT loading from your saved monthly attendance sheet with a one-tap reload button.",
-    "Salary Sheets & Slips Productivity Boost: Added live site readiness strip, audit filter chips (Missing Days, Has OT, Has Adv), WhatsApp-ready site summaries, site filter bar on Slips, and Home shortcuts for Mandays | OT Days | Bank NEFT."
+    "Redesigned Intelligent Home: New Executive Progress Card with live close ring, 6-Step Monthly Payroll Flow (Rates → Mandays → OT → Sheet → Slips → NEFT), Smart Action Inbox with one-tap fixes, Contract Sites Hub, and collapsible secondary panels.",
+    "Site Command Center: Dedicated one-view-per-site workspace with 3 animated Progress Rings, wage vs client RA bill financials, bank-ready/IFSC & PPE stats, site-scoped anomalies, 9 quick actions, and WhatsApp site report export.",
+    "Smart Anomaly Detection: Live offline-safe checks for missing daily rates, missing mandays, blocked NEFT slips (missing/invalid IFSC), OT spikes, high advances (>50% wage), duplicate IDs, and unbilled sites.",
+    "Ledger Table Views & Theme Switcher: Crisp expandable Table | Cards view toggles for Salary Sheets and Salary Slips plus an instant System | Light | Dark theme picker in More → Appearance (saved locally)."
   ],
-  "publishedAt": "2026-12-23"
+  "publishedAt": "2026-12-24"
 }

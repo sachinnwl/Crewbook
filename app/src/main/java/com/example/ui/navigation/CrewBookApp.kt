@@ -67,6 +67,8 @@ import androidx.navigation.navArgument
 import com.example.R
 import com.example.data.auth.signOutUser
 import com.example.data.firestore.CrewBookRepository
+import com.example.data.AppThemeMode
+import com.example.data.UserPreferences
 import com.example.data.model.Candidate
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -92,6 +94,7 @@ import com.example.ui.screens.SalarySheetsScreen
 import com.example.ui.screens.SalarySlipGeneratorScreen
 import com.example.ui.screens.SalarySlipsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SiteCommandCenterScreen
 import com.example.ui.screens.SiteProfitScreen
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
@@ -100,10 +103,13 @@ import com.example.ui.viewmodel.PdfAction
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
 import com.example.ui.components.VersionChangelogDialog
+import com.example.util.AnomalyActionType
 import com.example.util.AppUpdaterController
 import com.example.util.AttendanceUploadMode
 import com.example.util.BankTransferEngine
 import com.example.util.LocalizedText
+import com.example.util.PayrollIntelligenceEngine
+import com.example.util.PayrollStepKey
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
 import com.example.util.XlsxEngine
@@ -125,11 +131,14 @@ private object Routes {
     const val ADVANCES = "advances?employeeId={employeeId}"
     const val CHALLAN = "challan"
     const val SITE_PROFIT = "site_profit"
+    const val SITE_COMMAND = "site_command?firmId={firmId}&site={site}"
     const val PPE_LOG = "ppe_log?employeeId={employeeId}"
     const val HIRING_BOARD = "hiring_board"
     const val BANK_PAYOUT = "bank_payout?firmId={firmId}&site={site}&monthYear={monthYear}"
     const val ATTENDANCE_UPLOAD = "attendance_upload?firmId={firmId}&site={site}&monthYear={monthYear}&mode={mode}"
 
+    fun siteCommand(firmId: String, site: String) =
+        "site_command?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site)}"
     fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
     fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
     fun rateSheets(
@@ -177,7 +186,11 @@ private enum class TopTab(
 fun CrewBookApp(
     currentUserId: String,
     userEmail: String,
-    userDisplayName: String
+    userDisplayName: String,
+    userPrefs: UserPreferences = UserPreferences(),
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+    onSheetsTableModeChange: (Boolean) -> Unit = {},
+    onSlipsTableModeChange: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -227,6 +240,62 @@ fun CrewBookApp(
 
     val employeesList = (employeesState as? UiState.Success)?.data.orEmpty()
     val slipsList = (slipsState as? UiState.Success)?.data.orEmpty()
+    val currentMonthKey = PayrollFormatters.currentMonthYear()
+
+    val closeSteps = remember(
+        selectedFirmId, selectedSite, currentMonthKey,
+        employeesList, attendanceRecords, slipsList, deductionConfigs, advances
+    ) {
+        PayrollIntelligenceEngine.computeCloseSteps(
+            firmId = selectedFirmId,
+            siteLocation = selectedSite,
+            monthYear = currentMonthKey,
+            sheetType = SalarySheetType.ACTUAL,
+            employees = employeesList,
+            attendanceRecords = attendanceRecords,
+            slips = slipsList,
+            deductionConfigs = deductionConfigs,
+            advances = advances
+        )
+    }
+    val anomalies = remember(
+        selectedFirmId, selectedSite, currentMonthKey,
+        employeesList, attendanceRecords, slipsList, advances,
+        monthlyBillings, ppeIssues, jobRequisitions
+    ) {
+        PayrollIntelligenceEngine.detectAnomalies(
+            firmId = selectedFirmId,
+            siteLocation = selectedSite,
+            monthYear = currentMonthKey,
+            sheetType = SalarySheetType.ACTUAL,
+            employees = employeesList,
+            attendanceRecords = attendanceRecords,
+            slips = slipsList,
+            advances = advances,
+            monthlyBillings = monthlyBillings,
+            ppeIssues = ppeIssues,
+            jobRequisitions = jobRequisitions
+        )
+    }
+    val siteHubRows = remember(
+        firms, selectedFirmId, currentMonthKey,
+        employeesList, attendanceRecords, slipsList, deductionConfigs,
+        advances, monthlyBillings, ppeIssues, jobRequisitions
+    ) {
+        PayrollIntelligenceEngine.buildSiteHubRows(
+            firms = firms,
+            selectedFirmId = selectedFirmId,
+            monthYear = currentMonthKey,
+            employees = employeesList,
+            attendanceRecords = attendanceRecords,
+            slips = slipsList,
+            deductionConfigs = deductionConfigs,
+            advances = advances,
+            monthlyBillings = monthlyBillings,
+            ppeIssues = ppeIssues,
+            jobRequisitions = jobRequisitions
+        )
+    }
 
     val defaultFirmIdForCreate = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) {
         DefaultFirms.UTILITY_ID
@@ -432,6 +501,9 @@ fun CrewBookApp(
                             allEmployees = employeesList,
                             selectedFirmId = selectedFirmId,
                             userDisplayName = userDisplayName,
+                            closeSteps = closeSteps,
+                            anomalies = anomalies,
+                            siteHubRows = siteHubRows,
                             onSelectFirm = viewModel::setSelectedFirm,
                             onAddEmployee = {
                                 pendingHireCandidate = null
@@ -513,6 +585,55 @@ fun CrewBookApp(
                                     popUpTo(Routes.DASHBOARD) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
+                                }
+                            },
+                            onOpenSiteCommand = { firmId, site ->
+                                navController.navigate(Routes.siteCommand(firmId, site))
+                            },
+                            onStepClick = { step ->
+                                when (step.key) {
+                                    PayrollStepKey.RATES -> navController.navigate(Routes.rateSheets(step.firmId, SalarySheetType.ACTUAL, step.siteLocation))
+                                    PayrollStepKey.MANDAYS -> navController.navigate(Routes.attendanceUpload(step.firmId, step.monthYear, AttendanceUploadMode.MANDAYS, step.siteLocation))
+                                    PayrollStepKey.OT -> navController.navigate(Routes.attendanceUpload(step.firmId, step.monthYear, AttendanceUploadMode.OT_DAYS, step.siteLocation))
+                                    PayrollStepKey.SHEET -> navController.navigate(Routes.SHEETS) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    PayrollStepKey.SLIPS -> navController.navigate(Routes.SLIPS) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    PayrollStepKey.NEFT -> navController.navigate(Routes.bankPayout(step.firmId, step.siteLocation, step.monthYear))
+                                }
+                            },
+                            onAnomalyClick = { alert ->
+                                when (alert.actionType) {
+                                    AnomalyActionType.OPEN_RATE_SHEETS -> navController.navigate(Routes.rateSheets(alert.firmId, SalarySheetType.ACTUAL, alert.siteLocation))
+                                    AnomalyActionType.OPEN_MANDAYS_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.MANDAYS, alert.siteLocation))
+                                    AnomalyActionType.OPEN_OT_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.OT_DAYS, alert.siteLocation))
+                                    AnomalyActionType.OPEN_SALARY_SHEETS -> navController.navigate(Routes.SHEETS) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    AnomalyActionType.OPEN_SLIPS -> navController.navigate(Routes.SLIPS) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    AnomalyActionType.OPEN_BANK_PAYOUT -> navController.navigate(Routes.bankPayout(alert.firmId, alert.siteLocation, alert.monthYear))
+                                    AnomalyActionType.OPEN_EMPLOYEES -> navController.navigate(Routes.EMPLOYEES) {
+                                        popUpTo(Routes.DASHBOARD) { saveState = true }
+                                        launchSingleTop = true
+                                        restoreState = true
+                                    }
+                                    AnomalyActionType.OPEN_ADVANCES -> navController.navigate(Routes.advances())
+                                    AnomalyActionType.OPEN_SITE_PROFIT -> navController.navigate(Routes.SITE_PROFIT)
+                                    AnomalyActionType.OPEN_PPE_LOG -> navController.navigate(Routes.ppeLog())
+                                    AnomalyActionType.OPEN_HIRING_BOARD -> navController.navigate(Routes.HIRING_BOARD)
+                                    AnomalyActionType.OPEN_SITE_COMMAND -> navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
                                 }
                             },
                             onOpenSlips = {
@@ -605,6 +726,8 @@ fun CrewBookApp(
                                     clientBillAmount = billAmt
                                 )
                             },
+                            isTableMode = userPrefs.sheetsTableMode,
+                            onTableModeChange = onSheetsTableModeChange,
                             onGenerateSlips = { monthYear, rows, attendance ->
                                 viewModel.generateSlipsFromSheet(monthYear, rows, attendance)
                             }
@@ -626,6 +749,8 @@ fun CrewBookApp(
                             onTogglePaid = viewModel::toggleSlipStatus,
                             onDeleteSlip = viewModel::deleteSalarySlip,
                             onMarkSlipsPaidBatch = viewModel::markSlipsPaidBatch,
+                            isTableMode = userPrefs.slipsTableMode,
+                            onTableModeChange = onSlipsTableModeChange,
                             onOpenBankPayout = { firmId, site, monthYear ->
                                 navController.navigate(Routes.bankPayout(firmId, site, monthYear))
                             }
@@ -711,7 +836,9 @@ fun CrewBookApp(
                             onSaveUpdateConfig = updater::saveConfig,
                             onCheckForUpdates = { updater.checkForUpdates(manual = true) },
                             onCancelUpdateCheck = updater::cancelCheck,
-                            onOpenUpdateDialog = updater::reopenDialog
+                            onOpenUpdateDialog = updater::reopenDialog,
+                            themeMode = userPrefs.themeMode,
+                            onThemeModeChange = onThemeModeChange
                         )
                     }
 
@@ -1016,6 +1143,68 @@ fun CrewBookApp(
                                 pendingHireCandidate = cand
                                 navController.navigate(Routes.EMPLOYEE_ADD)
                             }
+                        )
+                    }
+
+                    composable(
+                        route = Routes.SITE_COMMAND,
+                        arguments = listOf(
+                            navArgument("firmId") { type = NavType.StringType; defaultValue = DefaultFirms.UTILITY_ID },
+                            navArgument("site") { type = NavType.StringType; defaultValue = DefaultSites.ALL_SITES }
+                        )
+                    ) { backStackEntry ->
+                        val firmArg = backStackEntry.arguments?.getString("firmId")?.let { Uri.decode(it) } ?: defaultFirmIdForCreate
+                        val siteArg = backStackEntry.arguments?.getString("site")?.let { Uri.decode(it) } ?: DefaultSites.ALL_SITES
+                        val firmObj = firms.firstOrNull { it.id == firmArg } ?: firms.firstOrNull() ?: DefaultFirms.list.first()
+                        SiteCommandCenterScreen(
+                            firm = firmObj,
+                            siteLocation = siteArg,
+                            employees = employeesList,
+                            attendanceRecords = attendanceRecords,
+                            slips = slipsList,
+                            deductionConfigs = deductionConfigs,
+                            advances = advances,
+                            monthlyBillings = monthlyBillings,
+                            siteExpenses = siteExpenses,
+                            ppeIssues = ppeIssues,
+                            jobRequisitions = jobRequisitions,
+                            onBack = { navController.popBackStack() },
+                            onOpenCrew = { fId, site ->
+                                viewModel.setSelectedFirm(fId)
+                                viewModel.setSelectedSite(site)
+                                viewModel.setEmployeeFilter(EmployeeFilter.ACTIVE)
+                                navController.navigate(Routes.EMPLOYEES)
+                            },
+                            onOpenRateSheets = { fId, site, sheetType ->
+                                navController.navigate(Routes.rateSheets(fId, sheetType, site))
+                            },
+                            onOpenAttendanceUpload = { fId, site, monthYear, mode ->
+                                navController.navigate(Routes.attendanceUpload(fId, monthYear, mode, site))
+                            },
+                            onOpenSalarySheets = { fId, site ->
+                                viewModel.setSelectedFirm(fId)
+                                viewModel.setSelectedSite(site)
+                                navController.navigate(Routes.SHEETS)
+                            },
+                            onOpenSlips = { fId, site, monthYear ->
+                                viewModel.setSelectedFirm(fId)
+                                viewModel.setSelectedSite(site)
+                                viewModel.setSlipMonthFilter(monthYear)
+                                navController.navigate(Routes.SLIPS)
+                            },
+                            onOpenSlipGenerator = { fId, site ->
+                                viewModel.setSelectedFirm(fId)
+                                viewModel.setSelectedSite(site)
+                                navController.navigate(Routes.slipGenerator())
+                            },
+                            onOpenBankPayout = { fId, site, monthYear ->
+                                navController.navigate(Routes.bankPayout(fId, site, monthYear))
+                            },
+                            onOpenAdvances = { navController.navigate(Routes.advances()) },
+                            onOpenSiteProfit = { navController.navigate(Routes.SITE_PROFIT) },
+                            onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
+                            onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
+                            onOpenEmployee = { empId -> navController.navigate(Routes.employeeDetail(empId)) }
                         )
                     }
 

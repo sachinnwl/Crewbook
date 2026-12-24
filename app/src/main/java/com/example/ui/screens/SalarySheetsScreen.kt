@@ -78,6 +78,7 @@ import com.example.data.model.SalarySlip
 import com.example.ui.components.BillingSummaryCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmSwitcherBar
+import com.example.ui.components.SegmentedViewToggle
 import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
@@ -111,6 +112,8 @@ fun SalarySheetsScreen(
     onSaveBilling: (MonthlyBilling) -> Unit,
     onExportExcel: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
     onExportPdf: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
+    isTableMode: Boolean = true,
+    onTableModeChange: (Boolean) -> Unit = {},
     onGenerateSlips: (monthYear: String, rows: List<SalarySheetRow>, attendanceToSave: List<AttendanceEntry>) -> Unit
 ) {
     val context = LocalContext.current
@@ -127,6 +130,7 @@ fun SalarySheetsScreen(
     var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
     val sheetType = SalarySheetType.fromRaw(sheetTypeName)
     var rowFilter by remember { mutableStateOf("ALL") } // ALL, MISSING, OT, ADV
+    var expandedEmpId by remember { mutableStateOf<String?>(null) }
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
     var showFillAllDialog by remember { mutableStateOf(false) }
@@ -629,67 +633,116 @@ fun SalarySheetsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        listOf(
-                            "ALL" to "All (${computedRows.size})",
-                            "MISSING" to "Missing Days ($missingDaysCount)",
-                            "OT" to "Has OT ($otFilledCount)",
-                            "ADV" to "Has Adv (${computedRows.count { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }})"
-                        ).forEach { (key, label) ->
-                            FilterChip(
-                                selected = rowFilter == key,
-                                onClick = { rowFilter = key },
-                                label = { Text(label, maxLines = 1) },
-                                modifier = Modifier.testTag("sheet_filter_${key.lowercase()}")
-                            )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(
+                                "ALL" to "All (${computedRows.size})",
+                                "MISSING" to "Missing ($missingDaysCount)",
+                                "OT" to "OT ($otFilledCount)",
+                                "ADV" to "Adv (${computedRows.count { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }})"
+                            ).forEach { (key, label) ->
+                                FilterChip(
+                                    selected = rowFilter == key,
+                                    onClick = { rowFilter = key },
+                                    label = { Text(label, maxLines = 1) },
+                                    modifier = Modifier.testTag("sheet_filter_${key.lowercase()}")
+                                )
+                            }
                         }
+                        SegmentedViewToggle(
+                            isTableMode = isTableMode,
+                            onToggle = onTableModeChange,
+                            testTagPrefix = "sheets_view"
+                        )
                     }
                 }
-                items(visibleRows, key = { it.employee.id }) { row ->
-                    val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
-                    AttendanceSalaryCard(
-                        row = row,
-                        isCompliance = isCompliance,
-                        hoursPerDay = hoursPerDay,
-                        prevCarryForward = prevCarryByEmp[row.employee.id] ?: 0.0,
-                        onChangePresent = { valNum ->
-                            updateDraft(row.employee) { it.copy(presentDays = valNum.coerceIn(0.0, 31.0)) }
-                        },
-                        onChangeOtDays = { valNum ->
-                            val days = valNum.coerceIn(0.0, 31.0)
-                            val hrs = ((days * hoursPerDay) * 100.0).roundToLong() / 100.0
-                            updateDraft(row.employee) { it.copy(otDays = days, otHours = hrs) }
-                        },
-                        onChangeOtHours = { valNum ->
-                            val hrs = valNum.coerceIn(0.0, 500.0)
-                            val days = ((hrs / hoursPerDay) * 1000.0).roundToLong() / 1000.0
-                            updateDraft(row.employee) { it.copy(otHours = hrs, otDays = days) }
-                        },
-                        onChangePieceUnits = { valNum ->
-                            updateDraft(row.employee) { it.copy(pieceUnits = valNum.coerceIn(0.0, 1_000_000.0)) }
-                        },
-                        onChangePieceRate = { valNum ->
-                            updateDraft(row.employee) { it.copy(pieceRate = valNum.coerceIn(0.0, 100_000.0)) }
-                        },
-                        onChangeAdvance = { valNum ->
-                            updateDraft(row.employee) {
-                                if (isCompliance) it.copy(complianceAdvance = valNum.coerceAtLeast(0.0))
-                                else it.copy(actualAdvance = valNum.coerceAtLeast(0.0))
+                if (isTableMode) {
+                    item { SheetLedgerHeader() }
+                    items(visibleRows.size, key = { visibleRows[it].employee.id }) { idx ->
+                        val row = visibleRows[idx]
+                        val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
+                        val isExpanded = expandedEmpId == row.employee.id
+                        SheetLedgerRow(
+                            row = row,
+                            index = idx,
+                            expanded = isExpanded,
+                            onToggleExpand = {
+                                expandedEmpId = if (isExpanded) null else row.employee.id
+                            },
+                            onChangePresent = { valNum ->
+                                updateDraft(row.employee) { it.copy(presentDays = valNum.coerceIn(0.0, 31.0)) }
+                            },
+                            onChangeOtDays = { valNum ->
+                                val days = valNum.coerceIn(0.0, 31.0)
+                                val hrs = ((days * hoursPerDay) * 100.0).roundToLong() / 100.0
+                                updateDraft(row.employee) { it.copy(otDays = days, otHours = hrs) }
+                            },
+                            onChangeAdvance = { valNum ->
+                                updateDraft(row.employee) {
+                                    if (isCompliance) it.copy(complianceAdvance = valNum.coerceAtLeast(0.0))
+                                    else it.copy(actualAdvance = valNum.coerceAtLeast(0.0))
+                                }
+                            },
+                            onChangeOther = { valNum ->
+                                updateDraft(row.employee) {
+                                    if (isCompliance) it.copy(complianceOtherDeduction = valNum.coerceAtLeast(0.0))
+                                    else it.copy(actualOtherDeduction = valNum.coerceAtLeast(0.0))
+                                }
                             }
-                        },
-                        onChangeCarryForward = { valNum ->
-                            updateDraft(row.employee) { it.copy(advanceCarryForward = valNum.coerceIn(0.0, 10_000_000.0)) }
-                        },
-                        onChangeOther = { valNum ->
-                            updateDraft(row.employee) {
-                                if (isCompliance) it.copy(complianceOtherDeduction = valNum.coerceAtLeast(0.0))
-                                else it.copy(actualOtherDeduction = valNum.coerceAtLeast(0.0))
+                        )
+                    }
+                } else {
+                    items(visibleRows, key = { it.employee.id }) { row ->
+                        val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
+                        AttendanceSalaryCard(
+                            row = row,
+                            isCompliance = isCompliance,
+                            hoursPerDay = hoursPerDay,
+                            prevCarryForward = prevCarryByEmp[row.employee.id] ?: 0.0,
+                            onChangePresent = { valNum ->
+                                updateDraft(row.employee) { it.copy(presentDays = valNum.coerceIn(0.0, 31.0)) }
+                            },
+                            onChangeOtDays = { valNum ->
+                                val days = valNum.coerceIn(0.0, 31.0)
+                                val hrs = ((days * hoursPerDay) * 100.0).roundToLong() / 100.0
+                                updateDraft(row.employee) { it.copy(otDays = days, otHours = hrs) }
+                            },
+                            onChangeOtHours = { valNum ->
+                                val hrs = valNum.coerceIn(0.0, 500.0)
+                                val days = ((hrs / hoursPerDay) * 1000.0).roundToLong() / 1000.0
+                                updateDraft(row.employee) { it.copy(otHours = hrs, otDays = days) }
+                            },
+                            onChangePieceUnits = { valNum ->
+                                updateDraft(row.employee) { it.copy(pieceUnits = valNum.coerceIn(0.0, 1_000_000.0)) }
+                            },
+                            onChangePieceRate = { valNum ->
+                                updateDraft(row.employee) { it.copy(pieceRate = valNum.coerceIn(0.0, 100_000.0)) }
+                            },
+                            onChangeAdvance = { valNum ->
+                                updateDraft(row.employee) {
+                                    if (isCompliance) it.copy(complianceAdvance = valNum.coerceAtLeast(0.0))
+                                    else it.copy(actualAdvance = valNum.coerceAtLeast(0.0))
+                                }
+                            },
+                            onChangeCarryForward = { valNum ->
+                                updateDraft(row.employee) { it.copy(advanceCarryForward = valNum.coerceIn(0.0, 10_000_000.0)) }
+                            },
+                            onChangeOther = { valNum ->
+                                updateDraft(row.employee) {
+                                    if (isCompliance) it.copy(complianceOtherDeduction = valNum.coerceAtLeast(0.0))
+                                    else it.copy(actualOtherDeduction = valNum.coerceAtLeast(0.0))
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }

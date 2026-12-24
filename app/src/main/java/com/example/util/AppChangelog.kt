@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.6",
+            versionCode = 14,
+            date = "24 Dec 2026",
+            changes = listOf(
+                "Redesigned Intelligent Home: New Executive Progress Card with live close ring, 6-Step Monthly Payroll Flow (Rates → Mandays → OT → Sheet → Slips → NEFT), Smart Action Inbox with one-tap fixes, Contract Sites Hub, and collapsible secondary panels.",
+                "Site Command Center: Dedicated one-view-per-site workspace with 3 animated Progress Rings, wage vs client RA bill financials, bank-ready/IFSC & PPE stats, site-scoped anomalies, 9 quick actions, and WhatsApp site report export.",
+                "Smart Anomaly Detection: Live offline-safe checks for missing daily rates, missing mandays, blocked NEFT slips (missing/invalid IFSC), OT spikes, high advances (>50% wage), duplicate IDs, and unbilled sites.",
+                "Ledger Table Views & Theme Switcher: Crisp expandable Table | Cards view toggles for Salary Sheets and Salary Slips plus an instant System | Light | Dark theme picker in More → Appearance (saved locally)."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.5",
             versionCode = 13,
             date = "23 Dec 2026",

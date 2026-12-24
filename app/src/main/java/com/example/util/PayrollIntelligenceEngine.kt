@@ -1,0 +1,842 @@
+package com.example.util
+
+import com.example.data.model.AdvanceEntry
+import com.example.data.model.AttendanceEntry
+import com.example.data.model.BusinessProfile
+import com.example.data.model.DeductionConfig
+import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
+import com.example.data.model.Employee
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.JobRequisition
+import com.example.data.model.MonthlyBilling
+import com.example.data.model.PaymentStatus
+import com.example.data.model.PayrollFormatters
+import com.example.data.model.PpeIssue
+import com.example.data.model.PpeStatus
+import com.example.data.model.RequisitionStatus
+import com.example.data.model.SalarySheetType
+import com.example.data.model.SalarySlip
+import com.example.data.model.SiteExpense
+import java.util.Locale
+
+enum class StepStatus {
+    DONE,
+    IN_PROGRESS,
+    BLOCKED,
+    OPTIONAL
+}
+
+enum class PayrollStepKey(val title: String, val shortTitle: String) {
+    RATES("Rates", "Rates"),
+    MANDAYS("Mandays", "Days"),
+    OT("OT Days", "OT"),
+    SHEET("Sheet", "Sheet"),
+    SLIPS("Slips", "Slips"),
+    NEFT("NEFT", "NEFT")
+}
+
+data class PayrollCloseStep(
+    val key: PayrollStepKey,
+    val title: String,
+    val metricLabel: String,
+    val progress: Float,
+    val doneCount: Int,
+    val totalCount: Int,
+    val status: StepStatus,
+    val firmId: String,
+    val siteLocation: String,
+    val monthYear: String
+)
+
+enum class AnomalySeverity(val label: String, val rank: Int) {
+    CRITICAL("Critical", 0),
+    WARNING("Review", 1),
+    INFO("Info", 2)
+}
+
+enum class AnomalyActionType {
+    OPEN_RATE_SHEETS,
+    OPEN_MANDAYS_UPLOAD,
+    OPEN_OT_UPLOAD,
+    OPEN_SALARY_SHEETS,
+    OPEN_SLIPS,
+    OPEN_BANK_PAYOUT,
+    OPEN_EMPLOYEES,
+    OPEN_ADVANCES,
+    OPEN_SITE_PROFIT,
+    OPEN_PPE_LOG,
+    OPEN_HIRING_BOARD,
+    OPEN_SITE_COMMAND
+}
+
+data class PayrollAnomaly(
+    val id: String,
+    val severity: AnomalySeverity,
+    val title: String,
+    val subtitle: String,
+    val actionLabel: String,
+    val actionType: AnomalyActionType,
+    val firmId: String,
+    val siteLocation: String,
+    val monthYear: String
+)
+
+data class SiteCommandSnapshot(
+    val firm: BusinessProfile,
+    val siteLocation: String,
+    val monthYear: String,
+    val sheetType: SalarySheetType,
+    val activeCrew: Int,
+    val totalCrew: Int,
+    val mandaysFilled: Int,
+    val otWorkersCount: Int,
+    val totalMandays: Double,
+    val totalOtDays: Double,
+    val ratesConfiguredCount: Int,
+    val slipsGeneratedCount: Int,
+    val slipsPaidCount: Int,
+    val slipsPendingCount: Int,
+    val bankReadyCount: Int,
+    val bankMissingCount: Int,
+    val estimatedWages: Double,
+    val estimatedDeductions: Double,
+    val estimatedNetPay: Double,
+    val employerStatutory: Double,
+    val clientBillAmount: Double,
+    val serviceChargePercent: Double,
+    val siteExpensesTotal: Double,
+    val netProfit: Double,
+    val advanceOutstanding: Double,
+    val unpaidSlipsAmount: Double,
+    val paidSlipsAmount: Double,
+    val unreturnedPpeCount: Int,
+    val openHiringSeats: Int,
+    val attendanceProgress: Float,
+    val slipsProgress: Float,
+    val paidProgress: Float,
+    val overallCloseProgress: Float,
+    val steps: List<PayrollCloseStep>,
+    val anomalies: List<PayrollAnomaly>,
+    val activeEmployees: List<Employee>
+)
+
+data class SiteHubRow(
+    val firmId: String,
+    val firmShortCode: String,
+    val siteLocation: String,
+    val activeCrew: Int,
+    val mandaysFilled: Int,
+    val readinessProgress: Float,
+    val estimatedNetPay: Double,
+    val criticalCount: Int,
+    val warningCount: Int
+)
+
+object PayrollIntelligenceEngine {
+
+    private fun matchesFirm(itemFirmId: String, targetFirmId: String): Boolean =
+        targetFirmId == DefaultFirms.ALL_FIRMS_ID || itemFirmId == targetFirmId
+
+    private fun matchesSite(itemSite: String, targetSite: String): Boolean =
+        targetSite == DefaultSites.ALL_SITES ||
+            itemSite.trim().equals(targetSite.trim(), ignoreCase = true)
+
+    fun computeCloseSteps(
+        firmId: String,
+        siteLocation: String,
+        monthYear: String,
+        sheetType: SalarySheetType = SalarySheetType.ACTUAL,
+        employees: List<Employee>,
+        attendanceRecords: List<AttendanceEntry>,
+        slips: List<SalarySlip>,
+        deductionConfigs: List<DeductionConfig> = emptyList(),
+        advances: List<AdvanceEntry> = emptyList()
+    ): List<PayrollCloseStep> {
+        val activeCrew = employees.filter {
+            it.statusEnum != EmploymentStatus.INACTIVE &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }
+        val activeIds = activeCrew.mapTo(HashSet()) { it.id }
+        val total = activeCrew.size
+
+        val ratesSet = activeCrew.count { it.dailyRateFor(sheetType) > 0.0 }
+        val rateProgress = if (total == 0) 0f else ratesSet.toFloat() / total
+
+        val monthAtt = attendanceRecords.filter {
+            it.monthYear == monthYear && it.employeeId in activeIds
+        }
+        val attByEmp = monthAtt.associateBy { it.employeeId }
+        val mandaysFilled = activeCrew.count { (attByEmp[it.id]?.presentDays ?: 0.0) > 0.0 }
+        val mandaysProgress = if (total == 0) 0f else mandaysFilled.toFloat() / total
+
+        val otWorkers = activeCrew.count {
+            val a = attByEmp[it.id]
+            (a?.otDays ?: 0.0) > 0.0 || (a?.otHours ?: 0.0) > 0.0
+        }
+        val otProgress = if (otWorkers > 0) 1f else if (mandaysFilled > 0) 0.5f else 0f
+
+        val configByFirm = deductionConfigs.associateBy { "${it.firmId}|${it.sheetType}" }
+        val advBal = PayrollCalculator.advanceBalancesByEmployee(advances)
+        var estNetTotal = 0.0
+        activeCrew.forEach { emp ->
+            val att = attByEmp[emp.id]
+            if (att != null && att.presentDays > 0.0) {
+                val cfg = configByFirm["${emp.firmId}|${sheetType.name}"]
+                    ?: DeductionConfig.defaultFor(emp.firmId, sheetType)
+                val row = PayrollCalculator.calculateRow(
+                    employee = emp,
+                    attendance = att,
+                    sheetType = sheetType,
+                    config = cfg,
+                    monthYear = monthYear,
+                    pendingAdvanceBalance = advBal[emp.id] ?: 0.0
+                )
+                estNetTotal += row.netPay
+            }
+        }
+        val sheetReady = mandaysFilled
+        val sheetProgress = mandaysProgress
+
+        val monthSlips = slips.filter {
+            it.monthYear == monthYear &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation) &&
+                it.sheetTypeEnum == sheetType
+        }
+        val slipEmpIds = monthSlips.mapTo(HashSet()) { it.employeeId }
+        val slipsDone = slipEmpIds.count { it in activeIds }.coerceAtMost(total)
+        val slipsProgress = if (total == 0) 0f else slipsDone.toFloat() / total
+
+        val paidCount = monthSlips.count { it.paymentStatusEnum == PaymentStatus.PAID }
+        val slipsTotal = monthSlips.size
+        val neftProgress = if (slipsTotal == 0) 0f else paidCount.toFloat() / slipsTotal
+
+        val resolvedFirmId = if (firmId == DefaultFirms.ALL_FIRMS_ID) {
+            activeCrew.firstOrNull()?.firmId ?: DefaultFirms.UTILITY_ID
+        } else firmId
+
+        return listOf(
+            PayrollCloseStep(
+                key = PayrollStepKey.RATES,
+                title = "Rates",
+                metricLabel = "$ratesSet/$total",
+                progress = rateProgress,
+                doneCount = ratesSet,
+                totalCount = total,
+                status = when {
+                    total == 0 -> StepStatus.OPTIONAL
+                    ratesSet == total -> StepStatus.DONE
+                    ratesSet == 0 -> StepStatus.BLOCKED
+                    else -> StepStatus.IN_PROGRESS
+                },
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            ),
+            PayrollCloseStep(
+                key = PayrollStepKey.MANDAYS,
+                title = "Mandays",
+                metricLabel = "$mandaysFilled/$total",
+                progress = mandaysProgress,
+                doneCount = mandaysFilled,
+                totalCount = total,
+                status = when {
+                    total == 0 -> StepStatus.OPTIONAL
+                    mandaysFilled == total -> StepStatus.DONE
+                    mandaysFilled == 0 -> StepStatus.BLOCKED
+                    else -> StepStatus.IN_PROGRESS
+                },
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            ),
+            PayrollCloseStep(
+                key = PayrollStepKey.OT,
+                title = "OT Days",
+                metricLabel = if (otWorkers > 0) "$otWorkers wkr" else "None",
+                progress = otProgress,
+                doneCount = otWorkers,
+                totalCount = total,
+                status = if (otWorkers > 0) StepStatus.DONE else StepStatus.OPTIONAL,
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            ),
+            PayrollCloseStep(
+                key = PayrollStepKey.SHEET,
+                title = "Sheet",
+                metricLabel = if (estNetTotal > 0.0) shortInr(estNetTotal) else "$sheetReady/$total",
+                progress = sheetProgress,
+                doneCount = sheetReady,
+                totalCount = total,
+                status = when {
+                    total == 0 -> StepStatus.OPTIONAL
+                    sheetReady == total && ratesSet == total -> StepStatus.DONE
+                    sheetReady > 0 -> StepStatus.IN_PROGRESS
+                    else -> StepStatus.BLOCKED
+                },
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            ),
+            PayrollCloseStep(
+                key = PayrollStepKey.SLIPS,
+                title = "Slips",
+                metricLabel = "$slipsDone/$total",
+                progress = slipsProgress,
+                doneCount = slipsDone,
+                totalCount = total,
+                status = when {
+                    total == 0 -> StepStatus.OPTIONAL
+                    slipsDone == total -> StepStatus.DONE
+                    slipsDone > 0 -> StepStatus.IN_PROGRESS
+                    else -> StepStatus.BLOCKED
+                },
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            ),
+            PayrollCloseStep(
+                key = PayrollStepKey.NEFT,
+                title = "NEFT",
+                metricLabel = "$paidCount/$slipsTotal",
+                progress = neftProgress,
+                doneCount = paidCount,
+                totalCount = slipsTotal,
+                status = when {
+                    slipsTotal == 0 -> StepStatus.OPTIONAL
+                    paidCount == slipsTotal -> StepStatus.DONE
+                    paidCount > 0 -> StepStatus.IN_PROGRESS
+                    else -> StepStatus.BLOCKED
+                },
+                firmId = resolvedFirmId,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        )
+    }
+
+    fun detectAnomalies(
+        firmId: String,
+        siteLocation: String,
+        monthYear: String,
+        sheetType: SalarySheetType = SalarySheetType.ACTUAL,
+        employees: List<Employee>,
+        attendanceRecords: List<AttendanceEntry>,
+        slips: List<SalarySlip>,
+        advances: List<AdvanceEntry>,
+        monthlyBillings: List<MonthlyBilling>,
+        ppeIssues: List<PpeIssue>,
+        jobRequisitions: List<JobRequisition>
+    ): List<PayrollAnomaly> {
+        val alerts = mutableListOf<PayrollAnomaly>()
+        val scopeLabel = if (siteLocation == DefaultSites.ALL_SITES) "this scope" else siteLocation
+        val targetFirmForNav = if (firmId == DefaultFirms.ALL_FIRMS_ID) {
+            employees.firstOrNull { it.statusEnum != EmploymentStatus.INACTIVE }?.firmId ?: DefaultFirms.UTILITY_ID
+        } else firmId
+
+        val activeCrew = employees.filter {
+            it.statusEnum != EmploymentStatus.INACTIVE &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }
+        val activeIds = activeCrew.mapTo(HashSet()) { it.id }
+        val empById = activeCrew.associateBy { it.id }
+
+        val monthAtt = attendanceRecords.filter {
+            it.monthYear == monthYear && it.employeeId in activeIds
+        }
+        val attByEmp = monthAtt.associateBy { it.employeeId }
+
+        // 1. Critical: Missing Daily Rates
+        val zeroRateEmps = activeCrew.filter { it.dailyRateFor(sheetType) <= 0.0 }
+        if (zeroRateEmps.isNotEmpty()) {
+            val firstFirm = zeroRateEmps.first().firmId.ifBlank { targetFirmForNav }
+            alerts += PayrollAnomaly(
+                id = "zero_rates_${firmId}_${siteLocation}_${sheetType.name}",
+                severity = AnomalySeverity.CRITICAL,
+                title = "${zeroRateEmps.size} crew missing ${sheetType.shortLabel} daily rate",
+                subtitle = "Set rates before generating slips for $scopeLabel",
+                actionLabel = "Sync Rates",
+                actionType = AnomalyActionType.OPEN_RATE_SHEETS,
+                firmId = firstFirm,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 2. Critical: Missing Mandays
+        val missingDaysEmps = activeCrew.filter { (attByEmp[it.id]?.presentDays ?: 0.0) <= 0.0 }
+        if (missingDaysEmps.isNotEmpty() && activeCrew.isNotEmpty()) {
+            val firstFirm = missingDaysEmps.first().firmId.ifBlank { targetFirmForNav }
+            alerts += PayrollAnomaly(
+                id = "missing_days_${firmId}_${siteLocation}_$monthYear",
+                severity = if (attByEmp.isEmpty()) AnomalySeverity.WARNING else AnomalySeverity.CRITICAL,
+                title = "${missingDaysEmps.size} of ${activeCrew.size} crew missing mandays",
+                subtitle = "${PayrollFormatters.monthLabelFromKey(monthYear)} attendance incomplete in $scopeLabel",
+                actionLabel = "Upload Days",
+                actionType = AnomalyActionType.OPEN_MANDAYS_UPLOAD,
+                firmId = firstFirm,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 3. Critical: Pending Slips missing/invalid Bank Account or IFSC
+        val scopedSlips = slips.filter {
+            it.monthYear == monthYear &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }
+        val pendingSlips = scopedSlips.filter { it.paymentStatusEnum == PaymentStatus.PENDING }
+        val bankIssueSlips = pendingSlips.filter { slip ->
+            val emp = empById[slip.employeeId] ?: employees.firstOrNull { it.id == slip.employeeId }
+            BankTransferEngine.validateForPayout(
+                emp?.bankAccountNumber.orEmpty(),
+                emp?.ifscCode.orEmpty(),
+                slip.netPay
+            ) != null
+        }
+        if (bankIssueSlips.isNotEmpty()) {
+            val firstFirm = bankIssueSlips.first().firmId.ifBlank { targetFirmForNav }
+            alerts += PayrollAnomaly(
+                id = "bank_issues_${firmId}_${siteLocation}_$monthYear",
+                severity = AnomalySeverity.CRITICAL,
+                title = "${bankIssueSlips.size} pending slips blocked for NEFT",
+                subtitle = "Missing or invalid account number / IFSC",
+                actionLabel = "Fix Bank",
+                actionType = AnomalyActionType.OPEN_BANK_PAYOUT,
+                firmId = firstFirm,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 4. Warning: OT Spikes
+        val otSpikes = activeCrew.filter { emp ->
+            val a = attByEmp[emp.id] ?: return@filter false
+            a.otDays > 10.0 || a.otHours > 80.0 || (a.presentDays > 0.0 && a.otDays > a.presentDays)
+        }
+        if (otSpikes.isNotEmpty()) {
+            val firstFirm = otSpikes.first().firmId.ifBlank { targetFirmForNav }
+            val sampleNames = otSpikes.take(2).joinToString(", ") { it.fullName.substringBefore(" ") }
+            alerts += PayrollAnomaly(
+                id = "ot_spike_${firmId}_${siteLocation}_$monthYear",
+                severity = AnomalySeverity.WARNING,
+                title = "Unusual OT spike for ${otSpikes.size} worker${if (otSpikes.size == 1) "" else "s"}",
+                subtitle = "Check $sampleNames (OT > 10d or > present days)",
+                actionLabel = "Review OT",
+                actionType = AnomalyActionType.OPEN_SALARY_SHEETS,
+                firmId = firstFirm,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 5. Warning: High Pending Advance (> 50% of estimated monthly gross)
+        val advBalances = PayrollCalculator.advanceBalancesByEmployee(advances)
+        val highAdvEmps = activeCrew.filter { emp ->
+            val bal = advBalances[emp.id] ?: 0.0
+            if (bal <= 0.0) return@filter false
+            val rate = emp.dailyRateFor(sheetType)
+            if (rate <= 0.0) return@filter false
+            val attDays = attByEmp[emp.id]?.presentDays?.takeIf { it > 0.0 } ?: 26.0
+            bal > (rate * attDays * 0.5)
+        }
+        if (highAdvEmps.isNotEmpty()) {
+            alerts += PayrollAnomaly(
+                id = "high_adv_${firmId}_${siteLocation}_$monthYear",
+                severity = AnomalySeverity.WARNING,
+                title = "${highAdvEmps.size} crew have high advance (>50% wage)",
+                subtitle = "Verify recovery or carry-forward before payout",
+                actionLabel = "Advance",
+                actionType = AnomalyActionType.OPEN_ADVANCES,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 6. Warning: Duplicate Emp Code / UAN / Aadhaar within same firm
+        val dupCount = countDuplicatesInScope(activeCrew)
+        if (dupCount > 0) {
+            alerts += PayrollAnomaly(
+                id = "dups_${firmId}_$siteLocation",
+                severity = AnomalySeverity.WARNING,
+                title = "$dupCount duplicate ID record${if (dupCount == 1) "" else "s"} detected",
+                subtitle = "Matching Emp Code, UAN, or Aadhaar within the same firm",
+                actionLabel = "Audit Crew",
+                actionType = AnomalyActionType.OPEN_EMPLOYEES,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 7. Warning: Unbilled active contract site
+        if (activeCrew.isNotEmpty() && firmId != DefaultFirms.ALL_FIRMS_ID) {
+            val activeBilling = monthlyBillings.firstOrNull {
+                it.firmId == firmId &&
+                    it.monthYear == monthYear &&
+                    it.siteLocation.equals(siteLocation, ignoreCase = true)
+            }
+            if ((activeBilling?.clientBillAmount ?: 0.0) <= 0.0) {
+                alerts += PayrollAnomaly(
+                    id = "unbilled_${firmId}_${siteLocation}_$monthYear",
+                    severity = AnomalySeverity.WARNING,
+                    title = "Client bill not entered for ${PayrollFormatters.monthLabelFromKey(monthYear)}",
+                    subtitle = "Add RA bill amount to track real net profit for $scopeLabel",
+                    actionLabel = "Site Profit",
+                    actionType = AnomalyActionType.OPEN_SITE_PROFIT,
+                    firmId = firmId,
+                    siteLocation = siteLocation,
+                    monthYear = monthYear
+                )
+            }
+        }
+
+        // 8. Info: Pending Unpaid Slips
+        if (pendingSlips.isNotEmpty()) {
+            val pendingSum = pendingSlips.sumOf { it.netPay }
+            alerts += PayrollAnomaly(
+                id = "unpaid_slips_${firmId}_${siteLocation}_$monthYear",
+                severity = AnomalySeverity.INFO,
+                title = "${pendingSlips.size} unpaid slips (${PayrollFormatters.formatInr(pendingSum)})",
+                subtitle = "Ready to mark paid or release via Bank NEFT",
+                actionLabel = "Open Slips",
+                actionType = AnomalyActionType.OPEN_SLIPS,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 9. Info: Unreturned PPE
+        val unreturnedPpe = ppeIssues.filter {
+            it.statusEnum == PpeStatus.ISSUED &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }.sumOf { it.quantity.coerceAtLeast(1) }
+        if (unreturnedPpe > 0) {
+            alerts += PayrollAnomaly(
+                id = "ppe_out_${firmId}_$siteLocation",
+                severity = AnomalySeverity.INFO,
+                title = "$unreturnedPpe PPE / uniform items currently issued",
+                subtitle = "Track returns before worker exits in $scopeLabel",
+                actionLabel = "PPE Log",
+                actionType = AnomalyActionType.OPEN_PPE_LOG,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        // 10. Info: Open Hiring Seats
+        val openSeats = jobRequisitions.filter {
+            it.statusEnum == RequisitionStatus.OPEN &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }.sumOf { it.remainingCount }
+        if (openSeats > 0) {
+            alerts += PayrollAnomaly(
+                id = "hiring_open_${firmId}_$siteLocation",
+                severity = AnomalySeverity.INFO,
+                title = "$openSeats open manpower seat${if (openSeats == 1) "" else "s"} needed",
+                subtitle = "Active hiring requisitions waiting to be filled",
+                actionLabel = "Hiring",
+                actionType = AnomalyActionType.OPEN_HIRING_BOARD,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear
+            )
+        }
+
+        return alerts.sortedBy { it.severity.rank }
+    }
+
+    fun buildSiteSnapshot(
+        firm: BusinessProfile,
+        siteLocation: String,
+        monthYear: String,
+        sheetType: SalarySheetType,
+        employees: List<Employee>,
+        attendanceRecords: List<AttendanceEntry>,
+        slips: List<SalarySlip>,
+        deductionConfigs: List<DeductionConfig>,
+        advances: List<AdvanceEntry>,
+        monthlyBillings: List<MonthlyBilling>,
+        siteExpenses: List<SiteExpense>,
+        ppeIssues: List<PpeIssue>,
+        jobRequisitions: List<JobRequisition>
+    ): SiteCommandSnapshot {
+        val siteEmps = employees.filter {
+            it.firmId == firm.id &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true)
+        }
+        val activeEmps = siteEmps.filter { it.statusEnum != EmploymentStatus.INACTIVE }
+            .sortedBy { it.fullName.lowercase(Locale.US) }
+        val activeIds = activeEmps.mapTo(HashSet()) { it.id }
+
+        val monthAtt = attendanceRecords.filter {
+            it.monthYear == monthYear && it.employeeId in activeIds
+        }
+        val attByEmp = monthAtt.associateBy { it.employeeId }
+        val advBalances = PayrollCalculator.advanceBalancesByEmployee(advances)
+        val config = deductionConfigs.firstOrNull {
+            it.firmId == firm.id && it.sheetType == sheetType.name
+        } ?: DeductionConfig.defaultFor(firm.id, sheetType)
+
+        val rows = activeEmps.map { emp ->
+            val att = attByEmp[emp.id] ?: AttendanceEntry(
+                firmId = firm.id,
+                firmName = firm.companyName,
+                siteLocation = siteLocation,
+                employeeId = emp.id,
+                employeeName = emp.fullName,
+                empCode = emp.empCode,
+                monthYear = monthYear
+            )
+            PayrollCalculator.calculateRow(
+                employee = emp,
+                attendance = att,
+                sheetType = sheetType,
+                config = config,
+                monthYear = monthYear,
+                pendingAdvanceBalance = advBalances[emp.id] ?: 0.0
+            )
+        }
+        val totals = PayrollCalculator.calculateTotals(rows)
+        val employerStat = totals.totalEmployerPf + totals.totalEmployerEsic + totals.totalEmployerMlwf
+
+        val siteSlips = slips.filter {
+            it.firmId == firm.id &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true) &&
+                it.monthYear == monthYear &&
+                it.sheetTypeEnum == sheetType
+        }
+        val paidSlips = siteSlips.filter { it.paymentStatusEnum == PaymentStatus.PAID }
+        val pendingSlips = siteSlips.filter { it.paymentStatusEnum == PaymentStatus.PENDING }
+        val empById = siteEmps.associateBy { it.id }
+
+        var bankReady = 0
+        var bankMissing = 0
+        pendingSlips.forEach { s ->
+            val e = empById[s.employeeId]
+            val err = BankTransferEngine.validateForPayout(
+                e?.bankAccountNumber.orEmpty(),
+                e?.ifscCode.orEmpty(),
+                s.netPay
+            )
+            if (err == null) bankReady++ else bankMissing++
+        }
+
+        val billing = monthlyBillings.firstOrNull {
+            it.firmId == firm.id &&
+                it.monthYear == monthYear &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true)
+        }
+        val expensesTotal = siteExpenses.filter {
+            it.firmId == firm.id &&
+                it.monthYear == monthYear &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true)
+        }.sumOf { it.amount }
+
+        val billSummary = PayrollCalculator.calculateBillingSummary(
+            totalGross = totals.totalGross,
+            serviceChargePercent = billing?.serviceChargePercent ?: 0.0,
+            clientBillAmount = billing?.clientBillAmount ?: 0.0,
+            employerStatutoryCost = employerStat,
+            siteExpensesTotal = expensesTotal
+        )
+
+        val steps = computeCloseSteps(
+            firmId = firm.id,
+            siteLocation = siteLocation,
+            monthYear = monthYear,
+            sheetType = sheetType,
+            employees = employees,
+            attendanceRecords = attendanceRecords,
+            slips = slips,
+            deductionConfigs = deductionConfigs,
+            advances = advances
+        )
+        val anomalies = detectAnomalies(
+            firmId = firm.id,
+            siteLocation = siteLocation,
+            monthYear = monthYear,
+            sheetType = sheetType,
+            employees = employees,
+            attendanceRecords = attendanceRecords,
+            slips = slips,
+            advances = advances,
+            monthlyBillings = monthlyBillings,
+            ppeIssues = ppeIssues,
+            jobRequisitions = jobRequisitions
+        )
+
+        val activeCount = activeEmps.size
+        val mandaysFilled = activeEmps.count { (attByEmp[it.id]?.presentDays ?: 0.0) > 0.0 }
+        val otWorkers = activeEmps.count {
+            val a = attByEmp[it.id]
+            (a?.otDays ?: 0.0) > 0.0 || (a?.otHours ?: 0.0) > 0.0
+        }
+        val ratesSet = activeEmps.count { it.dailyRateFor(sheetType) > 0.0 }
+
+        val attProgress = if (activeCount == 0) 0f else mandaysFilled.toFloat() / activeCount
+        val slipEmpCount = siteSlips.map { it.employeeId }.distinct().count { it in activeIds }
+        val slipsProg = if (activeCount == 0) 0f else slipEmpCount.toFloat() / activeCount
+        val paidProg = if (siteSlips.isEmpty()) 0f else paidSlips.size.toFloat() / siteSlips.size
+
+        val overall = if (activeCount == 0) 0f else (
+            (if (ratesSet == activeCount) 1f else ratesSet.toFloat() / activeCount) * 0.2f +
+                attProgress * 0.3f +
+                slipsProg * 0.25f +
+                paidProg * 0.25f
+            ).coerceIn(0f, 1f)
+
+        val advOutstanding = activeEmps.sumOf { advBalances[it.id] ?: 0.0 }
+        val unreturnedPpe = ppeIssues.filter {
+            it.statusEnum == PpeStatus.ISSUED &&
+                it.firmId == firm.id &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true)
+        }.sumOf { it.quantity.coerceAtLeast(1) }
+        val openSeats = jobRequisitions.filter {
+            it.statusEnum == RequisitionStatus.OPEN &&
+                it.firmId == firm.id &&
+                it.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true)
+        }.sumOf { it.remainingCount }
+
+        return SiteCommandSnapshot(
+            firm = firm,
+            siteLocation = siteLocation,
+            monthYear = monthYear,
+            sheetType = sheetType,
+            activeCrew = activeCount,
+            totalCrew = siteEmps.size,
+            mandaysFilled = mandaysFilled,
+            otWorkersCount = otWorkers,
+            totalMandays = totals.totalPresentDays,
+            totalOtDays = totals.totalOtDays,
+            ratesConfiguredCount = ratesSet,
+            slipsGeneratedCount = siteSlips.size,
+            slipsPaidCount = paidSlips.size,
+            slipsPendingCount = pendingSlips.size,
+            bankReadyCount = bankReady,
+            bankMissingCount = bankMissing,
+            estimatedWages = totals.totalGross,
+            estimatedDeductions = totals.totalDeductions,
+            estimatedNetPay = totals.totalNetPay,
+            employerStatutory = employerStat,
+            clientBillAmount = billSummary.clientBillAmount,
+            serviceChargePercent = billSummary.serviceChargePercent,
+            siteExpensesTotal = expensesTotal,
+            netProfit = billSummary.netProfit,
+            advanceOutstanding = advOutstanding,
+            unpaidSlipsAmount = pendingSlips.sumOf { it.netPay },
+            paidSlipsAmount = paidSlips.sumOf { it.netPay },
+            unreturnedPpeCount = unreturnedPpe,
+            openHiringSeats = openSeats,
+            attendanceProgress = attProgress,
+            slipsProgress = slipsProg,
+            paidProgress = paidProg,
+            overallCloseProgress = overall,
+            steps = steps,
+            anomalies = anomalies,
+            activeEmployees = activeEmps
+        )
+    }
+
+    fun buildSiteHubRows(
+        firms: List<BusinessProfile>,
+        selectedFirmId: String,
+        monthYear: String,
+        employees: List<Employee>,
+        attendanceRecords: List<AttendanceEntry>,
+        slips: List<SalarySlip>,
+        deductionConfigs: List<DeductionConfig>,
+        advances: List<AdvanceEntry>,
+        monthlyBillings: List<MonthlyBilling>,
+        ppeIssues: List<PpeIssue>,
+        jobRequisitions: List<JobRequisition>
+    ): List<SiteHubRow> {
+        val scopedFirms = firms.filter { selectedFirmId == DefaultFirms.ALL_FIRMS_ID || it.id == selectedFirmId }
+        val result = mutableListOf<SiteHubRow>()
+        val advBal = PayrollCalculator.advanceBalancesByEmployee(advances)
+        val cfgMap = deductionConfigs.associateBy { "${it.firmId}|${it.sheetType}" }
+
+        scopedFirms.forEach { firm ->
+            val sites = DefaultSites.sitesForFirm(firm, employees)
+            sites.forEach { site ->
+                val crew = employees.filter {
+                    it.statusEnum != EmploymentStatus.INACTIVE &&
+                        it.firmId == firm.id &&
+                        it.siteLocation.trim().equals(site.trim(), ignoreCase = true)
+                }
+                if (crew.isEmpty()) return@forEach
+                val ids = crew.mapTo(HashSet()) { it.id }
+                val attMap = attendanceRecords
+                    .filter { it.monthYear == monthYear && it.employeeId in ids }
+                    .associateBy { it.employeeId }
+                val filled = crew.count { (attMap[it.id]?.presentDays ?: 0.0) > 0.0 }
+                val cfg = cfgMap["${firm.id}|${SalarySheetType.ACTUAL.name}"]
+                    ?: DeductionConfig.defaultFor(firm.id, SalarySheetType.ACTUAL)
+                var netEst = 0.0
+                crew.forEach { emp ->
+                    val att = attMap[emp.id]
+                    if (att != null && att.presentDays > 0.0) {
+                        netEst += PayrollCalculator.calculateRow(
+                            emp, att, cfg, SalarySheetType.ACTUAL, monthYear, advBal[emp.id] ?: 0.0
+                        ).netPay
+                    }
+                }
+                val alerts = detectAnomalies(
+                    firmId = firm.id,
+                    siteLocation = site,
+                    monthYear = monthYear,
+                    sheetType = SalarySheetType.ACTUAL,
+                    employees = employees,
+                    attendanceRecords = attendanceRecords,
+                    slips = slips,
+                    advances = advances,
+                    monthlyBillings = monthlyBillings,
+                    ppeIssues = ppeIssues,
+                    jobRequisitions = jobRequisitions
+                )
+                result += SiteHubRow(
+                    firmId = firm.id,
+                    firmShortCode = DefaultFirms.shortLabelFor(firm),
+                    siteLocation = site,
+                    activeCrew = crew.size,
+                    mandaysFilled = filled,
+                    readinessProgress = filled.toFloat() / crew.size,
+                    estimatedNetPay = netEst,
+                    criticalCount = alerts.count { it.severity == AnomalySeverity.CRITICAL },
+                    warningCount = alerts.count { it.severity == AnomalySeverity.WARNING }
+                )
+            }
+        }
+        return result.sortedWith(compareByDescending<SiteHubRow> { it.criticalCount }.thenByDescending { it.activeCrew })
+    }
+
+    private fun countDuplicatesInScope(employees: List<Employee>): Int {
+        var count = 0
+        employees.groupBy { it.firmId }.values.forEach { firmEmps ->
+            val dupCodes = firmEmps.map { it.empCode.trim().uppercase(Locale.US) }
+                .filter { it.isNotEmpty() }.groupingBy { it }.eachCount().count { it.value > 1 }
+            val dupUans = firmEmps.map { it.uanNumber.trim() }
+                .filter { it.length >= 8 }.groupingBy { it }.eachCount().count { it.value > 1 }
+            val dupAadhaar = firmEmps.map { it.aadhaarNumber.filter(Char::isDigit) }
+                .filter { it.length == 12 }.groupingBy { it }.eachCount().count { it.value > 1 }
+            count += dupCodes + dupUans + dupAadhaar
+        }
+        return count
+    }
+
+    private fun shortInr(amount: Double): String = when {
+        amount >= 100_000.0 -> "₹${String.format(Locale.US, "%.1f", amount / 100_000.0)}L"
+        amount >= 1_000.0 -> "₹${String.format(Locale.US, "%.0f", amount / 1_000.0)}k"
+        else -> PayrollFormatters.formatInr(amount)
+    }
+}

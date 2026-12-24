@@ -52,9 +52,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.AppThemeMode
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
 import com.example.ui.components.AppUpdateSettingsCard
+import com.example.ui.components.ThemeModePicker
 import com.example.util.UpdateConfig
 import com.example.util.UpdateState
 
@@ -83,7 +85,9 @@ fun SettingsScreen(
     onSaveUpdateConfig: (repoInput: String, branch: String, token: String, autoCheck: Boolean, checkAfterSave: Boolean) -> Unit = { _, _, _, _, _ -> },
     onCheckForUpdates: () -> Unit = {},
     onCancelUpdateCheck: () -> Unit = {},
-    onOpenUpdateDialog: () -> Unit = {}
+    onOpenUpdateDialog: () -> Unit = {},
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onThemeModeChange: (AppThemeMode) -> Unit = {}
 ) {
     var editingFirmId by remember {
         mutableStateOf(firms.firstOrNull()?.id ?: DefaultFirms.UTILITY_ID)
@@ -125,6 +129,14 @@ fun SettingsScreen(
                 onCheckNow = onCheckForUpdates,
                 onCancelCheck = onCancelUpdateCheck,
                 onOpenUpdateDialog = onOpenUpdateDialog
+            )
+        }
+
+        // Appearance: System / Light / Dark Theme Switcher
+        item {
+            ThemeModePicker(
+                currentMode = themeMode,
+                onSelectMode = onThemeModeChange
             )
         }
 
