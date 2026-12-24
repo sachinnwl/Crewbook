@@ -110,6 +110,9 @@ fun DashboardScreen(
     onOpenAdvances: () -> Unit = {},
     onOpenChallan: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
+    onOpenMandaysUpload: () -> Unit = {},
+    onOpenOtDaysUpload: () -> Unit = {},
+    onOpenBankPayout: () -> Unit = {},
     onOpenEmployees: (filterKycPending: Boolean) -> Unit,
     onOpenEmployee: (String) -> Unit = {},
     onOpenSite: (String) -> Unit = {},
@@ -630,6 +633,41 @@ fun DashboardScreen(
                     modifier = Modifier.weight(1f).testTag("dashboard_profit_button")
                 ) {
                     Text("Site Profit", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                }
+            }
+        }
+
+        // Site-wise Payroll Shortcuts: Mandays | OT Days | Bank NEFT
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onOpenMandaysUpload,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_mandays_button")
+                ) {
+                    Text("Mandays", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onOpenOtDaysUpload,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_otdays_button")
+                ) {
+                    Text("OT Days", maxLines = 1, style = MaterialTheme.typography.labelLarge)
+                }
+                OutlinedButton(
+                    onClick = onOpenBankPayout,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f).testTag("dashboard_bank_neft_button")
+                ) {
+                    Text("Bank NEFT", maxLines = 1, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }

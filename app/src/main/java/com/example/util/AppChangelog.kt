@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.5",
+            versionCode = 13,
+            date = "23 Dec 2026",
+            changes = listOf(
+                "Site-Wise Mandays & OT Days Upload: Choose Firm, Contract Site, and Month before exporting templates or importing Excel/CSV sheets, with strict site-scoped matching and cross-site hints ('At <OtherSite>').",
+                "Site-Wise Rate Sheets & Bank NEFT Payout: Filter Rate Excel imports/exports and bulk Bank NEFT payout releases by specific contract site to match each client RA bill.",
+                "Auto-Load Sheet Attendance in Slip Generator: Added Firm & Site filter chips and automatic Mandays/OT loading from your saved monthly attendance sheet with a one-tap reload button.",
+                "Salary Sheets & Slips Productivity Boost: Added live site readiness strip, audit filter chips (Missing Days, Has OT, Has Adv), WhatsApp-ready site summaries, site filter bar on Slips, and Home shortcuts for Mandays | OT Days | Bank NEFT."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.4",
             versionCode = 12,
             date = "23 Dec 2026",

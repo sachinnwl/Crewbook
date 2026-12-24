@@ -679,14 +679,18 @@ class CrewBookRepository(
         targetFirmId: String,
         sheetType: SalarySheetType,
         rows: List<ParsedRateRow>,
-        existingEmployees: List<Employee>
+        existingEmployees: List<Employee>,
+        targetSite: String = com.example.data.model.DefaultSites.ALL_SITES
     ): Result<RateImportResult> {
         val path = "users/$userId/employees"
         return try {
             val uid = requireMatchingUid(userId)
             val empCol = db.collection("users").document(uid).collection("employees")
-            val firmEmps = existingEmployees.filter {
-                targetFirmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == targetFirmId
+            val isSpecificSite = targetSite.isNotBlank() && targetSite != com.example.data.model.DefaultSites.ALL_SITES
+            val firmEmps = existingEmployees.filter { emp ->
+                val firmMatch = targetFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == targetFirmId
+                val siteMatch = !isSpecificSite || emp.siteLocation.trim().equals(targetSite.trim(), ignoreCase = true)
+                firmMatch && siteMatch
             }
             val byCode = firmEmps.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
             val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
@@ -1546,7 +1550,8 @@ class CrewBookRepository(
         existingEmployees: List<Employee>,
         existingAttendance: List<AttendanceEntry>,
         hoursPerDay: Double,
-        treatAmbiguousOtAsHours: Boolean = false
+        treatAmbiguousOtAsHours: Boolean = false,
+        targetSite: String = com.example.data.model.DefaultSites.ALL_SITES
     ): Result<AttendanceImportResult> {
         val path = "users/$userId/attendance_entries"
         return try {
@@ -1555,7 +1560,11 @@ class CrewBookRepository(
             require(cleanMonth.length >= 4) { "Please select a valid month." }
 
             val col = db.collection("users").document(uid).collection("attendance_entries")
-            val firmEmps = existingEmployees.filter { it.firmId == targetFirm.id }
+            val isSpecificSite = targetSite.isNotBlank() && targetSite != com.example.data.model.DefaultSites.ALL_SITES
+            val firmEmps = existingEmployees.filter { emp ->
+                emp.firmId == targetFirm.id &&
+                    (!isSpecificSite || emp.siteLocation.trim().equals(targetSite.trim(), ignoreCase = true))
+            }
             val byCode = firmEmps.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
             val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
             val byEsi = firmEmps.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }

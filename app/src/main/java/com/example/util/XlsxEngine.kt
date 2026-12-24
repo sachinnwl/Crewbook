@@ -83,9 +83,12 @@ object XlsxEngine {
         context: Context,
         firm: BusinessProfile,
         employees: List<Employee>,
-        sheetType: SalarySheetType
+        sheetType: SalarySheetType,
+        siteLocation: String = com.example.data.model.DefaultSites.ALL_SITES
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
+            val isSpecificSite = siteLocation.isNotBlank() && siteLocation != com.example.data.model.DefaultSites.ALL_SITES
+            val scopeLabel = if (isSpecificSite) "${firm.companyName} ($siteLocation)" else firm.companyName
             val sorted = employees.sortedWith(
                 compareBy(
                     { it.siteLocation.ifBlank { "ZZZ_Unassigned" }.lowercase(Locale.US) },
@@ -96,7 +99,7 @@ object XlsxEngine {
             rows.add(
                 SheetRowData(
                     cells = listOf(
-                        CellVal.Text("${firm.companyName} — ${sheetType.label.uppercase(Locale.US)} RATE SHEET")
+                        CellVal.Text("$scopeLabel — ${sheetType.label.uppercase(Locale.US)} RATE SHEET")
                     ),
                     styleIndex = STYLE_TITLE
                 )
@@ -148,12 +151,16 @@ object XlsxEngine {
 
             val dir = File(context.cacheDir, "salary_slips").apply { mkdirs() }
             val firmSlug = (firm.shortCode.ifBlank { firm.companyName }).replace(Regex("[^a-zA-Z0-9]+"), "_")
-            val file = File(dir, "RateSheet_${firmSlug}_${sheetType.fileTag}.xlsx")
+            val siteSlug = if (isSpecificSite) {
+                "_" + siteLocation.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_')
+            } else ""
+            val file = File(dir, "RateSheet_${firmSlug}${siteSlug}_${sheetType.fileTag}.xlsx")
+            val tabName = if (isSpecificSite) "${siteLocation.take(15)} Rates".take(31) else "${sheetType.shortLabel} Rates"
             writeWorkbook(
                 file = file,
                 sheets = listOf(
                     WorkbookSheet(
-                        name = "${sheetType.shortLabel} Rates",
+                        name = tabName,
                         rows = rows,
                         columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 22.0, 22.0)
                     )

@@ -1,5 +1,6 @@
 package com.example.ui.navigation
 
+import android.net.Uri
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -118,7 +119,7 @@ private object Routes {
     const val EMPLOYEE_ADD = "employee_add"
     const val EMPLOYEE_EDIT = "employee_edit/{employeeId}"
     const val ECR_IMPORT = "ecr_import"
-    const val RATE_SHEETS = "rate_sheets?firmId={firmId}&sheetType={sheetType}"
+    const val RATE_SHEETS = "rate_sheets?firmId={firmId}&site={site}&sheetType={sheetType}"
     const val DEDUCTIONS = "deductions?firmId={firmId}&sheetType={sheetType}"
     const val SLIP_GENERATOR = "slip_generator?employeeId={employeeId}"
     const val ADVANCES = "advances?employeeId={employeeId}"
@@ -126,13 +127,16 @@ private object Routes {
     const val SITE_PROFIT = "site_profit"
     const val PPE_LOG = "ppe_log?employeeId={employeeId}"
     const val HIRING_BOARD = "hiring_board"
-    const val BANK_PAYOUT = "bank_payout"
-    const val ATTENDANCE_UPLOAD = "attendance_upload?firmId={firmId}&monthYear={monthYear}&mode={mode}"
+    const val BANK_PAYOUT = "bank_payout?firmId={firmId}&site={site}&monthYear={monthYear}"
+    const val ATTENDANCE_UPLOAD = "attendance_upload?firmId={firmId}&site={site}&monthYear={monthYear}&mode={mode}"
 
     fun employeeDetail(employeeId: String) = "employee_detail/$employeeId"
     fun employeeEdit(employeeId: String) = "employee_edit/$employeeId"
-    fun rateSheets(firmId: String = DefaultFirms.UTILITY_ID, sheetType: SalarySheetType = SalarySheetType.ACTUAL) =
-        "rate_sheets?firmId=$firmId&sheetType=${sheetType.name}"
+    fun rateSheets(
+        firmId: String = DefaultFirms.UTILITY_ID,
+        sheetType: SalarySheetType = SalarySheetType.ACTUAL,
+        site: String = DefaultSites.ALL_SITES
+    ) = "rate_sheets?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site.ifBlank { DefaultSites.ALL_SITES })}&sheetType=${sheetType.name}"
     fun deductions(firmId: String = DefaultFirms.UTILITY_ID, sheetType: SalarySheetType = SalarySheetType.COMPLIANCE) =
         "deductions?firmId=$firmId&sheetType=${sheetType.name}"
     fun slipGenerator(employeeId: String? = null) =
@@ -141,11 +145,17 @@ private object Routes {
         if (employeeId.isNullOrBlank()) "advances" else "advances?employeeId=$employeeId"
     fun ppeLog(employeeId: String? = null) =
         if (employeeId.isNullOrBlank()) "ppe_log" else "ppe_log?employeeId=$employeeId"
+    fun bankPayout(
+        firmId: String = DefaultFirms.UTILITY_ID,
+        site: String = DefaultSites.ALL_SITES,
+        monthYear: String = PayrollFormatters.currentMonthYear()
+    ) = "bank_payout?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site.ifBlank { DefaultSites.ALL_SITES })}&monthYear=${Uri.encode(monthYear)}"
     fun attendanceUpload(
         firmId: String = DefaultFirms.UTILITY_ID,
         monthYear: String = PayrollFormatters.currentMonthYear(),
-        mode: AttendanceUploadMode = AttendanceUploadMode.MANDAYS
-    ) = "attendance_upload?firmId=$firmId&monthYear=$monthYear&mode=${mode.name}"
+        mode: AttendanceUploadMode = AttendanceUploadMode.MANDAYS,
+        site: String = DefaultSites.ALL_SITES
+    ) = "attendance_upload?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site.ifBlank { DefaultSites.ALL_SITES })}&monthYear=${Uri.encode(monthYear)}&mode=${mode.name}"
 }
 
 private enum class TopTab(
@@ -437,11 +447,40 @@ fun CrewBookApp(
                                 }
                             },
                             onOpenRateSheets = {
-                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL, selectedSite))
                             },
                             onOpenAdvances = { navController.navigate(Routes.advances()) },
                             onOpenChallan = { navController.navigate(Routes.CHALLAN) },
                             onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
+                            onOpenMandaysUpload = {
+                                navController.navigate(
+                                    Routes.attendanceUpload(
+                                        firmId = defaultFirmIdForCreate,
+                                        monthYear = PayrollFormatters.currentMonthYear(),
+                                        mode = AttendanceUploadMode.MANDAYS,
+                                        site = selectedSite
+                                    )
+                                )
+                            },
+                            onOpenOtDaysUpload = {
+                                navController.navigate(
+                                    Routes.attendanceUpload(
+                                        firmId = defaultFirmIdForCreate,
+                                        monthYear = PayrollFormatters.currentMonthYear(),
+                                        mode = AttendanceUploadMode.OT_DAYS,
+                                        site = selectedSite
+                                    )
+                                )
+                            },
+                            onOpenBankPayout = {
+                                navController.navigate(
+                                    Routes.bankPayout(
+                                        firmId = defaultFirmIdForCreate,
+                                        site = selectedSite,
+                                        monthYear = PayrollFormatters.currentMonthYear()
+                                    )
+                                )
+                            },
                             onOpenEmployees = { filterKycPending ->
                                 viewModel.setEmployeeFilter(
                                     if (filterKycPending) EmployeeFilter.KYC_PENDING else EmployeeFilter.ALL
@@ -532,6 +571,7 @@ fun CrewBookApp(
                             deductionConfigs = deductionConfigs,
                             monthlyBillings = monthlyBillings,
                             advances = advances,
+                            slips = slipsList,
                             isSaving = isSaving,
                             onSelectFirm = viewModel::setSelectedFirm,
                             onSelectSite = viewModel::setSelectedSite,
@@ -539,11 +579,11 @@ fun CrewBookApp(
                             onOpenDeductions = { firmId, sheetType ->
                                 navController.navigate(Routes.deductions(firmId, sheetType))
                             },
-                            onOpenRateSheets = { firmId, sheetType ->
-                                navController.navigate(Routes.rateSheets(firmId, sheetType))
+                            onOpenRateSheets = { firmId, site, sheetType ->
+                                navController.navigate(Routes.rateSheets(firmId, sheetType, site))
                             },
-                            onOpenAttendanceUpload = { firmId, monthYear, mode ->
-                                navController.navigate(Routes.attendanceUpload(firmId, monthYear, mode))
+                            onOpenAttendanceUpload = { firmId, site, monthYear, mode ->
+                                navController.navigate(Routes.attendanceUpload(firmId, monthYear, mode, site))
                             },
                             onOpenAdvances = { navController.navigate(Routes.advances()) },
                             onOpenChallan = { navController.navigate(Routes.CHALLAN) },
@@ -585,7 +625,10 @@ fun CrewBookApp(
                             onWhatsAppSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.WHATSAPP) },
                             onTogglePaid = viewModel::toggleSlipStatus,
                             onDeleteSlip = viewModel::deleteSalarySlip,
-                            onMarkSlipsPaidBatch = viewModel::markSlipsPaidBatch
+                            onMarkSlipsPaidBatch = viewModel::markSlipsPaidBatch,
+                            onOpenBankPayout = { firmId, site, monthYear ->
+                                navController.navigate(Routes.bankPayout(firmId, site, monthYear))
+                            }
                         )
                     }
 
@@ -625,13 +668,22 @@ fun CrewBookApp(
                             onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
                             onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
                             onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
-                            onOpenBankPayout = { navController.navigate(Routes.BANK_PAYOUT) },
+                            onOpenBankPayout = {
+                                navController.navigate(
+                                    Routes.bankPayout(
+                                        firmId = defaultFirmIdForCreate,
+                                        site = selectedSite,
+                                        monthYear = PayrollFormatters.currentMonthYear()
+                                    )
+                                )
+                            },
                             onOpenMandaysUpload = {
                                 navController.navigate(
                                     Routes.attendanceUpload(
                                         firmId = defaultFirmIdForCreate,
                                         monthYear = PayrollFormatters.currentMonthYear(),
-                                        mode = AttendanceUploadMode.MANDAYS
+                                        mode = AttendanceUploadMode.MANDAYS,
+                                        site = selectedSite
                                     )
                                 )
                             },
@@ -640,7 +692,8 @@ fun CrewBookApp(
                                     Routes.attendanceUpload(
                                         firmId = defaultFirmIdForCreate,
                                         monthYear = PayrollFormatters.currentMonthYear(),
-                                        mode = AttendanceUploadMode.OT_DAYS
+                                        mode = AttendanceUploadMode.OT_DAYS,
+                                        site = selectedSite
                                     )
                                 )
                             },
@@ -691,23 +744,26 @@ fun CrewBookApp(
                         route = Routes.RATE_SHEETS,
                         arguments = listOf(
                             navArgument("firmId") { type = NavType.StringType; defaultValue = DefaultFirms.UTILITY_ID },
+                            navArgument("site") { type = NavType.StringType; defaultValue = DefaultSites.ALL_SITES },
                             navArgument("sheetType") { type = NavType.StringType; defaultValue = SalarySheetType.ACTUAL.name }
                         )
                     ) { backStack ->
-                        val firmArg = backStack.arguments?.getString("firmId") ?: defaultFirmIdForCreate
+                        val firmArg = backStack.arguments?.getString("firmId")?.let { Uri.decode(it) } ?: defaultFirmIdForCreate
+                        val siteArg = backStack.arguments?.getString("site")?.let { Uri.decode(it) } ?: DefaultSites.ALL_SITES
                         val typeArg = SalarySheetType.fromRaw(backStack.arguments?.getString("sheetType"))
                         RateSheetScreen(
                             firms = firms,
                             initialFirmId = firmArg,
+                            initialSite = siteArg,
                             initialSheetType = typeArg,
                             employees = employeesList,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
-                            onExportTemplate = { firm, sheetType ->
-                                viewModel.exportRateTemplate(context, firm, sheetType)
+                            onExportTemplate = { firm, sheetType, site ->
+                                viewModel.exportRateTemplate(context, firm, sheetType, site)
                             },
-                            onImportRates = { firm, sheetType, rows ->
-                                viewModel.importRateSheet(firm, sheetType, rows) {
+                            onImportRates = { firm, sheetType, rows, site ->
+                                viewModel.importRateSheet(firm, sheetType, rows, site) {
                                     navController.popBackStack()
                                 }
                             }
@@ -844,15 +900,14 @@ fun CrewBookApp(
                         )
                     ) { backStackEntry ->
                         val preselectedId = backStackEntry.arguments?.getString("employeeId")
-                        val slipCandidates = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID || preselectedId != null) {
-                            employeesList
-                        } else {
-                            employeesList.filter { it.firmId == selectedFirmId }
-                        }
                         SalarySlipGeneratorScreen(
-                            employees = slipCandidates,
+                            employees = employeesList,
+                            firms = firms,
+                            initialFirmId = if (preselectedId != null) DefaultFirms.ALL_FIRMS_ID else selectedFirmId,
+                            initialSite = if (preselectedId != null) DefaultSites.ALL_SITES else selectedSite,
                             preselectedEmployeeId = preselectedId,
                             deductionConfigs = deductionConfigs,
+                            attendanceRecords = attendanceRecords,
                             advances = advances,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
@@ -964,12 +1019,33 @@ fun CrewBookApp(
                         )
                     }
 
-                    composable(Routes.BANK_PAYOUT) {
+                    composable(
+                        route = Routes.BANK_PAYOUT,
+                        arguments = listOf(
+                            navArgument("firmId") {
+                                type = NavType.StringType
+                                defaultValue = DefaultFirms.UTILITY_ID
+                            },
+                            navArgument("site") {
+                                type = NavType.StringType
+                                defaultValue = DefaultSites.ALL_SITES
+                            },
+                            navArgument("monthYear") {
+                                type = NavType.StringType
+                                defaultValue = PayrollFormatters.currentMonthYear()
+                            }
+                        )
+                    ) { backStackEntry ->
+                        val firmArg = backStackEntry.arguments?.getString("firmId")?.let { Uri.decode(it) } ?: selectedFirmId
+                        val siteArg = backStackEntry.arguments?.getString("site")?.let { Uri.decode(it) } ?: DefaultSites.ALL_SITES
+                        val monthArg = backStackEntry.arguments?.getString("monthYear")?.let { Uri.decode(it) } ?: PayrollFormatters.currentMonthYear()
                         BankPayoutScreen(
                             firms = firms,
                             employees = employeesList,
                             slips = slipsList,
-                            initialFirmId = selectedFirmId,
+                            initialFirmId = firmArg,
+                            initialSite = siteArg,
+                            initialMonthYear = monthArg,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onOpenEmployeeEdit = { empId -> navController.navigate(Routes.employeeEdit(empId)) },
@@ -990,6 +1066,10 @@ fun CrewBookApp(
                                 type = NavType.StringType
                                 defaultValue = DefaultFirms.UTILITY_ID
                             },
+                            navArgument("site") {
+                                type = NavType.StringType
+                                defaultValue = DefaultSites.ALL_SITES
+                            },
                             navArgument("monthYear") {
                                 type = NavType.StringType
                                 defaultValue = PayrollFormatters.currentMonthYear()
@@ -1000,8 +1080,9 @@ fun CrewBookApp(
                             }
                         )
                     ) { backStackEntry ->
-                        val firmArg = backStackEntry.arguments?.getString("firmId") ?: defaultFirmIdForCreate
-                        val monthArg = backStackEntry.arguments?.getString("monthYear") ?: PayrollFormatters.currentMonthYear()
+                        val firmArg = backStackEntry.arguments?.getString("firmId")?.let { Uri.decode(it) } ?: defaultFirmIdForCreate
+                        val siteArg = backStackEntry.arguments?.getString("site")?.let { Uri.decode(it) } ?: DefaultSites.ALL_SITES
+                        val monthArg = backStackEntry.arguments?.getString("monthYear")?.let { Uri.decode(it) } ?: PayrollFormatters.currentMonthYear()
                         val modeArg = AttendanceUploadMode.fromRaw(backStackEntry.arguments?.getString("mode"))
                         AttendanceUploadScreen(
                             firms = firms,
@@ -1009,20 +1090,22 @@ fun CrewBookApp(
                             attendanceRecords = attendanceRecords,
                             deductionConfigs = deductionConfigs,
                             initialFirmId = firmArg,
+                            initialSite = siteArg,
                             initialMonthYear = monthArg,
                             initialMode = modeArg,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
-                            onExportTemplate = { firm, monthYear, mode ->
-                                viewModel.exportAttendanceTemplate(context, firm, monthYear, mode)
+                            onExportTemplate = { firm, monthYear, mode, site ->
+                                viewModel.exportAttendanceTemplate(context, firm, monthYear, mode, site)
                             },
-                            onImportAttendance = { firm, monthYear, mode, rows, treatAmbiguousAsHours, onDone ->
+                            onImportAttendance = { firm, monthYear, mode, rows, treatAmbiguousAsHours, site, onDone ->
                                 viewModel.importAttendanceUpload(
                                     firm = firm,
                                     monthYear = monthYear,
                                     mode = mode,
                                     rows = rows,
                                     treatAmbiguousOtAsHours = treatAmbiguousAsHours,
+                                    siteLocation = site,
                                     onComplete = onDone
                                 )
                             }

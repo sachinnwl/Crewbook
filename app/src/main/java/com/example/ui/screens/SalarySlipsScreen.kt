@@ -24,7 +24,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
+import android.content.Intent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
@@ -55,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -62,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
@@ -71,6 +75,7 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.PaymentStatusPill
+import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.theme.JetBrainsMono
 
 @Composable
@@ -87,6 +92,7 @@ fun SalarySlipsScreen(
     onWhatsAppSlip: (SalarySlip) -> Unit,
     onTogglePaid: (SalarySlip) -> Unit,
     onDeleteSlip: (String) -> Unit,
+    onOpenBankPayout: (firmId: String, site: String, monthYear: String) -> Unit = { _, _, _ -> },
     onMarkSlipsPaidBatch: (
         slipIds: List<String>,
         paymentDate: String,
@@ -94,7 +100,9 @@ fun SalarySlipsScreen(
         onDone: () -> Unit
     ) -> Unit = { _, _, _, _ -> }
 ) {
+    val context = LocalContext.current
     var pendingDeleteSlip by remember { mutableStateOf<SalarySlip?>(null) }
+    var siteFilter by remember { mutableStateOf(DefaultSites.ALL_SITES) }
     var sheetTypeFilter by remember { mutableStateOf("ALL") }
     var statusFilter by remember { mutableStateOf("ALL") }
     var searchQuery by remember { mutableStateOf("") }
@@ -151,12 +159,24 @@ fun SalarySlipsScreen(
                         actionTestTag = "slips_empty_generate_button"
                     )
                 } else {
+                    val availableSites = remember(firmSlips) {
+                        firmSlips.map { it.siteLocation.trim() }
+                            .filter { it.isNotEmpty() }
+                            .distinctBy { it.lowercase(Locale.US) }
+                            .sorted()
+                    }
+                    val effectiveSiteFilter = remember(siteFilter, availableSites) {
+                        if (siteFilter == DefaultSites.ALL_SITES) DefaultSites.ALL_SITES
+                        else availableSites.firstOrNull { it.equals(siteFilter, ignoreCase = true) } ?: DefaultSites.ALL_SITES
+                    }
                     val monthKeys = remember(firmSlips) {
                         listOf("ALL") + firmSlips.map { it.monthYear }.distinct().sortedDescending()
                     }
-                    val filtered = remember(firmSlips, monthFilter, sheetTypeFilter, statusFilter, searchQuery) {
+                    val filtered = remember(firmSlips, effectiveSiteFilter, monthFilter, sheetTypeFilter, statusFilter, searchQuery) {
                         val q = searchQuery.trim().lowercase()
                         firmSlips.filter { slip ->
+                            val matchesSite = effectiveSiteFilter == DefaultSites.ALL_SITES ||
+                                slip.siteLocation.trim().equals(effectiveSiteFilter.trim(), ignoreCase = true)
                             val matchesMonth = monthFilter == "ALL" || slip.monthYear == monthFilter
                             val matchesType = sheetTypeFilter == "ALL" || slip.sheetType.equals(sheetTypeFilter, ignoreCase = true)
                             val matchesStatus = when (statusFilter) {
@@ -168,13 +188,22 @@ fun SalarySlipsScreen(
                                 slip.employeeName.lowercase().contains(q) ||
                                 slip.empCode.lowercase().contains(q) ||
                                 slip.siteLocation.lowercase().contains(q)
-                            matchesMonth && matchesType && matchesStatus && matchesQuery
+                            matchesSite && matchesMonth && matchesType && matchesStatus && matchesQuery
                         }
                     }
                     val totalNet = filtered.sumOf { it.netPay }
                     val paidSlips = filtered.filter { it.paymentStatusEnum == PaymentStatus.PAID }
                     val paidTotal = paidSlips.sumOf { it.netPay }
                     val pendingTotal = totalNet - paidTotal
+
+                    if (availableSites.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        SiteSwitcherBar(
+                            sites = availableSites,
+                            selectedSite = effectiveSiteFilter,
+                            onSelectSite = { siteFilter = it }
+                        )
+                    }
 
                     CrewBookSearchField(
                         query = searchQuery,
@@ -347,15 +376,11 @@ fun SalarySlipsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "${filtered.size} ${if (filtered.size == 1) "slip" else "slips"}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             TextButton(
                                 onClick = {
                                     selectionMode = true
@@ -367,7 +392,54 @@ fun SalarySlipsScreen(
                             ) {
                                 Icon(Icons.Rounded.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Bulk Mark Paid", maxLines = 1)
+                                Text("Mark Paid", maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = {
+                                    val firmLabel = firms.firstOrNull { it.id == selectedFirmId }
+                                        ?.companyName ?: "Utility & Vedant Engineering"
+                                    val siteLbl = if (effectiveSiteFilter == DefaultSites.ALL_SITES) "All Sites" else effectiveSiteFilter
+                                    val monthLbl = if (monthFilter == "ALL") "All Months" else PayrollFormatters.monthLabelFromKey(monthFilter)
+                                    val totalGross = filtered.sumOf { it.grossEarnings }
+                                    val totalDed = filtered.sumOf { it.totalDeductions }
+                                    val summaryText = buildString {
+                                        appendLine("*$firmLabel*")
+                                        appendLine("Salary Slips Summary • $siteLbl")
+                                        appendLine("Period: $monthLbl")
+                                        appendLine("──────────────────")
+                                        appendLine("Slips: ${filtered.size} (${paidSlips.size} paid, ${filtered.size - paidSlips.size} pending)")
+                                        appendLine("Gross Total: ${PayrollFormatters.formatInr(totalGross)}")
+                                        appendLine("Deductions: ${PayrollFormatters.formatInr(totalDed)}")
+                                        appendLine("*Net Total: ${PayrollFormatters.formatInr(totalNet)}*")
+                                        appendLine("Paid: ${PayrollFormatters.formatInr(paidTotal)}")
+                                        appendLine("Pending: ${PayrollFormatters.formatInr(pendingTotal)}")
+                                    }
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Salary Slips Summary — $siteLbl ($monthLbl)")
+                                        putExtra(Intent.EXTRA_TEXT, summaryText)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Share Slips Summary"))
+                                },
+                                modifier = Modifier.testTag("slips_share_summary_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Share Summary", maxLines = 1)
+                            }
+                            TextButton(
+                                onClick = {
+                                    val targetFirm = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) {
+                                        firms.firstOrNull()?.id ?: DefaultFirms.UTILITY_ID
+                                    } else selectedFirmId
+                                    val targetMonth = if (monthFilter == "ALL") PayrollFormatters.currentMonthYear() else monthFilter
+                                    onOpenBankPayout(targetFirm, effectiveSiteFilter, targetMonth)
+                                },
+                                modifier = Modifier.testTag("slips_open_bank_payout_button")
+                            ) {
+                                Icon(Icons.Rounded.AccountBalance, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Bank Payout", maxLines = 1)
                             }
                         }
                     }
@@ -529,7 +601,8 @@ private fun SalarySlipCard(
                         add(if (slip.sheetType.equals("COMPLIANCE", ignoreCase = true)) "Comp." else "Actual")
                         if (showFirmBadge && slip.firmName.isNotBlank()) {
                             add(DefaultFirms.shortLabelForName(slip.firmName).replace(" Eng.", ""))
-                        } else if (slip.siteLocation.isNotBlank()) {
+                        }
+                        if (slip.siteLocation.isNotBlank()) {
                             add(slip.siteLocation)
                         }
                     }.joinToString(" • ")

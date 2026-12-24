@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
@@ -78,12 +79,13 @@ import java.util.Locale
 fun RateSheetScreen(
     firms: List<BusinessProfile>,
     initialFirmId: String,
+    initialSite: String = DefaultSites.ALL_SITES,
     initialSheetType: SalarySheetType,
     employees: List<Employee>,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onExportTemplate: (firm: BusinessProfile, sheetType: SalarySheetType) -> Unit,
-    onImportRates: (firm: BusinessProfile, sheetType: SalarySheetType, rows: List<ParsedRateRow>) -> Unit
+    onExportTemplate: (firm: BusinessProfile, sheetType: SalarySheetType, siteLocation: String) -> Unit,
+    onImportRates: (firm: BusinessProfile, sheetType: SalarySheetType, rows: List<ParsedRateRow>, siteLocation: String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -95,10 +97,26 @@ fun RateSheetScreen(
                 ?: DefaultFirms.UTILITY_ID
         )
     }
+    var selectedSite by remember { mutableStateOf(initialSite.ifBlank { DefaultSites.ALL_SITES }) }
     var selectedSheetType by remember { mutableStateOf(initialSheetType) }
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: DefaultFirms.list.first()
-    val firmEmployees = remember(employees, selectedFirmId) {
+    val availableSites = remember(selectedFirm, employees) {
+        DefaultSites.sitesForFirm(selectedFirm, employees)
+    }
+    val effectiveSite = remember(selectedSite, availableSites) {
+        if (selectedSite == DefaultSites.ALL_SITES) DefaultSites.ALL_SITES
+        else availableSites.firstOrNull { it.equals(selectedSite, ignoreCase = true) } ?: DefaultSites.ALL_SITES
+    }
+    val isSpecificSite = effectiveSite != DefaultSites.ALL_SITES
+    val scopeLabel = if (isSpecificSite) "${DefaultFirms.shortLabelFor(selectedFirm)} • $effectiveSite" else DefaultFirms.shortLabelFor(selectedFirm)
+
+    val allFirmEmployees = remember(employees, selectedFirmId) {
         employees.filter { it.firmId == selectedFirmId }
+    }
+    val firmEmployees = remember(allFirmEmployees, effectiveSite, isSpecificSite) {
+        allFirmEmployees.filter { emp ->
+            !isSpecificSite || emp.siteLocation.trim().equals(effectiveSite.trim(), ignoreCase = true)
+        }
     }
 
     var parsedRows by remember { mutableStateOf<List<ParsedRateRow>>(emptyList()) }
@@ -196,16 +214,47 @@ fun RateSheetScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.TableChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("1. Choose Firm & Sheet Type", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                            Text("1. Choose Firm, Site & Sheet Type", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             firms.forEach { firm ->
                                 FilterChip(
                                     selected = selectedFirmId == firm.id,
-                                    onClick = { selectedFirmId = firm.id },
+                                    onClick = {
+                                        selectedFirmId = firm.id
+                                        val nextSites = DefaultSites.sitesForFirm(firm, employees)
+                                        if (selectedSite != DefaultSites.ALL_SITES &&
+                                            nextSites.none { it.equals(selectedSite, ignoreCase = true) }
+                                        ) {
+                                            selectedSite = DefaultSites.ALL_SITES
+                                        }
+                                    },
                                     label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
                                     modifier = Modifier.weight(1f)
                                 )
+                            }
+                        }
+                        if (availableSites.isNotEmpty()) {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                item {
+                                    FilterChip(
+                                        selected = !isSpecificSite,
+                                        onClick = { selectedSite = DefaultSites.ALL_SITES },
+                                        label = { Text("All Sites (${allFirmEmployees.size})", maxLines = 1) },
+                                        modifier = Modifier.testTag("rate_site_chip_all")
+                                    )
+                                }
+                                itemsIndexed(availableSites) { _, site ->
+                                    val count = allFirmEmployees.count {
+                                        it.siteLocation.trim().equals(site.trim(), ignoreCase = true)
+                                    }
+                                    FilterChip(
+                                        selected = effectiveSite.equals(site, ignoreCase = true),
+                                        onClick = { selectedSite = site },
+                                        label = { Text("$site ($count)", maxLines = 1) },
+                                        modifier = Modifier.testTag("rate_site_chip_${site.lowercase(Locale.US).replace(" ", "_")}")
+                                    )
+                                }
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -238,12 +287,12 @@ fun RateSheetScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("2. Export Crew List to Excel (.xlsx)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Exports all ${firmEmployees.size} employees of ${DefaultFirms.shortLabelFor(selectedFirm)} sorted site-wise. Enter Daily Wage Rate & OT Hourly Rate in Excel, then import back to sync everywhere. Statutory PF, ESIC, PTRC & MLWF follow the built-in 2026 rules automatically.",
+                            text = "Exports ${firmEmployees.size} employees of $scopeLabel sorted site-wise. Enter Daily Wage Rate & OT Hourly Rate in Excel, then import back to sync everywhere.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
-                            onClick = { onExportTemplate(selectedFirm, selectedSheetType) },
+                            onClick = { onExportTemplate(selectedFirm, selectedSheetType, effectiveSite) },
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -252,7 +301,7 @@ fun RateSheetScreen(
                         ) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Export ${selectedSheetType.shortLabel} Rate Excel")
+                            Text("Export $scopeLabel Rate Excel", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -375,7 +424,7 @@ fun RateSheetScreen(
                                     tint = MaterialTheme.colorScheme.onTertiaryContainer
                                 )
                                 Text(
-                                    text = "0 of ${parsedRows.size} rows matched employees in ${DefaultFirms.shortLabelFor(selectedFirm)}. Try switching the firm tab in Step 1.",
+                                    text = "0 of ${parsedRows.size} rows matched employees in $scopeLabel. Try switching the firm or site chip in Step 1.",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -475,7 +524,7 @@ fun RateSheetScreen(
 
                 item {
                     Button(
-                        onClick = { onImportRates(selectedFirm, selectedSheetType, parsedRows) },
+                        onClick = { onImportRates(selectedFirm, selectedSheetType, parsedRows, effectiveSite) },
                         enabled = !isSaving && matchedSelectedCount > 0,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier

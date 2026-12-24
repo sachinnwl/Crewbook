@@ -3,6 +3,7 @@ package com.example.util
 import android.content.Context
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import kotlinx.coroutines.Dispatchers
@@ -76,10 +77,13 @@ object AttendanceImportEngine {
         monthYear: String,
         mode: AttendanceUploadMode,
         employees: List<Employee>,
-        existingAttendance: List<AttendanceEntry>
+        existingAttendance: List<AttendanceEntry>,
+        siteLocation: String = DefaultSites.ALL_SITES
     ): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             val monthLabel = PayrollFormatters.monthLabelFromKey(monthYear)
+            val isSpecificSite = siteLocation.isNotBlank() && siteLocation != DefaultSites.ALL_SITES
+            val scopeLabel = if (isSpecificSite) "${firm.companyName} ($siteLocation)" else firm.companyName
             val savedByEmp = existingAttendance
                 .filter { it.monthYear == monthYear }
                 .associateBy { it.employeeId }
@@ -95,15 +99,16 @@ object AttendanceImportEngine {
             rows.add(
                 SheetRowData(
                     cells = listOf(
-                        CellVal.Text("${firm.companyName} — ${mode.label.uppercase(Locale.US)} ($monthLabel)")
+                        CellVal.Text("$scopeLabel — ${mode.label.uppercase(Locale.US)} ($monthLabel)")
                     ),
                     styleIndex = XlsxEngine.STYLE_TITLE
                 )
             )
+            val siteHint = if (isSpecificSite) " for site $siteLocation" else ""
             val instruction = if (mode == AttendanceUploadMode.MANDAYS) {
-                "Enter Mandays (Present Days, 0–31) and optional Working Days for $monthLabel. Do NOT change Emp Code or Name. Re-upload under Mandays Upload for $monthLabel."
+                "Enter Mandays (Present Days, 0–31) and optional Working Days for $monthLabel$siteHint. Do NOT change Emp Code or Name. Re-upload under Mandays Upload for $monthLabel."
             } else {
-                "Enter OT Days (0–31) OR OT Hours (optional) for $monthLabel. If both are blank, existing OT stays unchanged. Re-upload under OT Days Upload for $monthLabel."
+                "Enter OT Days (0–31) OR OT Hours (optional) for $monthLabel$siteHint. If both are blank, existing OT stays unchanged. Re-upload under OT Days Upload for $monthLabel."
             }
             rows.add(
                 SheetRowData(
@@ -174,12 +179,20 @@ object AttendanceImportEngine {
 
             val dir = File(context.cacheDir, "salary_slips").apply { mkdirs() }
             val firmSlug = (firm.shortCode.ifBlank { firm.companyName }).replace(Regex("[^a-zA-Z0-9]+"), "_")
-            val file = File(dir, "${mode.fileTag}_${firmSlug}_${monthYear}.xlsx")
+            val siteSlug = if (isSpecificSite) {
+                "_" + siteLocation.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_')
+            } else ""
+            val file = File(dir, "${mode.fileTag}_${firmSlug}${siteSlug}_${monthYear}.xlsx")
+            val tabName = if (isSpecificSite) {
+                "${siteLocation.take(14)} ${mode.shortLabel}".take(31)
+            } else {
+                "${mode.shortLabel} $monthYear".take(31)
+            }
             XlsxEngine.writeWorkbook(
                 file = file,
                 sheets = listOf(
                     WorkbookSheet(
-                        name = "${mode.shortLabel} $monthYear".take(31),
+                        name = tabName,
                         rows = rows,
                         columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 22.0)
                     )

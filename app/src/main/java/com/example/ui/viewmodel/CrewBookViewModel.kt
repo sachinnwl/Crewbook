@@ -634,22 +634,29 @@ class CrewBookViewModel(
     fun exportRateTemplate(
         context: Context,
         firm: BusinessProfile,
-        sheetType: SalarySheetType
+        sheetType: SalarySheetType,
+        siteLocation: String = DefaultSites.ALL_SITES
     ) {
         viewModelScope.launch {
-            val firmEmployees = currentEmployees().filter { it.firmId == firm.id }
+            val isSpecificSite = siteLocation.isNotBlank() && siteLocation != DefaultSites.ALL_SITES
+            val firmEmployees = currentEmployees().filter { emp ->
+                emp.firmId == firm.id &&
+                    (!isSpecificSite || emp.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true))
+            }
             if (firmEmployees.isEmpty()) {
-                _events.emit(CrewBookEvent.ShowError("No employees in ${DefaultFirms.shortLabelFor(firm)} yet. Import ECR first."))
+                val where = if (isSpecificSite) "${DefaultFirms.shortLabelFor(firm)} • $siteLocation" else DefaultFirms.shortLabelFor(firm)
+                _events.emit(CrewBookEvent.ShowError("No employees in $where yet."))
                 return@launch
             }
-            val result = XlsxEngine.exportRateTemplateXlsx(context, firm, firmEmployees, sheetType)
+            val result = XlsxEngine.exportRateTemplateXlsx(context, firm, firmEmployees, sheetType, siteLocation)
             result.fold(
                 onSuccess = { file ->
+                    val scopeLabel = if (isSpecificSite) "${firm.companyName} ($siteLocation)" else firm.companyName
                     _events.emit(
                         CrewBookEvent.XlsxReady(
                             file = file,
-                            subject = "${firm.companyName} — ${sheetType.label} Rate Sheet",
-                            body = "Employee rate sheet (${sheetType.label}) for ${firm.companyName}, sorted site-wise. Fill daily wage rates and import back into CrewBook."
+                            subject = "$scopeLabel — ${sheetType.label} Rate Sheet",
+                            body = "Employee rate sheet (${sheetType.label}) for $scopeLabel. Fill daily wage rates and import back into CrewBook."
                         )
                     )
                 },
@@ -662,6 +669,7 @@ class CrewBookViewModel(
         firm: BusinessProfile,
         sheetType: SalarySheetType,
         rows: List<ParsedRateRow>,
+        siteLocation: String = DefaultSites.ALL_SITES,
         onComplete: () -> Unit
     ) {
         viewModelScope.launch {
@@ -671,7 +679,8 @@ class CrewBookViewModel(
                 targetFirmId = firm.id,
                 sheetType = sheetType,
                 rows = rows,
-                existingEmployees = currentEmployees()
+                existingEmployees = currentEmployees(),
+                targetSite = siteLocation
             )
             _isSaving.value = false
             res.fold(
@@ -1199,14 +1208,19 @@ class CrewBookViewModel(
         context: Context,
         firm: BusinessProfile,
         monthYear: String,
-        mode: AttendanceUploadMode
+        mode: AttendanceUploadMode,
+        siteLocation: String = DefaultSites.ALL_SITES
     ) {
         viewModelScope.launch {
-            val firmEmployees = currentEmployees().filter {
-                it.firmId == firm.id && it.statusEnum != EmploymentStatus.INACTIVE
+            val isSpecificSite = siteLocation.isNotBlank() && siteLocation != DefaultSites.ALL_SITES
+            val firmEmployees = currentEmployees().filter { emp ->
+                emp.firmId == firm.id &&
+                    emp.statusEnum != EmploymentStatus.INACTIVE &&
+                    (!isSpecificSite || emp.siteLocation.trim().equals(siteLocation.trim(), ignoreCase = true))
             }
             if (firmEmployees.isEmpty()) {
-                _events.emit(CrewBookEvent.ShowError("No active employees in ${DefaultFirms.shortLabelFor(firm)} yet."))
+                val where = if (isSpecificSite) "${DefaultFirms.shortLabelFor(firm)} • $siteLocation" else DefaultFirms.shortLabelFor(firm)
+                _events.emit(CrewBookEvent.ShowError("No active employees in $where yet."))
                 return@launch
             }
             val res = AttendanceImportEngine.exportTemplateXlsx(
@@ -1215,16 +1229,18 @@ class CrewBookViewModel(
                 monthYear = monthYear,
                 mode = mode,
                 employees = firmEmployees,
-                existingAttendance = attendanceState.value
+                existingAttendance = attendanceState.value,
+                siteLocation = siteLocation
             )
             res.fold(
                 onSuccess = { file ->
                     val monthLabel = PayrollFormatters.monthLabelFromKey(monthYear)
+                    val scopeLabel = if (isSpecificSite) "${firm.companyName} ($siteLocation)" else firm.companyName
                     _events.emit(
                         CrewBookEvent.FileReady(
                             file = file,
                             mimeType = XlsxEngine.MIME_XLSX,
-                            subject = "${firm.companyName} — ${mode.label} ($monthLabel)"
+                            subject = "$scopeLabel — ${mode.label} ($monthLabel)"
                         )
                     )
                 },
@@ -1239,10 +1255,12 @@ class CrewBookViewModel(
         mode: AttendanceUploadMode,
         rows: List<ParsedAttendanceRow>,
         treatAmbiguousOtAsHours: Boolean = false,
+        siteLocation: String = DefaultSites.ALL_SITES,
         onComplete: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSaving.value = true
+            val isSpecificSite = siteLocation.isNotBlank() && siteLocation != DefaultSites.ALL_SITES
             val config = deductionConfigFor(firm.id, SalarySheetType.ACTUAL)
             val res = repository.importAttendanceColumnBatch(
                 userId = currentUserId,
@@ -1253,17 +1271,21 @@ class CrewBookViewModel(
                 existingEmployees = currentEmployees(),
                 existingAttendance = attendanceState.value,
                 hoursPerDay = config.hoursPerDay.takeIf { it > 0.0 } ?: 8.0,
-                treatAmbiguousOtAsHours = treatAmbiguousOtAsHours
+                treatAmbiguousOtAsHours = treatAmbiguousOtAsHours,
+                targetSite = siteLocation
             )
             _isSaving.value = false
             res.fold(
                 onSuccess = { stats ->
                     val totalSaved = stats.createdCount + stats.updatedCount
                     val monthLabel = PayrollFormatters.monthLabelFromKey(monthYear)
+                    val scopeLabel = if (isSpecificSite) {
+                        "${DefaultFirms.shortLabelFor(firm)} • $siteLocation"
+                    } else DefaultFirms.shortLabelFor(firm)
                     if (totalSaved == 0 && stats.unmatchedCount > 0 && stats.skippedNoChangeCount == 0) {
                         _events.emit(
                             CrewBookEvent.ShowError(
-                                "0 rows matched ${DefaultFirms.shortLabelFor(firm)}. Switch the firm tab in Step 1 and try again."
+                                "0 rows matched $scopeLabel. Switch the firm or site chip in Step 1 and try again."
                             )
                         )
                     } else {
@@ -1275,7 +1297,7 @@ class CrewBookViewModel(
                         }.joinToString(", ").ifEmpty { "No changes" }
                         _events.emit(
                             CrewBookEvent.ShowMessage(
-                                "${mode.shortLabel} ($monthLabel • ${DefaultFirms.shortLabelFor(firm)}): $parts"
+                                "${mode.shortLabel} ($monthLabel • $scopeLabel): $parts"
                             )
                         )
                         if (totalSaved > 0) onComplete()

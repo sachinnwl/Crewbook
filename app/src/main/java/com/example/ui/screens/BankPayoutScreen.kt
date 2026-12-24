@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
@@ -89,6 +91,8 @@ fun BankPayoutScreen(
     employees: List<Employee>,
     slips: List<SalarySlip>,
     initialFirmId: String,
+    initialSite: String = DefaultSites.ALL_SITES,
+    initialMonthYear: String? = null,
     isSaving: Boolean,
     onBack: () -> Unit,
     onOpenEmployeeEdit: (String) -> Unit,
@@ -119,7 +123,12 @@ fun BankPayoutScreen(
             } else initialFirmId
         )
     }
-    var monthYear by remember { mutableStateOf(PayrollFormatters.currentMonthYear()) }
+    var exportSite by remember {
+        mutableStateOf(initialSite.ifBlank { DefaultSites.ALL_SITES })
+    }
+    var monthYear by remember {
+        mutableStateOf(initialMonthYear?.takeIf { it.isNotBlank() } ?: PayrollFormatters.currentMonthYear())
+    }
     var sheetType by remember { mutableStateOf(SalarySheetType.ACTUAL) }
     var pendingOnly by remember { mutableStateOf(true) }
     var exportFormat by remember { mutableStateOf(BankExportFormat.UNIVERSAL_XLSX) }
@@ -138,11 +147,23 @@ fun BankPayoutScreen(
     var pasteText by remember { mutableStateOf("") }
 
     val exportFirm = firms.firstOrNull { it.id == exportFirmId } ?: firms.firstOrNull() ?: DefaultFirms.list.first()
+    val exportSites = remember(exportFirm, employees) {
+        DefaultSites.sitesForFirm(exportFirm, employees)
+    }
+    val effectiveExportSite = remember(exportSite, exportSites) {
+        if (exportSite == DefaultSites.ALL_SITES || exportSites.any { it.equals(exportSite, ignoreCase = true) }) {
+            exportSite
+        } else {
+            DefaultSites.ALL_SITES
+        }
+    }
     val employeesById = remember(employees) { employees.associateBy { it.id } }
 
-    val payoutRows = remember(slips, employeesById, exportFirm, monthYear, sheetType, pendingOnly) {
+    val payoutRows = remember(slips, employeesById, exportFirm, effectiveExportSite, monthYear, sheetType, pendingOnly) {
         val filteredSlips = slips.filter { s ->
             (s.firmId == exportFirm.id || s.firmName.equals(exportFirm.companyName, ignoreCase = true)) &&
+                (effectiveExportSite == DefaultSites.ALL_SITES ||
+                    s.siteLocation.trim().equals(effectiveExportSite.trim(), ignoreCase = true)) &&
                 s.monthYear == monthYear &&
                 s.sheetTypeEnum == sheetType &&
                 (!pendingOnly || s.paymentStatusEnum == PaymentStatus.PENDING)
@@ -327,9 +348,36 @@ fun BankPayoutScreen(
                                 firms.forEach { firm ->
                                     FilterChip(
                                         selected = exportFirmId == firm.id,
-                                        onClick = { exportFirmId = firm.id },
+                                        onClick = {
+                                            exportFirmId = firm.id
+                                            exportSite = DefaultSites.ALL_SITES
+                                        },
                                         label = { Text(DefaultFirms.shortLabelFor(firm)) }
                                     )
+                                }
+                            }
+                            if (exportSites.isNotEmpty()) {
+                                LazyRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    item {
+                                        FilterChip(
+                                            selected = effectiveExportSite == DefaultSites.ALL_SITES,
+                                            onClick = { exportSite = DefaultSites.ALL_SITES },
+                                            label = { Text("All Sites") },
+                                            modifier = Modifier.testTag("bank_site_all")
+                                        )
+                                    }
+                                    items(exportSites) { site ->
+                                        val isSelected = effectiveExportSite.equals(site, ignoreCase = true)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { exportSite = site },
+                                            label = { Text(site) },
+                                            modifier = Modifier.testTag("bank_site_${site.lowercase(Locale.US).replace(" ", "_")}")
+                                        )
+                                    }
                                 }
                             }
                             Row(

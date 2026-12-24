@@ -71,6 +71,7 @@ import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
@@ -96,17 +97,19 @@ fun AttendanceUploadScreen(
     attendanceRecords: List<AttendanceEntry>,
     deductionConfigs: List<DeductionConfig>,
     initialFirmId: String,
+    initialSite: String = DefaultSites.ALL_SITES,
     initialMonthYear: String,
     initialMode: AttendanceUploadMode,
     isSaving: Boolean,
     onBack: () -> Unit,
-    onExportTemplate: (firm: BusinessProfile, monthYear: String, mode: AttendanceUploadMode) -> Unit,
+    onExportTemplate: (firm: BusinessProfile, monthYear: String, mode: AttendanceUploadMode, siteLocation: String) -> Unit,
     onImportAttendance: (
         firm: BusinessProfile,
         monthYear: String,
         mode: AttendanceUploadMode,
         rows: List<ParsedAttendanceRow>,
         treatAmbiguousOtAsHours: Boolean,
+        siteLocation: String,
         onComplete: () -> Unit
     ) -> Unit
 ) {
@@ -124,6 +127,9 @@ fun AttendanceUploadScreen(
     var selectedMonth by remember {
         mutableStateOf(initialMonthYear.ifBlank { PayrollFormatters.currentMonthYear() })
     }
+    var selectedSite by remember {
+        mutableStateOf(initialSite.ifBlank { DefaultSites.ALL_SITES })
+    }
     var showMonthMenu by remember { mutableStateOf(false) }
     val monthOptions = remember { PayrollFormatters.recentMonthOptions(18) }
 
@@ -140,6 +146,17 @@ fun AttendanceUploadScreen(
 
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: firms.firstOrNull() ?: DefaultFirms.list.first()
     val firmShort = DefaultFirms.shortLabelFor(selectedFirm)
+    val availableSites = remember(selectedFirm, employees) {
+        DefaultSites.sitesForFirm(selectedFirm, employees)
+    }
+    val effectiveSite = remember(selectedSite, availableSites) {
+        if (selectedSite == DefaultSites.ALL_SITES) DefaultSites.ALL_SITES
+        else availableSites.firstOrNull { it.equals(selectedSite, ignoreCase = true) } ?: DefaultSites.ALL_SITES
+    }
+    val isSpecificSite = effectiveSite != DefaultSites.ALL_SITES
+    val siteLabel = if (isSpecificSite) effectiveSite else "All Sites"
+    val scopeShort = if (isSpecificSite) "$firmShort • $effectiveSite" else firmShort
+
     val monthLabel = PayrollFormatters.monthLabelFromKey(selectedMonth)
     val shortMonthLabel = remember(selectedMonth) {
         monthLabel.split(" ").let { parts ->
@@ -147,17 +164,25 @@ fun AttendanceUploadScreen(
         }
     }
 
-    val firmEmployees = remember(employees, selectedFirmId) {
-        employees.filter { it.firmId == selectedFirmId && it.statusEnum != EmploymentStatus.INACTIVE }
-    }
     val allFirmEmployees = remember(employees, selectedFirmId) {
         employees.filter { it.firmId == selectedFirmId }
+    }
+    val scopedActiveEmployees = remember(allFirmEmployees, effectiveSite, isSpecificSite) {
+        allFirmEmployees.filter { emp ->
+            emp.statusEnum != EmploymentStatus.INACTIVE &&
+                (!isSpecificSite || emp.siteLocation.trim().equals(effectiveSite.trim(), ignoreCase = true))
+        }
+    }
+    val scopedAllEmployees = remember(allFirmEmployees, effectiveSite, isSpecificSite) {
+        allFirmEmployees.filter { emp ->
+            !isSpecificSite || emp.siteLocation.trim().equals(effectiveSite.trim(), ignoreCase = true)
+        }
     }
     val savedByEmp = remember(attendanceRecords, selectedMonth) {
         attendanceRecords.filter { it.monthYear == selectedMonth }.associateBy { it.employeeId }
     }
-    val savedCountForMode = remember(firmEmployees, savedByEmp, mode) {
-        firmEmployees.count { emp ->
+    val savedCountForMode = remember(scopedActiveEmployees, savedByEmp, mode) {
+        scopedActiveEmployees.count { emp ->
             val rec = savedByEmp[emp.id] ?: return@count false
             if (mode == AttendanceUploadMode.MANDAYS) rec.presentDays > 0.0
             else (rec.otDays > 0.0 || rec.otHours > 0.0)
@@ -170,16 +195,31 @@ fun AttendanceUploadScreen(
     }
     val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
 
-    val byCode = remember(allFirmEmployees) {
+    // Scoped match maps (strictly firm + selected site)
+    val byCode = remember(scopedAllEmployees) {
+        scopedAllEmployees.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
+    }
+    val byUan = remember(scopedAllEmployees) {
+        scopedAllEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
+    }
+    val byEsi = remember(scopedAllEmployees) {
+        scopedAllEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
+    }
+    val byName = remember(scopedAllEmployees) {
+        scopedAllEmployees.associateBy { EcrParser.normalizeName(it.fullName) }
+    }
+
+    // Whole-firm match maps to surface smart "At <OtherSite>" warnings
+    val firmByCode = remember(allFirmEmployees) {
         allFirmEmployees.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
     }
-    val byUan = remember(allFirmEmployees) {
+    val firmByUan = remember(allFirmEmployees) {
         allFirmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
     }
-    val byEsi = remember(allFirmEmployees) {
+    val firmByEsi = remember(allFirmEmployees) {
         allFirmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
     }
-    val byName = remember(allFirmEmployees) {
+    val firmByName = remember(allFirmEmployees) {
         allFirmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }
     }
 
@@ -189,8 +229,19 @@ fun AttendanceUploadScreen(
             ?: (if (row.esiNumber.isNotBlank()) byEsi[row.esiNumber.trim()] else null)
             ?: (if (row.fullName.isNotBlank()) byName[EcrParser.normalizeName(row.fullName)] else null)
 
+    fun matchOtherSiteInFirm(row: ParsedAttendanceRow): Employee? =
+        if (!isSpecificSite) null
+        else (if (row.empCode.isNotBlank()) firmByCode[row.empCode.trim().uppercase(Locale.US)] else null)
+            ?: (if (row.uanNumber.isNotBlank()) firmByUan[row.uanNumber.trim()] else null)
+            ?: (if (row.esiNumber.isNotBlank()) firmByEsi[row.esiNumber.trim()] else null)
+            ?: (if (row.fullName.isNotBlank()) firmByName[EcrParser.normalizeName(row.fullName)] else null)
+
     val matchedTotalCount = remember(parsedRows, byCode, byUan, byEsi, byName) {
         parsedRows.count { matchEmployee(it) != null }
+    }
+    val otherSiteMatchCount = remember(parsedRows, byCode, byUan, byEsi, byName, firmByCode, firmByUan, firmByEsi, firmByName, isSpecificSite) {
+        if (!isSpecificSite) 0
+        else parsedRows.count { matchEmployee(it) == null && matchOtherSiteInFirm(it) != null }
     }
     val matchedSelectedRows = remember(parsedRows, byCode, byUan, byEsi, byName) {
         parsedRows.filter { it.selected && matchEmployee(it) != null }
@@ -269,7 +320,7 @@ fun AttendanceUploadScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "$firmShort • $monthLabel",
+                            text = "$scopeShort • $monthLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -298,7 +349,8 @@ fun AttendanceUploadScreen(
                                 selectedMonth,
                                 mode,
                                 parsedRows,
-                                treatAmbiguousAsHours
+                                treatAmbiguousAsHours,
+                                effectiveSite
                             ) {
                                 onBack()
                             }
@@ -323,7 +375,7 @@ fun AttendanceUploadScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = if (matchedSelectedRows.isEmpty()) "Select Matched Rows"
-                                else "Apply ${matchedSelectedRows.size} ${mode.shortLabel} • $firmShort • $shortMonthLabel",
+                                else "Apply ${matchedSelectedRows.size} ${mode.shortLabel} • $scopeShort • $shortMonthLabel",
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -373,7 +425,7 @@ fun AttendanceUploadScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Text(
-                                text = "1. Select Firm & Month",
+                                text = "1. Select Firm, Site & Month",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -384,12 +436,53 @@ fun AttendanceUploadScreen(
                                 firms.forEach { firm ->
                                     FilterChip(
                                         selected = selectedFirmId == firm.id,
-                                        onClick = { selectedFirmId = firm.id },
+                                        onClick = {
+                                            selectedFirmId = firm.id
+                                            val nextSites = DefaultSites.sitesForFirm(firm, employees)
+                                            if (selectedSite != DefaultSites.ALL_SITES &&
+                                                nextSites.none { it.equals(selectedSite, ignoreCase = true) }
+                                            ) {
+                                                selectedSite = DefaultSites.ALL_SITES
+                                            }
+                                        },
                                         label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
                                         modifier = Modifier
                                             .weight(1f)
                                             .testTag("attendance_firm_chip_${firm.id}")
                                     )
+                                }
+                            }
+
+                            if (availableSites.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "Contract Site",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        item {
+                                            FilterChip(
+                                                selected = !isSpecificSite,
+                                                onClick = { selectedSite = DefaultSites.ALL_SITES },
+                                                label = { Text("All Sites (${allFirmEmployees.count { it.statusEnum != EmploymentStatus.INACTIVE }})", maxLines = 1) },
+                                                modifier = Modifier.testTag("attendance_site_chip_all")
+                                            )
+                                        }
+                                        itemsIndexed(availableSites) { _, site ->
+                                            val count = allFirmEmployees.count {
+                                                it.statusEnum != EmploymentStatus.INACTIVE &&
+                                                    it.siteLocation.trim().equals(site.trim(), ignoreCase = true)
+                                            }
+                                            FilterChip(
+                                                selected = effectiveSite.equals(site, ignoreCase = true),
+                                                onClick = { selectedSite = site },
+                                                label = { Text("$site ($count)", maxLines = 1) },
+                                                modifier = Modifier.testTag("attendance_site_chip_${site.lowercase(Locale.US).replace(" ", "_")}")
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
@@ -471,7 +564,7 @@ fun AttendanceUploadScreen(
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
-                                        text = "$savedCountForMode of ${firmEmployees.size} active crew already have ${mode.shortLabel} saved for $shortMonthLabel",
+                                        text = "$savedCountForMode of ${scopedActiveEmployees.size} active crew ($siteLabel) already have ${mode.shortLabel} saved for $shortMonthLabel",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                                         fontWeight = FontWeight.Medium
@@ -510,12 +603,12 @@ fun AttendanceUploadScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Download a site-wise Excel sheet for $firmShort ($monthLabel) with existing ${mode.shortLabel} pre-filled. Fill in Excel and upload below.",
+                                text = "Download a ${if (isSpecificSite) "site-specific" else "site-wise"} Excel sheet for $scopeShort ($monthLabel) with existing ${mode.shortLabel} pre-filled. Fill in Excel and upload below.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             OutlinedButton(
-                                onClick = { onExportTemplate(selectedFirm, selectedMonth, mode) },
+                                onClick = { onExportTemplate(selectedFirm, selectedMonth, mode, effectiveSite) },
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -524,7 +617,11 @@ fun AttendanceUploadScreen(
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Export $firmShort ${mode.shortLabel} ($shortMonthLabel)", maxLines = 1)
+                                Text(
+                                    text = "Export $scopeShort ${mode.shortLabel} ($shortMonthLabel)",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -736,7 +833,14 @@ fun AttendanceUploadScreen(
                                         tint = MaterialTheme.colorScheme.onTertiaryContainer
                                     )
                                     Text(
-                                        text = "0 of ${parsedRows.size} rows matched workers in $firmShort. Try switching the firm chip in Step 1.",
+                                        text = when {
+                                            isSpecificSite && otherSiteMatchCount > 0 ->
+                                                "0 rows matched $scopeShort, but $otherSiteMatchCount matched another site in $firmShort. Switch site or tap All Sites."
+                                            isSpecificSite ->
+                                                "0 of ${parsedRows.size} rows matched workers in $scopeShort. Try switching the site or firm chip in Step 1."
+                                            else ->
+                                                "0 of ${parsedRows.size} rows matched workers in $firmShort. Try switching the firm chip in Step 1."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onTertiaryContainer
@@ -777,6 +881,7 @@ fun AttendanceUploadScreen(
 
                     itemsIndexed(parsedRows, key = { _, r -> r.rowKey }) { idx, row ->
                         val match = matchEmployee(row)
+                        val otherSiteMatch = if (match == null) matchOtherSiteInFirm(row) else null
                         val existing = match?.let { savedByEmp[it.id] }
 
                         Surface(
@@ -809,18 +914,30 @@ fun AttendanceUploadScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         Text(
-                                            text = match?.fullName ?: row.fullName.ifBlank { row.empCode },
+                                            text = match?.fullName ?: otherSiteMatch?.fullName ?: row.fullName.ifBlank { row.empCode },
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
-                                        StatusPill(
-                                            text = if (match != null) "Matched" else "Not found",
-                                            containerColor = if (match != null) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.errorContainer,
-                                            contentColor = if (match != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                                        )
+                                        when {
+                                            match != null -> StatusPill(
+                                                text = "Matched",
+                                                containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onTertiaryContainer
+                                            )
+                                            otherSiteMatch != null -> StatusPill(
+                                                text = "At ${otherSiteMatch.siteLocation.ifBlank { "Other Site" }}",
+                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            else -> StatusPill(
+                                                text = "Not found",
+                                                containerColor = MaterialTheme.colorScheme.errorContainer,
+                                                contentColor = MaterialTheme.colorScheme.onErrorContainer
+                                            )
+                                        }
                                     }
 
                                     val diffText = if (mode == AttendanceUploadMode.MANDAYS) {

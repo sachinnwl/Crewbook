@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
@@ -52,6 +56,7 @@ import kotlin.math.abs
 import kotlin.math.roundToLong
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -69,6 +74,7 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
+import com.example.data.model.SalarySlip
 import com.example.ui.components.BillingSummaryCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmSwitcherBar
@@ -90,13 +96,14 @@ fun SalarySheetsScreen(
     deductionConfigs: List<DeductionConfig>,
     monthlyBillings: List<MonthlyBilling>,
     advances: List<AdvanceEntry> = emptyList(),
+    slips: List<SalarySlip> = emptyList(),
     isSaving: Boolean,
     onSelectFirm: (String) -> Unit,
     onSelectSite: (String) -> Unit,
     onAddSite: (BusinessProfile, String) -> Unit,
     onOpenDeductions: (firmId: String, sheetType: SalarySheetType) -> Unit,
-    onOpenRateSheets: (firmId: String, sheetType: SalarySheetType) -> Unit,
-    onOpenAttendanceUpload: (firmId: String, monthYear: String, mode: AttendanceUploadMode) -> Unit = { _, _, _ -> },
+    onOpenRateSheets: (firmId: String, site: String, sheetType: SalarySheetType) -> Unit,
+    onOpenAttendanceUpload: (firmId: String, site: String, monthYear: String, mode: AttendanceUploadMode) -> Unit = { _, _, _, _ -> },
     onOpenAdvances: () -> Unit = {},
     onOpenChallan: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
@@ -106,6 +113,7 @@ fun SalarySheetsScreen(
     onExportPdf: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
     onGenerateSlips: (monthYear: String, rows: List<SalarySheetRow>, attendanceToSave: List<AttendanceEntry>) -> Unit
 ) {
+    val context = LocalContext.current
     // Salary sheets always operate on a single firm for clean accounting
     val effectiveFirmId = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) {
         DefaultFirms.UTILITY_ID
@@ -118,6 +126,7 @@ fun SalarySheetsScreen(
 
     var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
     val sheetType = SalarySheetType.fromRaw(sheetTypeName)
+    var rowFilter by remember { mutableStateOf("ALL") } // ALL, MISSING, OT, ADV
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
     var showFillAllDialog by remember { mutableStateOf(false) }
@@ -203,6 +212,25 @@ fun SalarySheetsScreen(
         )
     }
     val totals = PayrollCalculator.calculateTotals(computedRows)
+    val mandaysFilledCount = computedRows.count { it.presentDays > 0.0 }
+    val otFilledCount = computedRows.count { it.otDays > 0.0 || it.otHours > 0.0 }
+    val missingDaysCount = computedRows.count { it.presentDays <= 0.0 }
+    val existingSlipsCount = remember(slips, effectiveFirmId, selectedSite, selectedMonth, sheetType) {
+        slips.count { s ->
+            s.firmId == effectiveFirmId &&
+                s.monthYear == selectedMonth &&
+                s.sheetTypeEnum == sheetType &&
+                (selectedSite == DefaultSites.ALL_SITES || s.siteLocation.equals(selectedSite, ignoreCase = true))
+        }
+    }
+    val visibleRows = remember(computedRows, rowFilter) {
+        when (rowFilter) {
+            "MISSING" -> computedRows.filter { it.presentDays <= 0.0 }
+            "OT" -> computedRows.filter { it.otDays > 0.0 || it.otHours > 0.0 }
+            "ADV" -> computedRows.filter { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }
+            else -> computedRows
+        }
+    }
     val siteLabel = if (selectedSite == DefaultSites.ALL_SITES) "All Sites" else selectedSite
     val isCompliance = sheetType == SalarySheetType.COMPLIANCE
 
@@ -317,7 +345,7 @@ fun SalarySheetsScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { onOpenRateSheets(effectiveFirmId, sheetType) },
+                                onClick = { onOpenRateSheets(effectiveFirmId, selectedSite, sheetType) },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier
@@ -344,7 +372,7 @@ fun SalarySheetsScreen(
                             }
                         }
 
-                        // Separate Mandays & OT Days Excel/CSV upload buttons (pre-fills firm & month)
+                        // Separate Mandays & OT Days Excel/CSV upload buttons (pre-fills firm, site & month)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -353,6 +381,7 @@ fun SalarySheetsScreen(
                                 onClick = {
                                     onOpenAttendanceUpload(
                                         effectiveFirmId,
+                                        selectedSite,
                                         selectedMonth,
                                         AttendanceUploadMode.MANDAYS
                                     )
@@ -372,6 +401,7 @@ fun SalarySheetsScreen(
                                 onClick = {
                                     onOpenAttendanceUpload(
                                         effectiveFirmId,
+                                        selectedSite,
                                         selectedMonth,
                                         AttendanceUploadMode.OT_DAYS
                                     )
@@ -386,6 +416,27 @@ fun SalarySheetsScreen(
                                 Icon(Icons.Rounded.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text("OT Days Upload", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                        }
+
+                        // Live Site-wise Readiness Strip
+                        if (targetEmployees.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (missingDaysCount == 0) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "$siteLabel • $mandaysFilledCount/${targetEmployees.size} Mandays • $otFilledCount OT • $existingSlipsCount ${sheetType.shortLabel} slips",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = if (missingDaysCount == 0) MaterialTheme.colorScheme.onTertiaryContainer
+                                    else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
                             }
                         }
 
@@ -467,13 +518,15 @@ fun SalarySheetsScreen(
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("export_sheet_excel_button")
                         ) {
                             Icon(Icons.Rounded.Description, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Excel (.xlsx)", maxLines = 1)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Excel", maxLines = 1)
                         }
                         OutlinedButton(
                             onClick = {
@@ -483,13 +536,53 @@ fun SalarySheetsScreen(
                                 )
                             },
                             shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .weight(1f)
+                                .height(48.dp)
                                 .testTag("export_sheet_pdf_button")
                         ) {
                             Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Print / PDF", maxLines = 1)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("PDF", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val summaryText = buildString {
+                                    appendLine("*${activeFirm.companyName}*")
+                                    appendLine("${sheetType.label} Summary • $siteLabel")
+                                    appendLine("Month: ${PayrollFormatters.monthLabelFromKey(selectedMonth)}")
+                                    appendLine("──────────────────")
+                                    appendLine("Crew Count: ${totals.employeeCount}")
+                                    appendLine("Mandays Filled: $mandaysFilledCount/${targetEmployees.size}")
+                                    appendLine("Total OT Days: ${PayrollFormatters.formatNumber(computedRows.sumOf { it.otDays }, 2)}")
+                                    appendLine("Gross Wages: ${PayrollFormatters.formatInr(totals.totalGross)}")
+                                    appendLine("Deductions: ${PayrollFormatters.formatInr(totals.totalDeductions)}")
+                                    appendLine("*Net Payable: ${PayrollFormatters.formatInr(totals.totalNetPay)}*")
+                                    if (serviceChargePctDraft > 0.0) {
+                                        appendLine("Service Charge: ${PayrollFormatters.formatNumber(serviceChargePctDraft)}%")
+                                    }
+                                    if (clientBillDraft > 0.0) {
+                                        appendLine("Client Bill: ${PayrollFormatters.formatInr(clientBillDraft)}")
+                                    }
+                                }
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "${DefaultFirms.shortLabelFor(activeFirm)} $siteLabel Salary Summary")
+                                    putExtra(Intent.EXTRA_TEXT, summaryText)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Share Site Summary"))
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("share_sheet_summary_button")
+                        ) {
+                            Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Summary", maxLines = 1)
                         }
                     }
                 }
@@ -528,11 +621,34 @@ fun SalarySheetsScreen(
                         title = "No employees for $siteLabel",
                         description = "Import your PF/ESIC ECR into ${DefaultFirms.shortLabelFor(activeFirm)} or assign employees to this site.",
                         actionLabel = "Open Rate Sheets",
-                        onActionClick = { onOpenRateSheets(effectiveFirmId, sheetType) }
+                        onActionClick = { onOpenRateSheets(effectiveFirmId, selectedSite, sheetType) }
                     )
                 }
             } else {
-                items(computedRows, key = { it.employee.id }) { row ->
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            "ALL" to "All (${computedRows.size})",
+                            "MISSING" to "Missing Days ($missingDaysCount)",
+                            "OT" to "Has OT ($otFilledCount)",
+                            "ADV" to "Has Adv (${computedRows.count { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }})"
+                        ).forEach { (key, label) ->
+                            FilterChip(
+                                selected = rowFilter == key,
+                                onClick = { rowFilter = key },
+                                label = { Text(label, maxLines = 1) },
+                                modifier = Modifier.testTag("sheet_filter_${key.lowercase()}")
+                            )
+                        }
+                    }
+                }
+                items(visibleRows, key = { it.employee.id }) { row ->
                     val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
                     AttendanceSalaryCard(
                         row = row,

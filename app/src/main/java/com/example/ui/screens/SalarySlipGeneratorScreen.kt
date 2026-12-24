@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Share
@@ -58,8 +60,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
 import com.example.data.model.AdvanceEntry
+import com.example.data.model.AttendanceEntry
+import com.example.data.model.BusinessProfile
 import com.example.data.model.DeductionConfig
+import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
@@ -79,8 +86,13 @@ import kotlin.math.roundToLong
 @Composable
 fun SalarySlipGeneratorScreen(
     employees: List<Employee>,
+    firms: List<BusinessProfile> = emptyList(),
+    initialFirmId: String = DefaultFirms.ALL_FIRMS_ID,
+    initialSite: String = DefaultSites.ALL_SITES,
+    initialMonthYear: String? = null,
     preselectedEmployeeId: String?,
     deductionConfigs: List<DeductionConfig> = emptyList(),
+    attendanceRecords: List<AttendanceEntry> = emptyList(),
     advances: List<AdvanceEntry> = emptyList(),
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -89,11 +101,54 @@ fun SalarySlipGeneratorScreen(
     onSaveAndExport: (SalarySlip, PdfAction?) -> Unit
 ) {
     val monthOptions = remember { PayrollFormatters.recentMonthOptions(18) }
+    var filterFirmId by rememberSaveable(preselectedEmployeeId, initialFirmId) {
+        mutableStateOf(
+            if (preselectedEmployeeId != null) DefaultFirms.ALL_FIRMS_ID else initialFirmId
+        )
+    }
+    var filterSite by rememberSaveable(preselectedEmployeeId, initialSite) {
+        mutableStateOf(
+            if (preselectedEmployeeId != null) DefaultSites.ALL_SITES else initialSite
+        )
+    }
+    val firmOptions = remember(firms, employees) {
+        if (firms.isNotEmpty()) firms
+        else DefaultFirms.list.filter { f -> employees.any { it.firmId == f.id } }
+    }
+    val availableSites = remember(filterFirmId, firmOptions, employees) {
+        if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) {
+            employees.map { it.siteLocation.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.US) }.sorted()
+        } else {
+            val f = firmOptions.firstOrNull { it.id == filterFirmId }
+            if (f != null) DefaultSites.sitesForFirm(f, employees)
+            else employees.filter { it.firmId == filterFirmId }.map { it.siteLocation.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.US) }.sorted()
+        }
+    }
+    val effectiveFilterSite = remember(filterSite, availableSites) {
+        if (filterSite == DefaultSites.ALL_SITES) DefaultSites.ALL_SITES
+        else availableSites.firstOrNull { it.equals(filterSite, ignoreCase = true) } ?: DefaultSites.ALL_SITES
+    }
+    val filteredEmployees = remember(employees, filterFirmId, effectiveFilterSite) {
+        employees.filter { emp ->
+            val firmOk = filterFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == filterFirmId
+            val siteOk = effectiveFilterSite == DefaultSites.ALL_SITES ||
+                emp.siteLocation.trim().equals(effectiveFilterSite.trim(), ignoreCase = true)
+            firmOk && siteOk
+        }.sortedWith(
+            compareBy(
+                { it.siteLocation.ifBlank { "ZZZ" }.lowercase(Locale.US) },
+                { it.fullName.lowercase(Locale.US) }
+            )
+        )
+    }
+
     var selectedEmployeeId by rememberSaveable(preselectedEmployeeId) {
         mutableStateOf(preselectedEmployeeId)
     }
-    val selectedEmployee = remember(employees, selectedEmployeeId) {
-        employees.firstOrNull { it.id == selectedEmployeeId } ?: employees.firstOrNull()
+    val selectedEmployee = remember(filteredEmployees, employees, selectedEmployeeId) {
+        filteredEmployees.firstOrNull { it.id == selectedEmployeeId }
+            ?: filteredEmployees.firstOrNull()
+            ?: employees.firstOrNull { it.id == selectedEmployeeId }
     }
     var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
     val sheetType = SalarySheetType.fromRaw(sheetTypeName)
@@ -101,7 +156,11 @@ fun SalarySlipGeneratorScreen(
     val slipLanguage = remember(slipLanguageCode) { SlipLanguage.fromCode(slipLanguageCode) }
     var employeeMenuExpanded by remember { mutableStateOf(false) }
     var monthMenuExpanded by remember { mutableStateOf(false) }
-    var selectedMonthPair by remember { mutableStateOf(monthOptions.first()) }
+    var selectedMonthPair by remember {
+        mutableStateOf(
+            monthOptions.firstOrNull { it.first == initialMonthYear } ?: monthOptions.first()
+        )
+    }
 
     // Attendance & Overtime — strictly TWO boxes + OT Hours / OT Days flip switch (OT Hours default).
     var daysPresent by rememberSaveable { mutableStateOf("26") }
@@ -115,6 +174,35 @@ fun SalarySlipGeneratorScreen(
         } ?: DeductionConfig.defaultFor(firmId, sheetType)
     }
     val hoursPerDay = activeConfig.hoursPerDay.takeIf { it > 0.0 } ?: 8.0
+
+    val savedAttendance = remember(attendanceRecords, selectedEmployee?.id, selectedMonthPair.first) {
+        val empId = selectedEmployee?.id ?: return@remember null
+        attendanceRecords.firstOrNull { it.employeeId == empId && it.monthYear == selectedMonthPair.first }
+    }
+    var sheetSyncApplied by remember(selectedEmployee?.id, selectedMonthPair.first) { mutableStateOf(false) }
+
+    fun applySavedAttendance(entry: AttendanceEntry) {
+        daysPresent = if (entry.presentDays > 0.0) formatCompactDecimal(entry.presentDays) else "0"
+        if (entry.otDays > 0.0 && useOtDays) {
+            otInput = formatCompactDecimal(entry.otDays)
+        } else if (entry.otHours > 0.0) {
+            useOtDays = false
+            otInput = formatCompactDecimal(entry.otHours)
+        } else if (entry.otDays > 0.0) {
+            useOtDays = true
+            otInput = formatCompactDecimal(entry.otDays)
+        } else {
+            otInput = "0"
+        }
+        sheetSyncApplied = true
+    }
+
+    LaunchedEffect(savedAttendance?.id, savedAttendance?.presentDays, savedAttendance?.otDays, savedAttendance?.otHours) {
+        val entry = savedAttendance ?: return@LaunchedEffect
+        if (entry.presentDays > 0.0 || entry.otDays > 0.0 || entry.otHours > 0.0) {
+            applySavedAttendance(entry)
+        }
+    }
 
     // Resolve rates accurately from the employee profile (with safe cross-sheet / monthly fallback)
     val resolvedDailyRate = remember(selectedEmployee, sheetType) {
@@ -421,14 +509,70 @@ fun SalarySlipGeneratorScreen(
 
             // Employee, Month & Sheet Type
             GeneratorCard("Employee & Period") {
+                if (firmOptions.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = filterFirmId == DefaultFirms.ALL_FIRMS_ID,
+                            onClick = { filterFirmId = DefaultFirms.ALL_FIRMS_ID },
+                            label = { Text("All Firms", maxLines = 1) },
+                            modifier = Modifier.testTag("slip_filter_firm_all")
+                        )
+                        firmOptions.forEach { firm ->
+                            FilterChip(
+                                selected = filterFirmId == firm.id,
+                                onClick = {
+                                    filterFirmId = firm.id
+                                    val nextSites = DefaultSites.sitesForFirm(firm, employees)
+                                    if (filterSite != DefaultSites.ALL_SITES &&
+                                        nextSites.none { it.equals(filterSite, ignoreCase = true) }
+                                    ) {
+                                        filterSite = DefaultSites.ALL_SITES
+                                    }
+                                },
+                                label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
+                                modifier = Modifier.testTag("slip_filter_firm_${firm.id}")
+                            )
+                        }
+                    }
+                }
+                if (availableSites.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = effectiveFilterSite == DefaultSites.ALL_SITES,
+                            onClick = { filterSite = DefaultSites.ALL_SITES },
+                            label = { Text("All Sites", maxLines = 1) },
+                            modifier = Modifier.testTag("slip_filter_site_all")
+                        )
+                        availableSites.forEach { site ->
+                            FilterChip(
+                                selected = effectiveFilterSite.equals(site, ignoreCase = true),
+                                onClick = { filterSite = site },
+                                label = { Text(site, maxLines = 1) },
+                                modifier = Modifier.testTag("slip_filter_site_${site.lowercase(Locale.US).replace(" ", "_")}")
+                            )
+                        }
+                    }
+                }
                 Box {
                     OutlinedTextField(
-                        value = selectedEmployee?.let {
-                            listOf(it.fullName, it.empCode).filter { s -> s.isNotBlank() }.joinToString(" • ")
+                        value = selectedEmployee?.let { emp ->
+                            listOf(emp.fullName, emp.siteLocation, emp.empCode)
+                                .filter { s -> s.isNotBlank() }
+                                .joinToString(" • ")
                         }.orEmpty(),
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Select Employee") },
+                        label = { Text("Select Employee (${filteredEmployees.size})") },
                         trailingIcon = {
                             IconButton(onClick = { employeeMenuExpanded = true }) {
                                 Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick employee")
@@ -444,10 +588,16 @@ fun SalarySlipGeneratorScreen(
                         expanded = employeeMenuExpanded,
                         onDismissRequest = { employeeMenuExpanded = false }
                     ) {
-                        employees.forEach { emp ->
+                        filteredEmployees.forEach { emp ->
                             DropdownMenuItem(
                                 text = {
-                                    Text("${emp.fullName} ${if (emp.empCode.isNotBlank()) "(${emp.empCode})" else ""}")
+                                    Text(
+                                        buildString {
+                                            append(emp.fullName)
+                                            val meta = listOf(emp.siteLocation, emp.empCode).filter { it.isNotBlank() }.joinToString(" • ")
+                                            if (meta.isNotBlank()) append(" ($meta)")
+                                        }
+                                    )
                                 },
                                 onClick = {
                                     selectedEmployeeId = emp.id
@@ -567,6 +717,56 @@ fun SalarySlipGeneratorScreen(
 
             // Attendance & Overtime — EXACTLY TWO boxes + Flip Switch (OT Hours default)
             GeneratorCard("Attendance & Overtime") {
+                if (savedAttendance != null && (savedAttendance.presentDays > 0.0 || savedAttendance.otDays > 0.0 || savedAttendance.otHours > 0.0)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Loaded from sheet: ${formatCompactDecimal(savedAttendance.presentDays)}d • OT ${formatCompactDecimal(savedAttendance.otDays)}d (${formatCompactDecimal(savedAttendance.otHours)}h)",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    applySavedAttendance(savedAttendance)
+                                    basicOverride = null
+                                    otPayOverride = null
+                                },
+                                modifier = Modifier.testTag("slip_reload_sheet_attendance_button")
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Sync,
+                                    contentDescription = "Reload attendance from monthly sheet",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
