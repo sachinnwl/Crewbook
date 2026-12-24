@@ -17,7 +17,11 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Clear
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,6 +52,7 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
+import com.example.ui.components.matchesEmployeeQuery
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.ClraRegisterExporter
 import com.example.util.LifecycleAndStatutoryEngine
@@ -67,6 +72,7 @@ fun BonusGratuityScreen(
     var fyStartYear by remember { mutableIntStateOf(LifecycleAndStatutoryEngine.currentFinancialYearStart()) }
     var bonusPct by remember { mutableDoubleStateOf(8.33) }
     var fixedTermOneYear by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val filteredEmployees = remember(employees, selectedFirmId) {
         employees.filter { selectedFirmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == selectedFirmId }
@@ -76,6 +82,12 @@ fun BonusGratuityScreen(
     }
     val gratuityRows = remember(filteredEmployees, fixedTermOneYear) {
         LifecycleAndStatutoryEngine.calculateGratuityTable(filteredEmployees, fixedTermOneYear)
+    }
+    val visibleBonusRows = remember(bonusRows, searchQuery) {
+        if (searchQuery.isBlank()) bonusRows else bonusRows.filter { matchesEmployeeQuery(it.employee, searchQuery) }
+    }
+    val visibleGratuityRows = remember(gratuityRows, searchQuery) {
+        if (searchQuery.isBlank()) gratuityRows else gratuityRows.filter { matchesEmployeeQuery(it.employee, searchQuery) }
     }
     val fyLabel = LifecycleAndStatutoryEngine.fyLabel(fyStartYear)
 
@@ -145,8 +157,27 @@ fun BonusGratuityScreen(
                 }
             }
 
+            item {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search worker by name, code, site…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("bonus_gratuity_search_input")
+                )
+            }
+
             if (selectedTab == 0) {
-                items(bonusRows, key = { it.employee.id }) { row ->
+                items(visibleBonusRows, key = { it.employee.id }) { row ->
                     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -161,7 +192,7 @@ fun BonusGratuityScreen(
                     }
                 }
             } else {
-                items(gratuityRows, key = { it.employee.id }) { row ->
+                items(visibleGratuityRows, key = { it.employee.id }) { row ->
                     Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
                         Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {

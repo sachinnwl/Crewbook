@@ -18,7 +18,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -45,6 +48,7 @@ import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
+import com.example.ui.components.matchesEmployeeQuery
 import com.example.util.HrLetterType
 import com.example.util.HrLettersPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
@@ -64,6 +68,7 @@ fun HrLettersScreen(
     var selectedFirmId by remember { mutableStateOf(preEmp?.firmId ?: firms.firstOrNull()?.id ?: DefaultFirms.UTILITY_ID) }
     var selectedSite by remember { mutableStateOf(preEmp?.siteLocation?.ifBlank { DefaultSites.ALL_SITES } ?: DefaultSites.ALL_SITES) }
     var selectedIds by remember(preEmp) { mutableStateOf(if (preEmp != null) setOf(preEmp.id) else emptySet()) }
+    var searchQuery by remember { mutableStateOf("") }
     var clientCompany by remember { mutableStateOf("") }
     var validUntil by remember { mutableStateOf("") }
     var dailyRateNote by remember { mutableStateOf("") }
@@ -75,7 +80,10 @@ fun HrLettersScreen(
         employees.filter { emp ->
             emp.firmId == selectedFirmId &&
                 (selectedSite == DefaultSites.ALL_SITES || emp.siteLocation.equals(selectedSite, ignoreCase = true))
-        }
+        }.sortedBy { it.fullName.lowercase() }
+    }
+    val visibleCandidates = remember(candidates, searchQuery) {
+        if (searchQuery.isBlank()) candidates else candidates.filter { matchesEmployeeQuery(it, searchQuery) }
     }
     val selectedWorkers = remember(candidates, selectedIds) {
         candidates.filter { it.id in selectedIds }
@@ -124,24 +132,44 @@ fun HrLettersScreen(
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (selectedType == HrLetterType.GATE_PASS_REQUEST) "Select Workers (${selectedWorkers.size})" else "Select Worker",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (selectedType == HrLetterType.GATE_PASS_REQUEST && candidates.isNotEmpty()) {
-                    FilterChip(
-                        selected = selectedIds.size == candidates.size,
-                        onClick = {
-                            selectedIds = if (selectedIds.size == candidates.size) emptySet() else candidates.map { it.id }.toSet()
-                        },
-                        label = { Text("Select All") }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (selectedType == HrLetterType.GATE_PASS_REQUEST) "Select Workers (${selectedWorkers.size})" else "Select Worker",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
                     )
+                    if (selectedType == HrLetterType.GATE_PASS_REQUEST && visibleCandidates.isNotEmpty()) {
+                        val allVisibleSelected = visibleCandidates.all { it.id in selectedIds }
+                        FilterChip(
+                            selected = allVisibleSelected,
+                            onClick = {
+                                val visibleIds = visibleCandidates.map { it.id }.toSet()
+                                selectedIds = if (allVisibleSelected) selectedIds - visibleIds else selectedIds + visibleIds
+                            },
+                            label = { Text(if (allVisibleSelected) "Clear Visible" else "Select All (${visibleCandidates.size})") }
+                        )
+                    }
                 }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    label = { Text("Search worker by name, code, site…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (searchQuery.isNotBlank()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("hr_letters_search_input")
+                )
             }
         }
-        items(candidates, key = { it.id }) { emp ->
+        items(visibleCandidates, key = { it.id }) { emp ->
             val checked = emp.id in selectedIds
             Card(
                 shape = RoundedCornerShape(14.dp),

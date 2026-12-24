@@ -87,6 +87,7 @@ import com.example.data.model.SettlementStatus
 import com.example.data.model.WorkerTransfer
 import com.example.ui.components.CompactEmptyState
 import com.example.ui.components.FirmBadge
+import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.HrLettersPdfGenerator
 import com.example.util.LifecycleAndStatutoryEngine
@@ -684,24 +685,14 @@ private fun TransferWorkerDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ExposedDropdownMenuBox(expanded = empExpanded, onExpandedChange = { empExpanded = it }) {
-                    OutlinedTextField(
-                        value = selectedEmp?.let { "${it.fullName} (${it.siteLocation})" } ?: "Select worker",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Worker") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(empExpanded) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    )
-                    ExposedDropdownMenu(expanded = empExpanded, onDismissRequest = { empExpanded = false }) {
-                        employees.forEach { emp ->
-                            DropdownMenuItem(
-                                text = { Text("${emp.fullName} • ${emp.siteLocation.ifBlank { "No Site" }}") },
-                                onClick = { selectedEmp = emp; empExpanded = false }
-                            )
-                        }
-                    }
-                }
+                SearchableEmployeePickerField(
+                    employees = employees,
+                    selectedEmployee = selectedEmp,
+                    onSelect = { selectedEmp = it },
+                    label = "Worker (${employees.size})",
+                    dialogTitle = "Select Worker to Transfer",
+                    testTag = "transfer_worker_picker"
+                )
                 ExposedDropdownMenuBox(expanded = firmExpanded, onExpandedChange = { firmExpanded = it }) {
                     OutlinedTextField(
                         value = selectedFirm?.companyName ?: "Select firm",
@@ -820,21 +811,14 @@ private fun FnfSettlementDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ExposedDropdownMenuBox(expanded = empExpanded, onExpandedChange = { empExpanded = it }) {
-                    OutlinedTextField(
-                        value = selectedEmp?.fullName ?: "Select worker",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Worker") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(empExpanded) },
-                        modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    )
-                    ExposedDropdownMenu(expanded = empExpanded, onDismissRequest = { empExpanded = false }) {
-                        employees.forEach { emp ->
-                            DropdownMenuItem(text = { Text("${emp.fullName} (${emp.siteLocation})") }, onClick = { selectedEmp = emp; empExpanded = false })
-                        }
-                    }
-                }
+                SearchableEmployeePickerField(
+                    employees = employees,
+                    selectedEmployee = selectedEmp,
+                    onSelect = { selectedEmp = it },
+                    label = "Worker (${employees.size})",
+                    dialogTitle = "Select Worker for F&F",
+                    testTag = "fnf_worker_picker"
+                )
                 if (prefill != null && (prefill.advanceBalance > 0 || prefill.unreturnedPpeItems.isNotEmpty())) {
                     Surface(
                         shape = RoundedCornerShape(10.dp),

@@ -66,6 +66,7 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.PpeIssue
 import com.example.data.model.PpeStatus
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.theme.JetBrainsMono
 
 private enum class PpeFilterChip(val label: String) {
@@ -525,38 +526,17 @@ private fun IssuePpeDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ExposedDropdownMenuBox(
-                    expanded = empMenuExpanded,
-                    onExpandedChange = { empMenuExpanded = it }
-                ) {
-                    OutlinedTextField(
-                        value = selectedEmp?.let { "${it.fullName} (${it.siteLocation.ifBlank { "No Site" }})" }
-                            ?: "Select Worker",
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Worker *") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = empMenuExpanded) },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .menuAnchor(MenuAnchorType.PrimaryNotEditable)
-                    )
-                    ExposedDropdownMenu(
-                        expanded = empMenuExpanded,
-                        onDismissRequest = { empMenuExpanded = false }
-                    ) {
-                        employees.forEach { emp ->
-                            DropdownMenuItem(
-                                text = { Text("${emp.fullName} • ${emp.siteLocation.ifBlank { "Unassigned" }}") },
-                                onClick = {
-                                    selectedEmpId = emp.id
-                                    empMenuExpanded = false
-                                    errorMsg = null
-                                }
-                            )
-                        }
-                    }
-                }
+                SearchableEmployeePickerField(
+                    employees = employees,
+                    selectedEmployee = selectedEmp,
+                    onSelect = { emp ->
+                        selectedEmpId = emp.id
+                        errorMsg = null
+                    },
+                    label = "Worker * (${employees.size})",
+                    dialogTitle = "Select Worker for PPE",
+                    testTag = "ppe_worker_picker"
+                )
 
                 Text("Category", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
                 Row(

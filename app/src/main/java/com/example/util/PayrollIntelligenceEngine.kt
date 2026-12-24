@@ -83,6 +83,15 @@ enum class AnomalyActionType {
     OPEN_INCIDENTS
 }
 
+data class AffectedWorker(
+    val employeeId: String,
+    val fullName: String,
+    val empCode: String,
+    val siteLocation: String,
+    val firmName: String,
+    val reason: String
+)
+
 data class PayrollAnomaly(
     val id: String,
     val severity: AnomalySeverity,
@@ -92,7 +101,8 @@ data class PayrollAnomaly(
     val actionType: AnomalyActionType,
     val firmId: String,
     val siteLocation: String,
-    val monthYear: String
+    val monthYear: String,
+    val affectedWorkers: List<AffectedWorker> = emptyList()
 )
 
 data class SiteCommandSnapshot(
@@ -371,12 +381,22 @@ object PayrollIntelligenceEngine {
                 id = "zero_rates_${firmId}_${siteLocation}_${sheetType.name}",
                 severity = AnomalySeverity.CRITICAL,
                 title = "${zeroRateEmps.size} crew missing ${sheetType.shortLabel} daily rate",
-                subtitle = "Set rates before generating slips for $scopeLabel",
+                subtitle = "Tap to see which workers need rates in $scopeLabel",
                 actionLabel = "Sync Rates",
                 actionType = AnomalyActionType.OPEN_RATE_SHEETS,
                 firmId = firstFirm,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = zeroRateEmps.map { emp ->
+                    AffectedWorker(
+                        employeeId = emp.id,
+                        fullName = emp.fullName,
+                        empCode = emp.empCode,
+                        siteLocation = emp.siteLocation,
+                        firmName = emp.firmName,
+                        reason = "Missing ${sheetType.shortLabel} daily rate"
+                    )
+                }
             )
         }
 
@@ -384,16 +404,27 @@ object PayrollIntelligenceEngine {
         val missingDaysEmps = activeCrew.filter { (attByEmp[it.id]?.presentDays ?: 0.0) <= 0.0 }
         if (missingDaysEmps.isNotEmpty() && activeCrew.isNotEmpty()) {
             val firstFirm = missingDaysEmps.first().firmId.ifBlank { targetFirmForNav }
+            val monthLbl = PayrollFormatters.monthLabelFromKey(monthYear)
             alerts += PayrollAnomaly(
                 id = "missing_days_${firmId}_${siteLocation}_$monthYear",
                 severity = if (attByEmp.isEmpty()) AnomalySeverity.WARNING else AnomalySeverity.CRITICAL,
                 title = "${missingDaysEmps.size} of ${activeCrew.size} crew missing mandays",
-                subtitle = "${PayrollFormatters.monthLabelFromKey(monthYear)} attendance incomplete in $scopeLabel",
+                subtitle = "$monthLbl attendance incomplete in $scopeLabel",
                 actionLabel = "Upload Days",
                 actionType = AnomalyActionType.OPEN_MANDAYS_UPLOAD,
                 firmId = firstFirm,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = missingDaysEmps.map { emp ->
+                    AffectedWorker(
+                        employeeId = emp.id,
+                        fullName = emp.fullName,
+                        empCode = emp.empCode,
+                        siteLocation = emp.siteLocation,
+                        firmName = emp.firmName,
+                        reason = "0 days logged for $monthLbl"
+                    )
+                }
             )
         }
 
@@ -404,26 +435,38 @@ object PayrollIntelligenceEngine {
                 matchesSite(it.siteLocation, siteLocation)
         }
         val pendingSlips = scopedSlips.filter { it.paymentStatusEnum == PaymentStatus.PENDING }
-        val bankIssueSlips = pendingSlips.filter { slip ->
+        val bankIssuePairs = pendingSlips.mapNotNull { slip ->
             val emp = empById[slip.employeeId] ?: employees.firstOrNull { it.id == slip.employeeId }
-            BankTransferEngine.validateForPayout(
+            val reason = BankTransferEngine.validateForPayout(
                 emp?.bankAccountNumber.orEmpty(),
                 emp?.ifscCode.orEmpty(),
                 slip.netPay
-            ) != null
+            )
+            if (reason != null) (slip to emp) to reason else null
         }
-        if (bankIssueSlips.isNotEmpty()) {
-            val firstFirm = bankIssueSlips.first().firmId.ifBlank { targetFirmForNav }
+        if (bankIssuePairs.isNotEmpty()) {
+            val firstFirm = bankIssuePairs.first().first.first.firmId.ifBlank { targetFirmForNav }
             alerts += PayrollAnomaly(
                 id = "bank_issues_${firmId}_${siteLocation}_$monthYear",
                 severity = AnomalySeverity.CRITICAL,
-                title = "${bankIssueSlips.size} pending slips blocked for NEFT",
+                title = "${bankIssuePairs.size} pending slips blocked for NEFT",
                 subtitle = "Missing or invalid account number / IFSC",
                 actionLabel = "Fix Bank",
                 actionType = AnomalyActionType.OPEN_BANK_PAYOUT,
                 firmId = firstFirm,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = bankIssuePairs.map { (pair, reason) ->
+                    val (slip, emp) = pair
+                    AffectedWorker(
+                        employeeId = emp?.id ?: slip.employeeId,
+                        fullName = emp?.fullName ?: slip.employeeName,
+                        empCode = emp?.empCode ?: slip.empCode,
+                        siteLocation = emp?.siteLocation ?: slip.siteLocation,
+                        firmName = emp?.firmName ?: slip.firmName,
+                        reason = reason
+                    )
+                }
             )
         }
 
@@ -444,7 +487,18 @@ object PayrollIntelligenceEngine {
                 actionType = AnomalyActionType.OPEN_SALARY_SHEETS,
                 firmId = firstFirm,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = otSpikes.map { emp ->
+                    val a = attByEmp[emp.id]
+                    AffectedWorker(
+                        employeeId = emp.id,
+                        fullName = emp.fullName,
+                        empCode = emp.empCode,
+                        siteLocation = emp.siteLocation,
+                        firmName = emp.firmName,
+                        reason = "OT: ${PayrollFormatters.formatNumber(a?.otDays ?: 0.0)}d / ${PayrollFormatters.formatNumber(a?.otHours ?: 0.0)}h (Present: ${PayrollFormatters.formatNumber(a?.presentDays ?: 0.0)}d)"
+                    )
+                }
             )
         }
 
@@ -468,11 +522,22 @@ object PayrollIntelligenceEngine {
                 actionType = AnomalyActionType.OPEN_ADVANCES,
                 firmId = targetFirmForNav,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = highAdvEmps.map { emp ->
+                    AffectedWorker(
+                        employeeId = emp.id,
+                        fullName = emp.fullName,
+                        empCode = emp.empCode,
+                        siteLocation = emp.siteLocation,
+                        firmName = emp.firmName,
+                        reason = "Advance bal: ${PayrollFormatters.formatInr(advBalances[emp.id] ?: 0.0)}"
+                    )
+                }
             )
         }
 
         // 6. Warning: Duplicate Emp Code / UAN / Aadhaar within same firm
+        val dupWorkers = findDuplicatesInScope(activeCrew)
         val dupCount = countDuplicatesInScope(activeCrew)
         if (dupCount > 0) {
             alerts += PayrollAnomaly(
@@ -484,7 +549,8 @@ object PayrollIntelligenceEngine {
                 actionType = AnomalyActionType.OPEN_EMPLOYEES,
                 firmId = targetFirmForNav,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = dupWorkers
             )
         }
 
@@ -522,16 +588,28 @@ object PayrollIntelligenceEngine {
                 actionType = AnomalyActionType.OPEN_SLIPS,
                 firmId = targetFirmForNav,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = pendingSlips.map { slip ->
+                    val emp = empById[slip.employeeId] ?: employees.firstOrNull { it.id == slip.employeeId }
+                    AffectedWorker(
+                        employeeId = emp?.id ?: slip.employeeId,
+                        fullName = emp?.fullName ?: slip.employeeName,
+                        empCode = emp?.empCode ?: slip.empCode,
+                        siteLocation = emp?.siteLocation ?: slip.siteLocation,
+                        firmName = emp?.firmName ?: slip.firmName,
+                        reason = "Unpaid: ${PayrollFormatters.formatInr(slip.netPay)}"
+                    )
+                }
             )
         }
 
         // 9. Info: Unreturned PPE
-        val unreturnedPpe = ppeIssues.filter {
+        val unreturnedPpeItems = ppeIssues.filter {
             it.statusEnum == PpeStatus.ISSUED &&
                 matchesFirm(it.firmId, firmId) &&
                 matchesSite(it.siteLocation, siteLocation)
-        }.sumOf { it.quantity.coerceAtLeast(1) }
+        }
+        val unreturnedPpe = unreturnedPpeItems.sumOf { it.quantity.coerceAtLeast(1) }
         if (unreturnedPpe > 0) {
             alerts += PayrollAnomaly(
                 id = "ppe_out_${firmId}_$siteLocation",
@@ -542,7 +620,21 @@ object PayrollIntelligenceEngine {
                 actionType = AnomalyActionType.OPEN_PPE_LOG,
                 firmId = targetFirmForNav,
                 siteLocation = siteLocation,
-                monthYear = monthYear
+                monthYear = monthYear,
+                affectedWorkers = unreturnedPpeItems.groupBy { it.employeeId }.map { (empId, items) ->
+                    val emp = empById[empId] ?: employees.firstOrNull { it.id == empId }
+                    val summary = items.joinToString(", ") {
+                        "${it.itemLabel.ifBlank { it.category }} (x${it.quantity.coerceAtLeast(1)})"
+                    }
+                    AffectedWorker(
+                        employeeId = emp?.id ?: empId,
+                        fullName = emp?.fullName ?: items.first().employeeName,
+                        empCode = emp?.empCode.orEmpty(),
+                        siteLocation = emp?.siteLocation ?: items.first().siteLocation,
+                        firmName = emp?.firmName.orEmpty(),
+                        reason = summary
+                    )
+                }
             )
         }
 
@@ -847,6 +939,42 @@ object PayrollIntelligenceEngine {
         return count
     }
 
+    private fun findDuplicatesInScope(employees: List<Employee>): List<AffectedWorker> {
+        val reasonsByEmpId = linkedMapOf<String, MutableList<String>>()
+        val empById = employees.associateBy { it.id }
+
+        fun markDup(group: List<Employee>, reason: String) {
+            group.forEach { emp ->
+                val list = reasonsByEmpId.getOrPut(emp.id) { mutableListOf() }
+                if (reason !in list) list += reason
+            }
+        }
+
+        employees.groupBy { it.firmId }.values.forEach { firmEmps ->
+            firmEmps.groupBy { it.empCode.trim().uppercase(Locale.US) }
+                .filter { it.key.isNotEmpty() && it.value.size > 1 }
+                .forEach { (code, group) -> markDup(group, "Duplicate Emp Code ($code)") }
+            firmEmps.groupBy { it.uanNumber.trim() }
+                .filter { it.key.length >= 8 && it.value.size > 1 }
+                .forEach { (uan, group) -> markDup(group, "Duplicate UAN ($uan)") }
+            firmEmps.groupBy { it.aadhaarNumber.filter(Char::isDigit) }
+                .filter { it.key.length == 12 && it.value.size > 1 }
+                .forEach { (_, group) -> markDup(group, "Duplicate Aadhaar") }
+        }
+
+        return reasonsByEmpId.mapNotNull { (empId, reasons) ->
+            val emp = empById[empId] ?: return@mapNotNull null
+            AffectedWorker(
+                employeeId = emp.id,
+                fullName = emp.fullName,
+                empCode = emp.empCode,
+                siteLocation = emp.siteLocation,
+                firmName = emp.firmName,
+                reason = reasons.joinToString(" • ")
+            )
+        }
+    }
+
     fun buildOperationalAlerts(
         firmId: String,
         monthYear: String,
@@ -859,40 +987,66 @@ object PayrollIntelligenceEngine {
         val firmFilter: (String) -> Boolean = { id ->
             firmId == DefaultFirms.ALL_FIRMS_ID || firmId.isBlank() || id == firmId
         }
-        val portalPending = employees.count { emp ->
+        val portalPendingEmps = employees.filter { emp ->
             firmFilter(emp.firmId) &&
                 (emp.statusEnum == EmploymentStatus.INACTIVE || emp.dateOfExit.isNotBlank()) &&
                 ((emp.uanNumber.isNotBlank() && !emp.epfoExitMarked) ||
                     (emp.esiNumber.isNotBlank() && !emp.esicExitMarked))
         }
-        if (portalPending > 0) {
+        if (portalPendingEmps.isNotEmpty()) {
             add(
                 PayrollAnomaly(
                     id = "op_portal_exits_$firmId",
                     severity = AnomalySeverity.WARNING,
-                    title = "$portalPending EPFO/ESIC exit${if (portalPending == 1) "" else "s"} pending",
+                    title = "${portalPendingEmps.size} EPFO/ESIC exit${if (portalPendingEmps.size == 1) "" else "s"} pending",
                     subtitle = "Mark date of exit on EPFO/ESIC portals to stay compliant",
                     actionLabel = "Lifecycle",
                     actionType = AnomalyActionType.OPEN_LIFECYCLE,
                     firmId = firmId,
                     siteLocation = DefaultSites.ALL_SITES,
-                    monthYear = monthYear
+                    monthYear = monthYear,
+                    affectedWorkers = portalPendingEmps.map { emp ->
+                        val pending = buildList {
+                            if (emp.uanNumber.isNotBlank() && !emp.epfoExitMarked) add("EPFO pending")
+                            if (emp.esiNumber.isNotBlank() && !emp.esicExitMarked) add("ESIC pending")
+                        }.joinToString(" • ")
+                        AffectedWorker(
+                            employeeId = emp.id,
+                            fullName = emp.fullName,
+                            empCode = emp.empCode,
+                            siteLocation = emp.siteLocation,
+                            firmName = emp.firmName,
+                            reason = pending
+                        )
+                    }
                 )
             )
         }
-        val pendingFnf = settlements.count { firmFilter(it.firmId) && it.statusEnum == SettlementStatus.PENDING }
-        if (pendingFnf > 0) {
+        val pendingFnfList = settlements.filter { firmFilter(it.firmId) && it.statusEnum == SettlementStatus.PENDING }
+        if (pendingFnfList.isNotEmpty()) {
+            val empById = employees.associateBy { it.id }
             add(
                 PayrollAnomaly(
                     id = "op_fnf_pending_$firmId",
                     severity = AnomalySeverity.WARNING,
-                    title = "$pendingFnf F&F settlement${if (pendingFnf == 1) "" else "s"} open",
+                    title = "${pendingFnfList.size} F&F settlement${if (pendingFnfList.size == 1) "" else "s"} open",
                     subtitle = "Review pending dues, advance & PPE recovery",
                     actionLabel = "Settle F&F",
                     actionType = AnomalyActionType.OPEN_LIFECYCLE,
                     firmId = firmId,
                     siteLocation = DefaultSites.ALL_SITES,
-                    monthYear = monthYear
+                    monthYear = monthYear,
+                    affectedWorkers = pendingFnfList.map { st ->
+                        val emp = empById[st.employeeId]
+                        AffectedWorker(
+                            employeeId = st.employeeId,
+                            fullName = emp?.fullName ?: st.employeeName,
+                            empCode = emp?.empCode ?: st.empCode,
+                            siteLocation = emp?.siteLocation ?: st.siteLocation,
+                            firmName = emp?.firmName.orEmpty(),
+                            reason = "Net F&F ${PayrollFormatters.formatInr(st.netSettlement)}"
+                        )
+                    }
                 )
             )
         }

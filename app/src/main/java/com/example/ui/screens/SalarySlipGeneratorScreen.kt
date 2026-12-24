@@ -73,6 +73,7 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.theme.DarkTertiaryContainer
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SafetyAmberContainer
@@ -566,50 +567,14 @@ fun SalarySlipGeneratorScreen(
                         }
                     }
                 }
-                Box {
-                    OutlinedTextField(
-                        value = selectedEmployee?.let { emp ->
-                            listOf(emp.fullName, emp.siteLocation, emp.empCode)
-                                .filter { s -> s.isNotBlank() }
-                                .joinToString(" • ")
-                        }.orEmpty(),
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Select Employee (${filteredEmployees.size})") },
-                        trailingIcon = {
-                            IconButton(onClick = { employeeMenuExpanded = true }) {
-                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick employee")
-                            }
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { employeeMenuExpanded = true }
-                            .testTag("slip_employee_selector")
-                    )
-                    DropdownMenu(
-                        expanded = employeeMenuExpanded,
-                        onDismissRequest = { employeeMenuExpanded = false }
-                    ) {
-                        filteredEmployees.forEach { emp ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        buildString {
-                                            append(emp.fullName)
-                                            val meta = listOf(emp.siteLocation, emp.empCode).filter { it.isNotBlank() }.joinToString(" • ")
-                                            if (meta.isNotBlank()) append(" ($meta)")
-                                        }
-                                    )
-                                },
-                                onClick = {
-                                    selectedEmployeeId = emp.id
-                                    employeeMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
+                SearchableEmployeePickerField(
+                    employees = filteredEmployees,
+                    selectedEmployee = selectedEmployee,
+                    onSelect = { emp -> selectedEmployeeId = emp.id },
+                    label = "Select Employee (${filteredEmployees.size})",
+                    dialogTitle = "Select Employee for Salary Slip",
+                    testTag = "slip_employee_selector"
+                )
 
                 // Auto-loaded profile rate summary pill + direct Sync Rates shortcut
                 if (selectedEmployee != null) {

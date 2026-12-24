@@ -22,10 +22,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.Tune
@@ -38,6 +40,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -81,6 +84,7 @@ import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.SegmentedViewToggle
 import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.components.StatusPill
+import com.example.ui.components.matchesEmployeeQuery
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.AttendanceUploadMode
 import com.example.util.PayrollCalculator
@@ -129,7 +133,8 @@ fun SalarySheetsScreen(
 
     var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
     val sheetType = SalarySheetType.fromRaw(sheetTypeName)
-    var rowFilter by remember { mutableStateOf("ALL") } // ALL, MISSING, OT, ADV
+    var rowFilter by remember { mutableStateOf("ALL") } // ALL, NO_RATE, MISSING, OT, ADV
+    var searchQuery by remember { mutableStateOf("") }
     var expandedEmpId by remember { mutableStateOf<String?>(null) }
     var showAddSiteDialog by remember { mutableStateOf(false) }
     var newSiteName by remember { mutableStateOf("") }
@@ -219,6 +224,7 @@ fun SalarySheetsScreen(
     val mandaysFilledCount = computedRows.count { it.presentDays > 0.0 }
     val otFilledCount = computedRows.count { it.otDays > 0.0 || it.otHours > 0.0 }
     val missingDaysCount = computedRows.count { it.presentDays <= 0.0 }
+    val noRateCount = computedRows.count { it.dailyRate <= 0.0 }
     val existingSlipsCount = remember(slips, effectiveFirmId, selectedSite, selectedMonth, sheetType) {
         slips.count { s ->
             s.firmId == effectiveFirmId &&
@@ -227,13 +233,15 @@ fun SalarySheetsScreen(
                 (selectedSite == DefaultSites.ALL_SITES || s.siteLocation.equals(selectedSite, ignoreCase = true))
         }
     }
-    val visibleRows = remember(computedRows, rowFilter) {
-        when (rowFilter) {
+    val visibleRows = remember(computedRows, rowFilter, searchQuery) {
+        val byFilter = when (rowFilter) {
+            "NO_RATE" -> computedRows.filter { it.dailyRate <= 0.0 }
             "MISSING" -> computedRows.filter { it.presentDays <= 0.0 }
             "OT" -> computedRows.filter { it.otDays > 0.0 || it.otHours > 0.0 }
             "ADV" -> computedRows.filter { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }
             else -> computedRows
         }
+        if (searchQuery.isBlank()) byFilter else byFilter.filter { matchesEmployeeQuery(it.employee, searchQuery) }
     }
     val siteLabel = if (selectedSite == DefaultSites.ALL_SITES) "All Sites" else selectedSite
     val isCompliance = sheetType == SalarySheetType.COMPLIANCE
@@ -630,6 +638,27 @@ fun SalarySheetsScreen(
                 }
             } else {
                 item {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = { Text("Search crew in sheet…") },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotBlank()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear search")
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("sheet_search_input")
+                    )
+                }
+                item {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -645,6 +674,7 @@ fun SalarySheetsScreen(
                         ) {
                             listOf(
                                 "ALL" to "All (${computedRows.size})",
+                                "NO_RATE" to "No Rate ($noRateCount)",
                                 "MISSING" to "Missing ($missingDaysCount)",
                                 "OT" to "OT ($otFilledCount)",
                                 "ADV" to "Adv (${computedRows.count { it.advanceDeduction > 0.0 || it.advanceCarryForward > 0.0 }})"

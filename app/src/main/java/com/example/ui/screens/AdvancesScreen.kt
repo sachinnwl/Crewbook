@@ -28,8 +28,10 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Chat
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -68,7 +70,9 @@ import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.FirmSwitcherBar
+import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.components.StatusPill
+import com.example.ui.components.matchesEmployeeQuery
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.LocalizedText
 import com.example.util.PayrollCalculator
@@ -468,34 +472,14 @@ private fun LogAdvanceDialog(
         title = { Text("Log Advance / Recovery") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box {
-                    OutlinedTextField(
-                        value = selectedEmployee?.fullName.orEmpty(),
-                        onValueChange = {},
-                        readOnly = true,
-                        label = { Text("Worker") },
-                        trailingIcon = {
-                            IconButton(onClick = { empMenuExpanded = true }) {
-                                Icon(Icons.Rounded.ArrowDropDown, contentDescription = "Pick worker")
-                            }
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { empMenuExpanded = true }
-                    )
-                    DropdownMenu(expanded = empMenuExpanded, onDismissRequest = { empMenuExpanded = false }) {
-                        employees.forEach { emp ->
-                            DropdownMenuItem(
-                                text = { Text("${emp.fullName} ${if (emp.siteLocation.isNotBlank()) "(${emp.siteLocation})" else ""}") },
-                                onClick = {
-                                    selectedEmployee = emp
-                                    empMenuExpanded = false
-                                }
-                            )
-                        }
-                    }
-                }
+                SearchableEmployeePickerField(
+                    employees = employees,
+                    selectedEmployee = selectedEmployee,
+                    onSelect = { selectedEmployee = it; error = null },
+                    label = "Worker (${employees.size})",
+                    dialogTitle = "Select Worker for Advance",
+                    testTag = "advance_worker_picker"
+                )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     AdvanceType.entries.forEach { type ->
                         FilterChip(
@@ -590,10 +574,14 @@ private fun BulkAdvanceDialog(
     onSaveBulk: (List<AdvanceEntry>) -> Unit
 ) {
     val context = LocalContext.current
+    var searchQuery by remember { mutableStateOf("") }
     var selectedIds by remember { mutableStateOf(emptySet<String>()) }
     var amountStr by remember { mutableStateOf("1000") }
     var paymentMode by remember { mutableStateOf("Cash") }
     var note by remember { mutableStateOf("Bulk site payout") }
+    val filteredEmployees = remember(employees, searchQuery) {
+        employees.filter { matchesEmployeeQuery(it, searchQuery) }
+    }
     val amount = amountStr.toDoubleOrNull() ?: 0.0
     val totalCash = selectedIds.size * amount
 
@@ -624,30 +612,50 @@ private fun BulkAdvanceDialog(
                         FilterChip(selected = paymentMode == m, onClick = { paymentMode = m }, label = { Text(m) })
                     }
                 }
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Search name, code, site…") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth().testTag("bulk_advance_search_input")
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Select Workers (${selectedIds.size}/${employees.size})",
-                        style = MaterialTheme.typography.labelMedium,
+                        "Selected: ${selectedIds.size} • Showing ${filteredEmployees.size}/${employees.size}",
+                        style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold
                     )
                     TextButton(onClick = {
-                        selectedIds = if (selectedIds.size == employees.size) emptySet()
-                        else employees.map { it.id }.toSet()
+                        val visibleIds = filteredEmployees.map { it.id }.toSet()
+                        selectedIds = if (visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }) {
+                            selectedIds - visibleIds
+                        } else {
+                            selectedIds + visibleIds
+                        }
                     }) {
-                        Text(if (selectedIds.size == employees.size) "Clear" else "Select All")
+                        Text(if (filteredEmployees.isNotEmpty() && filteredEmployees.all { it.id in selectedIds }) "Clear" else "Select All")
                     }
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    modifier = Modifier.fillMaxWidth().height(190.dp)
+                    modifier = Modifier.fillMaxWidth().height(175.dp)
                 ) {
                     LazyColumn(contentPadding = PaddingValues(6.dp)) {
-                        items(employees, key = { it.id }) { emp ->
+                        items(filteredEmployees, key = { it.id }) { emp ->
                             val checked = emp.id in selectedIds
                             Row(
                                 modifier = Modifier

@@ -78,6 +78,7 @@ import com.example.data.model.PpeIssue
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.ui.components.AffectedWorkersDialog
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.ProgressRing
 import com.example.ui.components.StatusDot
@@ -120,6 +121,7 @@ fun SiteCommandCenterScreen(
     var monthYear by rememberSaveable { mutableStateOf(PayrollFormatters.currentMonthYear()) }
     var sheetTypeName by rememberSaveable { mutableStateOf(SalarySheetType.ACTUAL.name) }
     val sheetType = SalarySheetType.fromRaw(sheetTypeName)
+    var inspectedAnomaly by remember { mutableStateOf<PayrollAnomaly?>(null) }
 
     val snapshot = remember(
         firm, siteLocation, monthYear, sheetType,
@@ -586,7 +588,13 @@ fun SiteCommandCenterScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { dispatchAnomaly(alert) },
+                                    .clickable {
+                                        if (alert.affectedWorkers.isNotEmpty()) {
+                                            inspectedAnomaly = alert
+                                        } else {
+                                            dispatchAnomaly(alert)
+                                        }
+                                    },
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
@@ -606,7 +614,9 @@ fun SiteCommandCenterScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = alert.subtitle,
+                                            text = if (alert.affectedWorkers.isNotEmpty()) {
+                                                "Tap to view ${alert.affectedWorkers.size} worker${if (alert.affectedWorkers.size == 1) "" else "s"} • ${alert.subtitle}"
+                                            } else alert.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -684,6 +694,21 @@ fun SiteCommandCenterScreen(
                 }
             }
         }
+    }
+
+    inspectedAnomaly?.let { alert ->
+        AffectedWorkersDialog(
+            anomaly = alert,
+            onDismiss = { inspectedAnomaly = null },
+            onOpenWorker = { empId ->
+                inspectedAnomaly = null
+                onOpenEmployee(empId)
+            },
+            onOpenActionTool = {
+                inspectedAnomaly = null
+                dispatchAnomaly(alert)
+            }
+        )
     }
 }
 

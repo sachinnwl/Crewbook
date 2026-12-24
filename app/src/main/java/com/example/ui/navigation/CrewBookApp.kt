@@ -112,12 +112,14 @@ import com.example.ui.screens.HrLettersScreen
 import com.example.ui.screens.LifecycleHubScreen
 import com.example.ui.screens.RaBillsScreen
 import com.example.ui.screens.SiteIncidentsScreen
+import com.example.ui.components.AffectedWorkersDialog
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
 import com.example.ui.viewmodel.LifecycleUiEvent
 import com.example.ui.viewmodel.LifecycleViewModel
 import com.example.ui.viewmodel.PdfAction
+import com.example.util.PayrollAnomaly
 import com.example.util.LifecycleAndStatutoryEngine
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
@@ -366,6 +368,40 @@ fun CrewBookApp(
     val updateState by updater.state.collectAsStateWithLifecycle()
     val showUpdateDialog by updater.showDialog.collectAsStateWithLifecycle()
     var showChangelogDialog by remember { mutableStateOf(false) }
+    var inspectedAnomaly by remember { mutableStateOf<PayrollAnomaly?>(null) }
+
+    fun dispatchAnomaly(alert: PayrollAnomaly) {
+        when (alert.actionType) {
+            AnomalyActionType.OPEN_RATE_SHEETS -> navController.navigate(Routes.rateSheets(alert.firmId, SalarySheetType.ACTUAL, alert.siteLocation))
+            AnomalyActionType.OPEN_MANDAYS_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.MANDAYS, alert.siteLocation))
+            AnomalyActionType.OPEN_OT_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.OT_DAYS, alert.siteLocation))
+            AnomalyActionType.OPEN_SALARY_SHEETS -> navController.navigate(Routes.SHEETS) {
+                popUpTo(Routes.DASHBOARD) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            AnomalyActionType.OPEN_SLIPS -> navController.navigate(Routes.SLIPS) {
+                popUpTo(Routes.DASHBOARD) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            AnomalyActionType.OPEN_BANK_PAYOUT -> navController.navigate(Routes.bankPayout(alert.firmId, alert.siteLocation, alert.monthYear))
+            AnomalyActionType.OPEN_EMPLOYEES -> navController.navigate(Routes.EMPLOYEES) {
+                popUpTo(Routes.DASHBOARD) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+            AnomalyActionType.OPEN_ADVANCES -> navController.navigate(Routes.advances())
+            AnomalyActionType.OPEN_SITE_PROFIT -> navController.navigate(Routes.SITE_PROFIT)
+            AnomalyActionType.OPEN_PPE_LOG -> navController.navigate(Routes.ppeLog())
+            AnomalyActionType.OPEN_HIRING_BOARD -> navController.navigate(Routes.HIRING_BOARD)
+            AnomalyActionType.OPEN_SITE_COMMAND -> navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
+            AnomalyActionType.OPEN_LIFECYCLE -> navController.navigate(Routes.lifecycle(2))
+            AnomalyActionType.OPEN_RA_BILLS -> navController.navigate(Routes.RA_BILLS)
+            AnomalyActionType.OPEN_COMPLIANCE -> navController.navigate(Routes.COMPLIANCE_VAULT)
+            AnomalyActionType.OPEN_INCIDENTS -> navController.navigate(Routes.SITE_INCIDENTS)
+        }
+    }
 
     LaunchedEffect(updater) {
         updater.autoCheckIfEnabled()
@@ -676,35 +712,10 @@ fun CrewBookApp(
                                 }
                             },
                             onAnomalyClick = { alert ->
-                                when (alert.actionType) {
-                                    AnomalyActionType.OPEN_RATE_SHEETS -> navController.navigate(Routes.rateSheets(alert.firmId, SalarySheetType.ACTUAL, alert.siteLocation))
-                                    AnomalyActionType.OPEN_MANDAYS_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.MANDAYS, alert.siteLocation))
-                                    AnomalyActionType.OPEN_OT_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.OT_DAYS, alert.siteLocation))
-                                    AnomalyActionType.OPEN_SALARY_SHEETS -> navController.navigate(Routes.SHEETS) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                    AnomalyActionType.OPEN_SLIPS -> navController.navigate(Routes.SLIPS) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                    AnomalyActionType.OPEN_BANK_PAYOUT -> navController.navigate(Routes.bankPayout(alert.firmId, alert.siteLocation, alert.monthYear))
-                                    AnomalyActionType.OPEN_EMPLOYEES -> navController.navigate(Routes.EMPLOYEES) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                    AnomalyActionType.OPEN_ADVANCES -> navController.navigate(Routes.advances())
-                                    AnomalyActionType.OPEN_SITE_PROFIT -> navController.navigate(Routes.SITE_PROFIT)
-                                    AnomalyActionType.OPEN_PPE_LOG -> navController.navigate(Routes.ppeLog())
-                                    AnomalyActionType.OPEN_HIRING_BOARD -> navController.navigate(Routes.HIRING_BOARD)
-                                    AnomalyActionType.OPEN_SITE_COMMAND -> navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
-                                    AnomalyActionType.OPEN_LIFECYCLE -> navController.navigate(Routes.lifecycle(2))
-                                    AnomalyActionType.OPEN_RA_BILLS -> navController.navigate(Routes.RA_BILLS)
-                                    AnomalyActionType.OPEN_COMPLIANCE -> navController.navigate(Routes.COMPLIANCE_VAULT)
-                                    AnomalyActionType.OPEN_INCIDENTS -> navController.navigate(Routes.SITE_INCIDENTS)
+                                if (alert.affectedWorkers.isNotEmpty()) {
+                                    inspectedAnomaly = alert
+                                } else {
+                                    dispatchAnomaly(alert)
                                 }
                             },
                             onOpenSlips = {
@@ -1072,6 +1083,21 @@ fun CrewBookApp(
                                     navController.popBackStack()
                                 }
                             },
+                            onSaveWithDocs = { emp, uploads, deletes ->
+                                viewModel.saveEmployee(emp) { savedId ->
+                                    uploads.forEach { (docType, base64) ->
+                                        viewModel.saveEmployeeDoc(savedId, docType, base64)
+                                    }
+                                    deletes.forEach { docType ->
+                                        viewModel.deleteEmployeeDoc(savedId, docType)
+                                    }
+                                    if (candidateForHire != null) {
+                                        viewModel.markCandidateHired(candidateForHire, savedId)
+                                        pendingHireCandidate = null
+                                    }
+                                    navController.popBackStack()
+                                }
+                            },
                             onImportCsv = { firm, siteLocation, entries, mergeDupes, useWages ->
                                 viewModel.importEcrEntries(
                                     targetFirm = firm,
@@ -1096,15 +1122,28 @@ fun CrewBookApp(
                     ) { backStackEntry ->
                         val empId = backStackEntry.arguments?.getString("employeeId").orEmpty()
                         val employee = employeesList.firstOrNull { it.id == empId }
+                        val empDocs = employeeDocs.filter { it.employeeId == empId }
                         EmployeeFormScreen(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = employee,
+                            existingDocs = empDocs,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onSave = { emp ->
                                 viewModel.saveEmployee(emp) {
+                                    navController.popBackStack()
+                                }
+                            },
+                            onSaveWithDocs = { emp, uploads, deletes ->
+                                viewModel.saveEmployee(emp) { savedId ->
+                                    uploads.forEach { (docType, base64) ->
+                                        viewModel.saveEmployeeDoc(savedId, docType, base64)
+                                    }
+                                    deletes.forEach { docType ->
+                                        viewModel.deleteEmployeeDoc(savedId, docType)
+                                    }
                                     navController.popBackStack()
                                 }
                             },
@@ -1528,6 +1567,21 @@ fun CrewBookApp(
                 }
             },
             onDismiss = { showChangelogDialog = false }
+        )
+    }
+
+    inspectedAnomaly?.let { alert ->
+        AffectedWorkersDialog(
+            anomaly = alert,
+            onDismiss = { inspectedAnomaly = null },
+            onOpenWorker = { empId ->
+                inspectedAnomaly = null
+                navController.navigate(Routes.employeeDetail(empId))
+            },
+            onOpenActionTool = {
+                inspectedAnomaly = null
+                dispatchAnomaly(alert)
+            }
         )
     }
 }

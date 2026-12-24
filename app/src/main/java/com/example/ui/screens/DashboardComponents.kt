@@ -317,7 +317,11 @@ internal fun ActionInboxSection(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = alert.subtitle,
+                                    text = if (alert.affectedWorkers.isNotEmpty()) {
+                                        "Tap to view ${alert.affectedWorkers.size} worker${if (alert.affectedWorkers.size == 1) "" else "s"} • ${alert.subtitle}"
+                                    } else {
+                                        alert.subtitle
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

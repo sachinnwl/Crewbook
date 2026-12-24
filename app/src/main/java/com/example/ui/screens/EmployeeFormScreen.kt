@@ -21,11 +21,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AddAPhoto
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,6 +69,8 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.DefaultFirms
 import com.example.data.model.Employee
+import com.example.data.model.EmployeeDoc
+import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.ui.components.DatePickerField
@@ -77,11 +86,13 @@ fun EmployeeFormScreen(
     defaultFirmId: String,
     existingEmployee: Employee?,
     existingEmployees: List<Employee> = emptyList(),
+    existingDocs: List<EmployeeDoc> = emptyList(),
     prefillCandidate: Candidate? = null,
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
     onSave: (Employee) -> Unit,
+    onSaveWithDocs: ((Employee, Map<EmployeeDocType, String>, Set<EmployeeDocType>) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onImportCsv: ((
         targetFirm: BusinessProfile,
@@ -173,6 +184,15 @@ fun EmployeeFormScreen(
     var validationError by remember { mutableStateOf<String?>(null) }
     var showDeleteDialog by remember { mutableStateOf(false) }
 
+    // Pending KYC document uploads during registration / edit
+    var pendingDocUploads by remember(existingEmployee?.id) { mutableStateOf<Map<EmployeeDocType, String>>(emptyMap()) }
+    var deletedDocTypes by remember(existingEmployee?.id) { mutableStateOf<Set<EmployeeDocType>>(emptySet()) }
+    var activeDocSlot by remember { mutableStateOf<EmployeeDocType?>(null) }
+
+    val existingDocsMap = remember(existingDocs) {
+        existingDocs.associateBy { it.docTypeEnum }
+    }
+
     // Zero-permission Android Photo Picker (Play Policy compliant)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -184,6 +204,23 @@ fun EmployeeFormScreen(
                     photoBase64 = encoded
                 }.onFailure { err ->
                     validationError = err.message ?: "Could not load selected photo"
+                }
+            }
+        }
+    }
+
+    val docPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val slot = activeDocSlot ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            scope.launch {
+                val res = PhotoUtils.encodeUriToDocumentBase64(context, uri)
+                res.onSuccess { encoded ->
+                    pendingDocUploads = pendingDocUploads + (slot to encoded)
+                    deletedDocTypes = deletedDocTypes - slot
+                }.onFailure { err ->
+                    validationError = err.message ?: "Could not attach ${slot.label}"
                 }
             }
         }
@@ -697,6 +734,129 @@ fun EmployeeFormScreen(
                 }
             }
 
+            // Document Vault Upload Section (attach Aadhaar, PAN, Passbook right during registration)
+            FormCard(title = "Identity & Bank Documents (Optional)") {
+                Text(
+                    text = "Attach photos now — they are saved automatically to the worker's Document Vault.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmployeeDocType.entries.forEach { docType ->
+                        val activeBase64 = pendingDocUploads[docType]
+                            ?: if (docType in deletedDocTypes) null else existingDocsMap[docType]?.imageBase64
+                        val bitmap = remember(activeBase64) {
+                            activeBase64?.takeIf { it.isNotBlank() }?.let { PhotoUtils.decodeBase64ToImageBitmap(it) }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (activeBase64 != null) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.35f)
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (activeBase64 != null) MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.outlineVariant
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    activeDocSlot = docType
+                                    docPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                }
+                                .testTag("form_doc_slot_${docType.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap = bitmap,
+                                        contentDescription = docType.label,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.UploadFile,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(docType.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        if (activeBase64 != null) {
+                                            Icon(
+                                                Icons.Rounded.CheckCircle,
+                                                contentDescription = "Attached",
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (activeBase64 != null) "Attached • Tap to replace" else "Tap to upload photo",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        activeDocSlot = docType
+                                        docPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AddAPhoto,
+                                        contentDescription = "Attach ${docType.label}",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (activeBase64 != null) {
+                                    IconButton(
+                                        onClick = {
+                                            pendingDocUploads = pendingDocUploads - docType
+                                            if (existingDocsMap.containsKey(docType)) {
+                                                deletedDocTypes = deletedDocTypes + docType
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.DeleteOutline,
+                                            contentDescription = "Remove ${docType.label}",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             if (validationError != null) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -776,7 +936,11 @@ fun EmployeeFormScreen(
                         bloodGroup = bloodGroup.trim().uppercase(),
                         fatherOrSpouseName = fatherOrSpouseName.trim()
                     )
-                    onSave(model)
+                    if (onSaveWithDocs != null) {
+                        onSaveWithDocs(model, pendingDocUploads, deletedDocTypes)
+                    } else {
+                        onSave(model)
+                    }
                 },
                 enabled = !isSaving,
                 shape = RoundedCornerShape(16.dp),

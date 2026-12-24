@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.8",
+            versionCode = 16,
+            date = "24 Dec 2026",
+            changes = listOf(
+                "Registration Document Uploads: Attach Aadhaar Card, PAN Card, and Bank Passbook photos right inside new employee registration or edit using the zero-permission Photo Picker; files save automatically to the worker's Document Vault.",
+                "Instant Search in Every Worker Picker: Added live search (by Name, Emp Code, Site, Designation, Mobile, Firm, UAN, or ESIC IP) to Log Advance, Bulk Advance, Salary Slip Generator, PPE Log, Worker Transfers, F&F Settlements, HR Letters, Bonus & Gratuity, and Salary Sheets.",
+                "Tap Alerts to See Exact Workers: Tapping any Home Action Inbox or Site Command Center warning (missing daily rates, missing mandays, blocked NEFT/IFSC, OT spikes, high advances, duplicate IDs, unpaid slips, unreturned PPE, pending EPFO/ESIC exits, open F&F) now lists exactly which workers are affected with one-tap jump to each profile.",
+                "Missing Rate Sheet Audit Filter: Added a No Rate (X) filter chip directly inside Salary Sheets so you can pinpoint unpriced workers in one tap without scrolling through 50+ rows."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.7",
             versionCode = 15,
             date = "24 Dec 2026",
