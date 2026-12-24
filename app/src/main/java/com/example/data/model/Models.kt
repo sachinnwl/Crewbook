@@ -352,6 +352,13 @@ data class Employee(
     val isPinned: Boolean = false,
     val bloodGroup: String = "",
     val fatherOrSpouseName: String = "",
+    val dateOfExit: String = "",
+    val exitReason: String = "",
+    val epfoExitMarked: Boolean = false,
+    val epfoExitDate: String = "",
+    val esicExitMarked: Boolean = false,
+    val esicExitDate: String = "",
+    val lastTransferDate: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

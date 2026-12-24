@@ -73,8 +73,11 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.ui.components.DatePickerField
+import com.example.ui.theme.DarkTertiaryContainer
 import com.example.ui.theme.JetBrainsMono
+import com.example.ui.theme.SafetyAmberContainer
 import com.example.ui.theme.SteelEmerald
+import com.example.ui.theme.SteelEmeraldContainer
 import com.example.ui.viewmodel.PdfAction
 import com.example.util.PayrollCalculator
 import com.example.util.SlipLanguage
@@ -450,7 +453,7 @@ fun SalarySlipGeneratorScreen(
                 Box(
                     modifier = Modifier
                         .background(
-                            Brush.linearGradient(listOf(SteelEmerald, Color(0xFF115E59)))
+                            Brush.linearGradient(listOf(SteelEmerald, DarkTertiaryContainer))
                         )
                         .padding(16.dp)
                 ) {
@@ -463,13 +466,13 @@ fun SalarySlipGeneratorScreen(
                             Text(
                                 text = "LIVE NET PAYABLE",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFCCFBF1),
+                                color = SteelEmeraldContainer,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = sheetType.shortLabel.uppercase(Locale.US),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = Color(0xFFFDE68A),
+                                color = SafetyAmberContainer,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -495,12 +498,12 @@ fun SalarySlipGeneratorScreen(
                             Text(
                                 text = "Gross: ${PayrollFormatters.formatInr(grossEarnings)}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                                color = Color(0xFFCCFBF1)
+                                color = SteelEmeraldContainer
                             )
                             Text(
                                 text = "Ded: ${PayrollFormatters.formatInr(totalDeductions)}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                                color = Color(0xFFFDE68A)
+                                color = SafetyAmberContainer
                             )
                         }
                     }

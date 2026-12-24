@@ -1,6 +1,7 @@
 package com.example.ui.navigation
 
 import android.net.Uri
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,11 +10,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Groups
@@ -96,10 +99,26 @@ import com.example.ui.screens.SalarySlipsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SiteCommandCenterScreen
 import com.example.ui.screens.SiteProfitScreen
+import com.example.data.firestore.LifecycleRepository
+import com.example.data.model.ComplianceRecordStatus
+import com.example.data.model.EmploymentStatus
+import com.example.data.model.IncidentStatus
+import com.example.data.model.RaBillStatus
+import com.example.data.model.SettlementStatus
+import com.example.ui.screens.BonusGratuityScreen
+import com.example.ui.screens.ClraRegistersScreen
+import com.example.ui.screens.ComplianceVaultScreen
+import com.example.ui.screens.HrLettersScreen
+import com.example.ui.screens.LifecycleHubScreen
+import com.example.ui.screens.RaBillsScreen
+import com.example.ui.screens.SiteIncidentsScreen
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
+import com.example.ui.viewmodel.LifecycleUiEvent
+import com.example.ui.viewmodel.LifecycleViewModel
 import com.example.ui.viewmodel.PdfAction
+import com.example.util.LifecycleAndStatutoryEngine
 import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.AppVersionBadgeButton
 import com.example.ui.components.VersionChangelogDialog
@@ -136,6 +155,17 @@ private object Routes {
     const val HIRING_BOARD = "hiring_board"
     const val BANK_PAYOUT = "bank_payout?firmId={firmId}&site={site}&monthYear={monthYear}"
     const val ATTENDANCE_UPLOAD = "attendance_upload?firmId={firmId}&site={site}&monthYear={monthYear}&mode={mode}"
+    const val LIFECYCLE = "lifecycle?tab={tab}"
+    const val RA_BILLS = "ra_bills"
+    const val CLRA_REGISTERS = "clra_registers"
+    const val COMPLIANCE_VAULT = "compliance_vault"
+    const val SITE_INCIDENTS = "site_incidents"
+    const val HR_LETTERS = "hr_letters?employeeId={employeeId}"
+    const val BONUS_GRATUITY = "bonus_gratuity"
+
+    fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
+    fun hrLetters(employeeId: String = "") =
+        if (employeeId.isBlank()) "hr_letters" else "hr_letters?employeeId=${Uri.encode(employeeId)}"
 
     fun siteCommand(firmId: String, site: String) =
         "site_command?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site)}"
@@ -209,6 +239,18 @@ fun CrewBookApp(
             }
         }
     )
+    val lifecycleViewModel: LifecycleViewModel = viewModel(
+        key = "lifecycle_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY]
+                    ?: error("Application missing from CreationExtras")
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                LifecycleViewModel(LifecycleRepository(db), currentUserId)
+            }
+        }
+    )
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -227,6 +269,11 @@ fun CrewBookApp(
     val ppeIssues by viewModel.ppeIssuesState.collectAsStateWithLifecycle()
     val jobRequisitions by viewModel.jobRequisitionsState.collectAsStateWithLifecycle()
     val candidates by viewModel.candidatesState.collectAsStateWithLifecycle()
+    val transfers by lifecycleViewModel.transfers.collectAsStateWithLifecycle()
+    val exitSettlements by lifecycleViewModel.exitSettlements.collectAsStateWithLifecycle()
+    val raBills by lifecycleViewModel.raBills.collectAsStateWithLifecycle()
+    val complianceRecords by lifecycleViewModel.complianceRecords.collectAsStateWithLifecycle()
+    val siteIncidents by lifecycleViewModel.siteIncidents.collectAsStateWithLifecycle()
     val selectedFirmId by viewModel.selectedFirmId.collectAsStateWithLifecycle()
     val selectedSite by viewModel.selectedSite.collectAsStateWithLifecycle()
     val employeesState by viewModel.employeesState.collectAsStateWithLifecycle()
@@ -261,9 +308,10 @@ fun CrewBookApp(
     val anomalies = remember(
         selectedFirmId, selectedSite, currentMonthKey,
         employeesList, attendanceRecords, slipsList, advances,
-        monthlyBillings, ppeIssues, jobRequisitions
+        monthlyBillings, ppeIssues, jobRequisitions,
+        exitSettlements, raBills, complianceRecords, siteIncidents
     ) {
-        PayrollIntelligenceEngine.detectAnomalies(
+        val core = PayrollIntelligenceEngine.detectAnomalies(
             firmId = selectedFirmId,
             siteLocation = selectedSite,
             monthYear = currentMonthKey,
@@ -276,6 +324,16 @@ fun CrewBookApp(
             ppeIssues = ppeIssues,
             jobRequisitions = jobRequisitions
         )
+        val ops = PayrollIntelligenceEngine.buildOperationalAlerts(
+            firmId = selectedFirmId,
+            monthYear = currentMonthKey,
+            employees = employeesList,
+            settlements = exitSettlements,
+            raBills = raBills,
+            complianceRecords = complianceRecords,
+            incidents = siteIncidents
+        )
+        (ops + core).sortedBy { it.severity.rank }
     }
     val siteHubRows = remember(
         firms, selectedFirmId, currentMonthKey,
@@ -322,6 +380,15 @@ fun CrewBookApp(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(lifecycleViewModel) {
+        lifecycleViewModel.events.collect { event ->
+            when (event) {
+                is LifecycleUiEvent.Message -> snackbarHostState.showSnackbar(event.text)
+                is LifecycleUiEvent.Error -> snackbarHostState.showSnackbar(event.text)
+            }
+        }
     }
 
     LaunchedEffect(viewModel) {
@@ -634,6 +701,10 @@ fun CrewBookApp(
                                     AnomalyActionType.OPEN_PPE_LOG -> navController.navigate(Routes.ppeLog())
                                     AnomalyActionType.OPEN_HIRING_BOARD -> navController.navigate(Routes.HIRING_BOARD)
                                     AnomalyActionType.OPEN_SITE_COMMAND -> navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
+                                    AnomalyActionType.OPEN_LIFECYCLE -> navController.navigate(Routes.lifecycle(2))
+                                    AnomalyActionType.OPEN_RA_BILLS -> navController.navigate(Routes.RA_BILLS)
+                                    AnomalyActionType.OPEN_COMPLIANCE -> navController.navigate(Routes.COMPLIANCE_VAULT)
+                                    AnomalyActionType.OPEN_INCIDENTS -> navController.navigate(Routes.SITE_INCIDENTS)
                                 }
                             },
                             onOpenSlips = {
@@ -822,9 +893,36 @@ fun CrewBookApp(
                                     )
                                 )
                             },
+                            onOpenLifecycle = { navController.navigate(Routes.lifecycle(0)) },
+                            onOpenHrLetters = { navController.navigate(Routes.hrLetters()) },
+                            onOpenRaBills = { navController.navigate(Routes.RA_BILLS) },
+                            onOpenClraRegisters = { navController.navigate(Routes.CLRA_REGISTERS) },
+                            onOpenComplianceVault = { navController.navigate(Routes.COMPLIANCE_VAULT) },
+                            onOpenBonusGratuity = { navController.navigate(Routes.BONUS_GRATUITY) },
+                            onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
                             unreturnedPpeCount = unreturnedPpeCount,
                             openHeadcountCount = openHeadcountCount,
                             pendingBankIssuesCount = pendingBankIssuesCount,
+                            pendingLifecycleCount = remember(employeesList, exitSettlements) {
+                                val portalPending = employeesList.count { emp ->
+                                    (emp.statusEnum == EmploymentStatus.INACTIVE || emp.dateOfExit.isNotBlank()) &&
+                                        ((emp.uanNumber.isNotBlank() && !emp.epfoExitMarked) ||
+                                            (emp.esiNumber.isNotBlank() && !emp.esicExitMarked))
+                                }
+                                portalPending + exitSettlements.count { it.statusEnum == SettlementStatus.PENDING }
+                            },
+                            overdueRaBillsCount = remember(raBills) {
+                                raBills.count { it.effectiveStatus() == RaBillStatus.OVERDUE }
+                            },
+                            expiringComplianceCount = remember(complianceRecords) {
+                                complianceRecords.count {
+                                    val eff = LifecycleAndStatutoryEngine.effectiveComplianceStatus(it)
+                                    eff == ComplianceRecordStatus.EXPIRING || eff == ComplianceRecordStatus.EXPIRED
+                                }
+                            },
+                            openIncidentsCount = remember(siteIncidents) {
+                                siteIncidents.count { it.statusEnum != IncidentStatus.CLOSED }
+                            },
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,
@@ -942,6 +1040,8 @@ fun CrewBookApp(
                             onGenerateSlip = { navController.navigate(Routes.slipGenerator(empId)) },
                             onOpenAdvances = { navController.navigate(Routes.advances(empId)) },
                             onOpenPpeLog = { navController.navigate(Routes.ppeLog(empId)) },
+                            onOpenLifecycle = { navController.navigate(Routes.lifecycle(2)) },
+                            onOpenHrLetters = { navController.navigate(Routes.hrLetters(empId)) },
                             onSaveDoc = { docType, b64 -> viewModel.saveEmployeeDoc(empId, docType, b64) },
                             onDeleteDoc = { docType -> viewModel.deleteEmployeeDoc(empId, docType) },
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
@@ -1074,7 +1174,8 @@ fun CrewBookApp(
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onSaveEntry = { entry -> viewModel.saveAdvanceEntry(entry) },
-                            onDeleteEntry = { id -> viewModel.deleteAdvanceEntry(id) }
+                            onDeleteEntry = { id -> viewModel.deleteAdvanceEntry(id) },
+                            onSaveBulkEntries = { entries -> lifecycleViewModel.saveBulkAdvances(entries) }
                         )
                     }
 
@@ -1300,6 +1401,104 @@ fun CrewBookApp(
                             }
                         )
                     }
+
+                    composable(
+                        route = Routes.LIFECYCLE,
+                        arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })
+                    ) { entry ->
+                        val initTab = entry.arguments?.getInt("tab") ?: 0
+                        ModuleScaffold(title = "Lifecycle & F&F Hub", onBack = { navController.popBackStack() }) {
+                            LifecycleHubScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                advances = advances,
+                                ppeIssues = ppeIssues,
+                                transfers = transfers,
+                                settlements = exitSettlements,
+                                initialTab = initTab,
+                                onTransferEmployee = lifecycleViewModel::transferEmployee,
+                                onTogglePortalExit = lifecycleViewModel::togglePortalExit,
+                                onSaveSettlement = lifecycleViewModel::saveExitSettlement,
+                                onDeleteSettlement = lifecycleViewModel::deleteExitSettlement,
+                                onOpenEmployee = { id -> navController.navigate(Routes.employeeDetail(id)) },
+                                onOpenAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
+                                onOpenHrLetters = { id -> navController.navigate(Routes.hrLetters(id)) }
+                            )
+                        }
+                    }
+
+                    composable(Routes.RA_BILLS) {
+                        ModuleScaffold(title = "Client RA Bills", onBack = { navController.popBackStack() }) {
+                            RaBillsScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                attendance = attendanceRecords,
+                                configs = deductionConfigs,
+                                bills = raBills,
+                                onSaveBill = lifecycleViewModel::saveRaBill,
+                                onDeleteBill = lifecycleViewModel::deleteRaBill
+                            )
+                        }
+                    }
+
+                    composable(Routes.CLRA_REGISTERS) {
+                        ModuleScaffold(title = "CLRA Audit Registers", onBack = { navController.popBackStack() }) {
+                            ClraRegistersScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                attendance = attendanceRecords,
+                                advances = advances,
+                                configs = deductionConfigs
+                            )
+                        }
+                    }
+
+                    composable(Routes.COMPLIANCE_VAULT) {
+                        ModuleScaffold(title = "Compliance Calendar & Vault", onBack = { navController.popBackStack() }) {
+                            ComplianceVaultScreen(
+                                firms = firms,
+                                records = complianceRecords,
+                                onSaveRecord = lifecycleViewModel::saveComplianceRecord,
+                                onDeleteRecord = lifecycleViewModel::deleteComplianceRecord
+                            )
+                        }
+                    }
+
+                    composable(Routes.SITE_INCIDENTS) {
+                        ModuleScaffold(title = "Site Safety & HSE Register", onBack = { navController.popBackStack() }) {
+                            SiteIncidentsScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                incidents = siteIncidents,
+                                onSaveIncident = lifecycleViewModel::saveSiteIncident,
+                                onDeleteIncident = lifecycleViewModel::deleteSiteIncident
+                            )
+                        }
+                    }
+
+                    composable(
+                        route = Routes.HR_LETTERS,
+                        arguments = listOf(navArgument("employeeId") { type = NavType.StringType; defaultValue = "" })
+                    ) { entry ->
+                        val preId = entry.arguments?.getString("employeeId").orEmpty()
+                        ModuleScaffold(title = "HR Letters & Gate Passes", onBack = { navController.popBackStack() }) {
+                            HrLettersScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                preselectedEmployeeId = preId
+                            )
+                        }
+                    }
+
+                    composable(Routes.BONUS_GRATUITY) {
+                        ModuleScaffold(title = "Bonus & Gratuity", onBack = { navController.popBackStack() }) {
+                            BonusGratuityScreen(
+                                firms = firms,
+                                employees = employeesList,
+                                attendance = attendanceRecords
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1330,5 +1529,33 @@ fun CrewBookApp(
             },
             onDismiss = { showChangelogDialog = false }
         )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModuleScaffold(
+    title: String,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack, modifier = Modifier.testTag("module_back_button")) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background
+                )
+            )
+        }
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            content()
+        }
     }
 }

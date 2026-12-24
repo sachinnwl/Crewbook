@@ -1,13 +1,13 @@
 {
-  "versionCode": 14,
-  "versionName": "2.6",
+  "versionCode": 15,
+  "versionName": "2.7",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.6: Redesigned Home with 6-Step Payroll Flow & Smart Action Inbox, dedicated Site Command Center, live anomaly alerts, Ledger Table | Cards view toggles for Sheets & Slips, and in-app System / Light / Dark theme switcher.",
+  "releaseNotes": "CrewBook v2.7: Complete All-in-One Manpower Suite — Worker Lifecycle & F&F Hub (with EPFO/ESIC exit tracker & No-Dues PDF), Client RA Bills, CLRA Forms XIII/XVII/XXII/XXIII Audit Pack, Fast Bulk Advance, Compliance Calendar & Licence/WC Expiry, Site Safety HSE Register, HR Letters & Gate Passes, Bonus & Gratuity Calculator, and 4-category Unified Manager Hub.",
   "changes": [
-    "Redesigned Intelligent Home: New Executive Progress Card with live close ring, 6-Step Monthly Payroll Flow (Rates → Mandays → OT → Sheet → Slips → NEFT), Smart Action Inbox with one-tap fixes, Contract Sites Hub, and collapsible secondary panels.",
-    "Site Command Center: Dedicated one-view-per-site workspace with 3 animated Progress Rings, wage vs client RA bill financials, bank-ready/IFSC & PPE stats, site-scoped anomalies, 9 quick actions, and WhatsApp site report export.",
-    "Smart Anomaly Detection: Live offline-safe checks for missing daily rates, missing mandays, blocked NEFT slips (missing/invalid IFSC), OT spikes, high advances (>50% wage), duplicate IDs, and unbilled sites.",
-    "Ledger Table Views & Theme Switcher: Crisp expandable Table | Cards view toggles for Salary Sheets and Salary Slips plus an instant System | Light | Dark theme picker in More → Appearance (saved locally)."
+    "Worker Lifecycle & F&F Hub: Track Joiners, Site/Firm Transfers with history, EPFO/ESIC Exit Pending Tracker with copyable UAN/IP, and Full & Final Settlements auto-deducting pending Advance & unreturned PPE plus No-Dues PDF vouchers.",
+    "Client RA Bills & Receivables: Log invoices with Salary Sheet pre-fill, Service Charge/GST/TDS/Retention math, partial/full payment logging, Collection Progress Ring, overdue alerts, compliance toggle, and WhatsApp reminders.",
+    "CLRA Audit Registers & HR Letters: Generate & export Forms XIII, XVII, XXII & XXIII (Excel/PDF + 1-tap 4-form Audit Pack), plus branded Offer Letters, Relieving/Experience Certificates, and single/batch Plant Gate Pass PDFs.",
+    "Bulk Advance, Compliance Vault, HSE & Bonus/Gratuity: Fast multi-worker bulk advance payout, recurring statutory calendar & Licence/WC policy expiry tracker, Site Safety Incident register, and FY Bonus (8.33%–20%) & Gratuity (15/26) calculators inside a 4-category Unified Manager Hub."
   ],
   "publishedAt": "2026-12-24"
 }

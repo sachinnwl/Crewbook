@@ -85,13 +85,15 @@ fun AdvancesScreen(
     isSaving: Boolean,
     onBack: () -> Unit,
     onSaveEntry: (AdvanceEntry) -> Unit,
-    onDeleteEntry: (String) -> Unit
+    onDeleteEntry: (String) -> Unit,
+    onSaveBulkEntries: (List<AdvanceEntry>) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedFirmId by remember { mutableStateOf(initialFirmId) }
     var selectedEmployeeFilter by remember { mutableStateOf(preselectedEmployeeId.orEmpty()) }
     var receiptLang by remember { mutableStateOf(SlipLanguage.ENGLISH) }
     var showAddDialog by remember { mutableStateOf(preselectedEmployeeId != null) }
+    var showBulkDialog by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<AdvanceEntry?>(null) }
 
     val firmEmployees = remember(employees, selectedFirmId) {
@@ -155,6 +157,14 @@ fun AdvancesScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("advances_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = { showBulkDialog = true },
+                        modifier = Modifier.testTag("advances_bulk_button")
+                    ) {
+                        Text("Bulk Payout")
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -403,6 +413,17 @@ fun AdvancesScreen(
         )
     }
 
+    if (showBulkDialog) {
+        BulkAdvanceDialog(
+            employees = firmEmployees.ifEmpty { employees },
+            onDismiss = { showBulkDialog = false },
+            onSaveBulk = { entries ->
+                onSaveBulkEntries(entries)
+                showBulkDialog = false
+            }
+        )
+    }
+
     pendingDelete?.let { target ->
         AlertDialog(
             onDismissRequest = { pendingDelete = null },
@@ -561,3 +582,153 @@ private fun LogAdvanceDialog(
         }
     )
 }
+
+@Composable
+private fun BulkAdvanceDialog(
+    employees: List<Employee>,
+    onDismiss: () -> Unit,
+    onSaveBulk: (List<AdvanceEntry>) -> Unit
+) {
+    val context = LocalContext.current
+    var selectedIds by remember { mutableStateOf(emptySet<String>()) }
+    var amountStr by remember { mutableStateOf("1000") }
+    var paymentMode by remember { mutableStateOf("Cash") }
+    var note by remember { mutableStateOf("Bulk site payout") }
+    val amount = amountStr.toDoubleOrNull() ?: 0.0
+    val totalCash = selectedIds.size * amount
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Fast Bulk Advance Payout") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("500", "1000", "2000").forEach { chip ->
+                        FilterChip(
+                            selected = amountStr == chip,
+                            onClick = { amountStr = chip },
+                            label = { Text("₹$chip") }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = amountStr,
+                    onValueChange = { amountStr = it.filter { c -> c.isDigit() || c == '.' } },
+                    label = { Text("Amount per worker (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("Cash", "UPI", "Bank").forEach { m ->
+                        FilterChip(selected = paymentMode == m, onClick = { paymentMode = m }, label = { Text(m) })
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Select Workers (${selectedIds.size}/${employees.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    TextButton(onClick = {
+                        selectedIds = if (selectedIds.size == employees.size) emptySet()
+                        else employees.map { it.id }.toSet()
+                    }) {
+                        Text(if (selectedIds.size == employees.size) "Clear" else "Select All")
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth().height(190.dp)
+                ) {
+                    LazyColumn(contentPadding = PaddingValues(6.dp)) {
+                        items(employees, key = { it.id }) { emp ->
+                            val checked = emp.id in selectedIds
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedIds = if (checked) selectedIds - emp.id else selectedIds + emp.id
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                androidx.compose.material3.Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        selectedIds = if (it) selectedIds + emp.id else selectedIds - emp.id
+                                    }
+                                )
+                                Column(Modifier.weight(1f)) {
+                                    Text(emp.fullName, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                                    Text(emp.siteLocation.ifBlank { "No site" }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it.take(150) },
+                    label = { Text("Note") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    "Total Cash Out: ${PayrollFormatters.formatInr(totalCash)}",
+                    style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = selectedIds.isNotEmpty() && amount > 0.0,
+                onClick = {
+                    val today = PayrollFormatters.todayIso()
+                    val monthKey = PayrollFormatters.currentMonthYear()
+                    val entries = employees.filter { it.id in selectedIds }.map { emp ->
+                        AdvanceEntry(
+                            employeeId = emp.id,
+                            employeeName = emp.fullName,
+                            firmId = emp.firmId,
+                            siteLocation = emp.siteLocation,
+                            monthYear = monthKey,
+                            entryDate = today,
+                            type = AdvanceType.ADVANCE.name,
+                            amount = amount,
+                            paymentMode = paymentMode,
+                            note = note.trim()
+                        )
+                    }
+                    onSaveBulk(entries)
+                    val summary = "Bulk Advance Payout (${PayrollFormatters.formatReadableDate(today)}): ${entries.size} workers × ${PayrollFormatters.formatInr(amount)} = ${PayrollFormatters.formatInr(totalCash)} ($paymentMode)."
+                    runCatching {
+                        context.startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, summary)
+                                },
+                                "Share Bulk Advance Summary"
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.testTag("confirm_bulk_advance_button")
+            ) {
+                Text("Pay ${selectedIds.size}")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+

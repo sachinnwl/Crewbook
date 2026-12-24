@@ -117,6 +117,8 @@ fun EmployeeDetailScreen(
     onGenerateSlip: () -> Unit,
     onOpenAdvances: () -> Unit = {},
     onOpenPpeLog: () -> Unit = {},
+    onOpenLifecycle: () -> Unit = {},
+    onOpenHrLetters: () -> Unit = {},
     onSaveDoc: (EmployeeDocType, String) -> Unit = { _, _ -> },
     onDeleteDoc: (EmployeeDocType) -> Unit = {},
     onShareSlip: (SalarySlip) -> Unit,
@@ -562,6 +564,43 @@ fun EmployeeDetailScreen(
                                         Text("View", maxLines = 1)
                                     }
                                 }
+                            }
+                        }
+                    }
+
+                    item {
+                        DetailSectionCard(title = "Lifecycle & HR Documents") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onOpenLifecycle,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("detail_lifecycle_button")
+                                ) {
+                                    Text("Transfer / F&F", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = onOpenHrLetters,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.weight(1f).testTag("detail_hr_letters_button")
+                                ) {
+                                    Text("HR Letters", maxLines = 1)
+                                }
+                            }
+                            if (employee.dateOfExit.isNotBlank() || employee.lastTransferDate.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    buildList {
+                                        if (employee.lastTransferDate.isNotBlank()) add("Last transfer: ${PayrollFormatters.formatReadableDate(employee.lastTransferDate)}")
+                                        if (employee.dateOfExit.isNotBlank()) add("Exit: ${PayrollFormatters.formatReadableDate(employee.dateOfExit)}")
+                                        if (employee.uanNumber.isNotBlank() && employee.dateOfExit.isNotBlank()) add(if (employee.epfoExitMarked) "EPFO ✓" else "EPFO pending")
+                                        if (employee.esiNumber.isNotBlank() && employee.dateOfExit.isNotBlank()) add(if (employee.esicExitMarked) "ESIC ✓" else "ESIC pending")
+                                    }.joinToString(" • "),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
                     }

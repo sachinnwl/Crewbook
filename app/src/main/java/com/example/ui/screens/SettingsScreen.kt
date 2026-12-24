@@ -23,9 +23,16 @@ import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.CalendarMonth
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EventAvailable
+import androidx.compose.material.icons.rounded.FolderShared
 import androidx.compose.material.icons.rounded.HealthAndSafety
 import androidx.compose.material.icons.rounded.MoreTime
+import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.ReportProblem
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WorkOutline
 import androidx.compose.material3.HorizontalDivider
@@ -76,9 +83,20 @@ fun SettingsScreen(
     onOpenBankPayout: () -> Unit = {},
     onOpenMandaysUpload: () -> Unit = {},
     onOpenOtDaysUpload: () -> Unit = {},
+    onOpenLifecycle: () -> Unit = {},
+    onOpenHrLetters: () -> Unit = {},
+    onOpenRaBills: () -> Unit = {},
+    onOpenClraRegisters: () -> Unit = {},
+    onOpenComplianceVault: () -> Unit = {},
+    onOpenBonusGratuity: () -> Unit = {},
+    onOpenSiteIncidents: () -> Unit = {},
     unreturnedPpeCount: Int = 0,
     openHeadcountCount: Int = 0,
     pendingBankIssuesCount: Int = 0,
+    pendingLifecycleCount: Int = 0,
+    overdueRaBillsCount: Int = 0,
+    expiringComplianceCount: Int = 0,
+    openIncidentsCount: Int = 0,
     onSignOut: () -> Unit,
     updateConfig: UpdateConfig = UpdateConfig(),
     updateState: UpdateState = UpdateState.NotConfigured,
@@ -197,7 +215,7 @@ fun SettingsScreen(
             }
         }
 
-        // Manager Tools Card (PPE Log, Hiring Board, Bank NEFT Payout & Excel Import)
+        // Unified Manager Hub — 4 Clean Categories with Live Badges
         item {
             Surface(
                 shape = RoundedCornerShape(20.dp),
@@ -207,23 +225,30 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(vertical = 8.dp)) {
                     Text(
-                        text = "Manager Tools",
+                        text = "People & Lifecycle",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     ManagerToolRow(
-                        icon = Icons.Rounded.HealthAndSafety,
-                        title = "PPE & Uniform Log",
-                        subtitle = "Track helmets, shoes, uniforms & returns",
-                        badgeText = if (unreturnedPpeCount > 0) "$unreturnedPpeCount out" else null,
-                        testTag = "settings_ppe_log_row",
-                        onClick = onOpenPpeLog
+                        icon = Icons.Rounded.SwapHoriz,
+                        title = "Lifecycle & F&F Hub",
+                        subtitle = "Joiners, site transfers, EPFO/ESIC exits & F&F",
+                        badgeText = if (pendingLifecycleCount > 0) "$pendingLifecycleCount pending" else null,
+                        badgeIsWarning = pendingLifecycleCount > 0,
+                        testTag = "settings_lifecycle_row",
+                        onClick = onOpenLifecycle
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.Description,
+                        title = "HR Letters & Gate Passes",
+                        subtitle = "Offer, Experience & batch Gate Pass PDFs",
+                        badgeText = null,
+                        testTag = "settings_hr_letters_row",
+                        onClick = onOpenHrLetters
                     )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     ManagerToolRow(
                         icon = Icons.Rounded.WorkOutline,
                         title = "Hiring Board",
@@ -232,9 +257,32 @@ fun SettingsScreen(
                         testTag = "settings_hiring_board_row",
                         onClick = onOpenHiringBoard
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.HealthAndSafety,
+                        title = "PPE & Uniform Log",
+                        subtitle = "Track helmets, shoes, uniforms & returns",
+                        badgeText = if (unreturnedPpeCount > 0) "$unreturnedPpeCount out" else null,
+                        testTag = "settings_ppe_log_row",
+                        onClick = onOpenPpeLog
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        text = "Payroll & Advances",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     ManagerToolRow(
                         icon = Icons.Rounded.AccountBalance,
@@ -245,29 +293,105 @@ fun SettingsScreen(
                         testTag = "settings_bank_payout_row",
                         onClick = onOpenBankPayout
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     ManagerToolRow(
                         icon = Icons.Rounded.EventAvailable,
                         title = "Upload Mandays",
-                        subtitle = "Firm & month Excel/CSV mandays import",
+                        subtitle = "Firm & site Excel/CSV mandays import",
                         badgeText = null,
                         testTag = "settings_upload_mandays_row",
                         onClick = onOpenMandaysUpload
                     )
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     ManagerToolRow(
                         icon = Icons.Rounded.MoreTime,
                         title = "Upload OT Days",
-                        subtitle = "Firm & month Excel/CSV OT days import",
+                        subtitle = "Firm & site Excel/CSV OT days import",
                         badgeText = null,
                         testTag = "settings_upload_otdays_row",
                         onClick = onOpenOtDaysUpload
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.Calculate,
+                        title = "Bonus & Gratuity",
+                        subtitle = "8.33%–20% FY Bonus & 15/26 Gratuity calc",
+                        badgeText = null,
+                        testTag = "settings_bonus_gratuity_row",
+                        onClick = onOpenBonusGratuity
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        text = "Billing & Compliance",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.ReceiptLong,
+                        title = "Client RA Bills",
+                        subtitle = "Invoices, GST/TDS, collections & reminders",
+                        badgeText = if (overdueRaBillsCount > 0) "$overdueRaBillsCount overdue" else null,
+                        badgeIsWarning = overdueRaBillsCount > 0,
+                        testTag = "settings_ra_bills_row",
+                        onClick = onOpenRaBills
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.FolderShared,
+                        title = "CLRA Audit Registers",
+                        subtitle = "Forms XIII, XVII, XXII & XXIII Excel / PDF",
+                        badgeText = null,
+                        testTag = "settings_clra_registers_row",
+                        onClick = onOpenClraRegisters
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.CalendarMonth,
+                        title = "Compliance Calendar & Vault",
+                        subtitle = "Statutory dates, licences & WC policy expiry",
+                        badgeText = if (expiringComplianceCount > 0) "$expiringComplianceCount due" else null,
+                        badgeIsWarning = expiringComplianceCount > 0,
+                        testTag = "settings_compliance_vault_row",
+                        onClick = onOpenComplianceVault
+                    )
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(vertical = 8.dp)) {
+                    Text(
+                        text = "Safety & Operations",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                    )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.ReportProblem,
+                        title = "Site Safety & HSE Register",
+                        subtitle = "Injuries, near misses, claims & PDF reports",
+                        badgeText = if (openIncidentsCount > 0) "$openIncidentsCount open" else null,
+                        badgeIsWarning = openIncidentsCount > 0,
+                        testTag = "settings_site_incidents_row",
+                        onClick = onOpenSiteIncidents
                     )
                 }
             }

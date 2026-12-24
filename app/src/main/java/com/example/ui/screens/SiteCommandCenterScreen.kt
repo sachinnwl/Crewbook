@@ -157,6 +157,10 @@ fun SiteCommandCenterScreen(
             AnomalyActionType.OPEN_PPE_LOG -> onOpenPpeLog()
             AnomalyActionType.OPEN_HIRING_BOARD -> onOpenHiringBoard()
             AnomalyActionType.OPEN_SITE_COMMAND -> Unit
+            AnomalyActionType.OPEN_LIFECYCLE -> Unit
+            AnomalyActionType.OPEN_RA_BILLS -> onOpenSiteProfit()
+            AnomalyActionType.OPEN_COMPLIANCE -> Unit
+            AnomalyActionType.OPEN_INCIDENTS -> Unit
         }
     }
 

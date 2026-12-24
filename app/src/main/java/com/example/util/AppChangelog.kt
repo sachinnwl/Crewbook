@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.7",
+            versionCode = 15,
+            date = "24 Dec 2026",
+            changes = listOf(
+                "Worker Lifecycle & F&F Hub: Track Joiners, Site/Firm Transfers with history, EPFO/ESIC Exit Pending Tracker with copyable UAN/IP, and Full & Final Settlements auto-deducting pending Advance & unreturned PPE plus No-Dues PDF vouchers.",
+                "Client RA Bills & Receivables: Log invoices with Salary Sheet pre-fill, Service Charge/GST/TDS/Retention math, partial/full payment logging, Collection Progress Ring, overdue alerts, compliance toggle, and WhatsApp reminders.",
+                "CLRA Audit Registers & HR Letters: Generate & export Forms XIII, XVII, XXII & XXIII (Excel/PDF + 1-tap 4-form Audit Pack), plus branded Offer Letters, Relieving/Experience Certificates, and single/batch Plant Gate Pass PDFs.",
+                "Bulk Advance, Compliance Vault, HSE & Bonus/Gratuity: Fast multi-worker bulk advance payout, recurring statutory calendar & Licence/WC policy expiry tracker, Site Safety Incident register, and FY Bonus (8.33%–20%) & Gratuity (15/26) calculators inside a 4-category Unified Manager Hub."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.6",
             versionCode = 14,
             date = "24 Dec 2026",

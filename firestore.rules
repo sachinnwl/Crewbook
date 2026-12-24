@@ -234,7 +234,9 @@ service cloud.firestore {
                          'actualEsicPctOverride', 'actualPtrcOverride', 'actualMlwfOverride',
                          'compPfPctOverride', 'compEsicPctOverride', 'compPtrcOverride',
                          'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
-                         'fatherOrSpouseName', 'createdAt', 'updatedAt'
+                         'fatherOrSpouseName', 'dateOfExit', 'exitReason', 'epfoExitMarked',
+                         'epfoExitDate', 'esicExitMarked', 'esicExitDate', 'lastTransferDate',
+                         'createdAt', 'updatedAt'
                        ]);
       allow update: if isOwner(userId) && isValidId(employeeId) &&
                        isOwnerUpdate(incoming(), existing(), userId) &&
@@ -251,7 +253,9 @@ service cloud.firestore {
                          'actualEsicPctOverride', 'actualPtrcOverride', 'actualMlwfOverride',
                          'compPfPctOverride', 'compEsicPctOverride', 'compPtrcOverride',
                          'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
-                         'fatherOrSpouseName', 'updatedAt'
+                         'fatherOrSpouseName', 'dateOfExit', 'exitReason', 'epfoExitMarked',
+                         'epfoExitDate', 'esicExitMarked', 'esicExitDate', 'lastTransferDate',
+                         'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(employeeId);
     }
@@ -484,6 +488,170 @@ service cloud.firestore {
                          'stage', 'hiredEmployeeId', 'note', 'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(candidateId);
+    }
+
+    // ---- Worker Site / Firm Transfers ----
+    match /users/{userId}/worker_transfers/{transferId} {
+      allow get: if isOwner(userId) && isValidId(transferId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(transferId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       optStr(incoming(), 'reason', 160) &&
+                       optStr(incoming(), 'note', 400) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'employeeId', 'employeeName', 'empCode',
+                         'fromFirmId', 'toFirmId', 'fromSite', 'toSite',
+                         'transferDate', 'reason', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(transferId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optStr(incoming(), 'reason', 160) &&
+                       optStr(incoming(), 'note', 400) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'employeeId', 'employeeName', 'empCode',
+                         'fromFirmId', 'toFirmId', 'fromSite', 'toSite',
+                         'transferDate', 'reason', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(transferId);
+    }
+
+    // ---- Exit & Full & Final (F&F) Settlements ----
+    match /users/{userId}/exit_settlements/{settlementId} {
+      allow get: if isOwner(userId) && isValidId(settlementId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(settlementId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().employeeId is string && incoming().employeeId.size() >= 1 &&
+                       incoming().settlementStatus in ['PENDING', 'SETTLED'] &&
+                       optNum(incoming(), 'pendingWages', 0, 10000000) &&
+                       optNum(incoming(), 'otPay', 0, 10000000) &&
+                       optNum(incoming(), 'bonusOrArrears', 0, 10000000) &&
+                       optNum(incoming(), 'advanceDeduction', 0, 10000000) &&
+                       optNum(incoming(), 'ppeDeduction', 0, 10000000) &&
+                       optBool(incoming(), 'advanceRecoveryLogged') &&
+                       optStr(incoming(), 'remarks', 500) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'employeeId', 'employeeName', 'empCode', 'firmId',
+                         'siteLocation', 'dateOfJoining', 'dateOfExit', 'exitReason',
+                         'pendingWages', 'otPay', 'bonusOrArrears', 'advanceDeduction',
+                         'ppeDeduction', 'statutoryDeduction', 'otherDeduction',
+                         'netSettlement', 'settlementStatus', 'paymentDate', 'paymentMode',
+                         'settledPpeIdsCsv', 'advanceRecoveryLogged', 'remarks',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(settlementId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().settlementStatus in ['PENDING', 'SETTLED'] &&
+                       optBool(incoming(), 'advanceRecoveryLogged') &&
+                       optStr(incoming(), 'remarks', 500) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'employeeId', 'employeeName', 'empCode', 'firmId',
+                         'siteLocation', 'dateOfJoining', 'dateOfExit', 'exitReason',
+                         'pendingWages', 'otPay', 'bonusOrArrears', 'advanceDeduction',
+                         'ppeDeduction', 'statutoryDeduction', 'otherDeduction',
+                         'netSettlement', 'settlementStatus', 'paymentDate', 'paymentMode',
+                         'settledPpeIdsCsv', 'advanceRecoveryLogged', 'remarks', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(settlementId);
+    }
+
+    // ---- Client RA Bills & Receivables ----
+    match /users/{userId}/client_ra_bills/{billId} {
+      allow get: if isOwner(userId) && isValidId(billId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(billId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().firmId is string && incoming().firmId.size() >= 1 &&
+                       incoming().status in ['DRAFT', 'SUBMITTED', 'PARTIAL', 'PAID', 'OVERDUE'] &&
+                       optNum(incoming(), 'grossWorkValue', 0, 500000000) &&
+                       optNum(incoming(), 'receivedAmount', 0, 500000000) &&
+                       optBool(incoming(), 'challanAttached') &&
+                       optStr(incoming(), 'notes', 500) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'monthYear', 'billNumber',
+                         'billDate', 'dueDate', 'grossWorkValue', 'serviceChargeAmount',
+                         'gstAmount', 'tdsDeduction', 'retentionDeduction', 'netReceivable',
+                         'receivedAmount', 'receivedDate', 'status', 'challanAttached',
+                         'notes', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(billId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().status in ['DRAFT', 'SUBMITTED', 'PARTIAL', 'PAID', 'OVERDUE'] &&
+                       optBool(incoming(), 'challanAttached') &&
+                       optStr(incoming(), 'notes', 500) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'monthYear', 'billNumber',
+                         'billDate', 'dueDate', 'grossWorkValue', 'serviceChargeAmount',
+                         'gstAmount', 'tdsDeduction', 'retentionDeduction', 'netReceivable',
+                         'receivedAmount', 'receivedDate', 'status', 'challanAttached',
+                         'notes', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(billId);
+    }
+
+    // ---- Compliance Licences, WC Policies & Work Orders ----
+    match /users/{userId}/compliance_records/{recordId} {
+      allow get: if isOwner(userId) && isValidId(recordId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(recordId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().title is string && incoming().title.size() >= 1 &&
+                       incoming().recordType in ['LABOUR_LICENCE', 'WC_POLICY', 'WORK_ORDER', 'GST_REG', 'SAFETY_CERT', 'GATE_PASS', 'STATUTORY_FILING'] &&
+                       incoming().status in ['ACTIVE', 'EXPIRING', 'EXPIRED', 'FILED'] &&
+                       optNum(incoming(), 'maxHeadcount', 0, 100000) &&
+                       optNum(incoming(), 'contractValue', 0, 1000000000) &&
+                       optStr(incoming(), 'note', 500) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'recordType', 'title',
+                         'referenceNumber', 'issueDate', 'expiryDate', 'maxHeadcount',
+                         'contractValue', 'status', 'note', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(recordId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().recordType in ['LABOUR_LICENCE', 'WC_POLICY', 'WORK_ORDER', 'GST_REG', 'SAFETY_CERT', 'GATE_PASS', 'STATUTORY_FILING'] &&
+                       incoming().status in ['ACTIVE', 'EXPIRING', 'EXPIRED', 'FILED'] &&
+                       optStr(incoming(), 'note', 500) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'recordType', 'title',
+                         'referenceNumber', 'issueDate', 'expiryDate', 'maxHeadcount',
+                         'contractValue', 'status', 'note', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(recordId);
+    }
+
+    // ---- Site Safety Incidents & HSE Register ----
+    match /users/{userId}/site_incidents/{incidentId} {
+      allow get: if isOwner(userId) && isValidId(incidentId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(incidentId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().category in ['INJURY', 'NEAR_MISS', 'SAFETY_VIOLATION', 'CLIENT_COMPLAINT', 'PROPERTY_DAMAGE', 'DISCIPLINARY'] &&
+                       incoming().severity in ['MINOR', 'MODERATE', 'MAJOR', 'CRITICAL'] &&
+                       incoming().claimStatus in ['NA', 'PENDING', 'FILED', 'CLOSED'] &&
+                       incoming().status in ['OPEN', 'INVESTIGATING', 'CLOSED'] &&
+                       optStr(incoming(), 'description', 1000) &&
+                       optStr(incoming(), 'actionTaken', 1000) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'firmId', 'siteLocation', 'incidentDate', 'category',
+                         'severity', 'employeeIdsCsv', 'employeeNamesSummary',
+                         'description', 'actionTaken', 'claimStatus', 'status',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(incidentId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().category in ['INJURY', 'NEAR_MISS', 'SAFETY_VIOLATION', 'CLIENT_COMPLAINT', 'PROPERTY_DAMAGE', 'DISCIPLINARY'] &&
+                       incoming().severity in ['MINOR', 'MODERATE', 'MAJOR', 'CRITICAL'] &&
+                       incoming().claimStatus in ['NA', 'PENDING', 'FILED', 'CLOSED'] &&
+                       incoming().status in ['OPEN', 'INVESTIGATING', 'CLOSED'] &&
+                       optStr(incoming(), 'description', 1000) &&
+                       optStr(incoming(), 'actionTaken', 1000) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'firmId', 'siteLocation', 'incidentDate', 'category',
+                         'severity', 'employeeIdsCsv', 'employeeNamesSummary',
+                         'description', 'actionTaken', 'claimStatus', 'status', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(incidentId);
     }
   }
 }

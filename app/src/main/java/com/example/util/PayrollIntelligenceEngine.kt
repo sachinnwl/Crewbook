@@ -15,9 +15,18 @@ import com.example.data.model.PayrollFormatters
 import com.example.data.model.PpeIssue
 import com.example.data.model.PpeStatus
 import com.example.data.model.RequisitionStatus
+import com.example.data.model.ClientRaBill
+import com.example.data.model.ComplianceRecord
+import com.example.data.model.ComplianceRecordStatus
+import com.example.data.model.ExitSettlement
+import com.example.data.model.IncidentSeverity
+import com.example.data.model.IncidentStatus
+import com.example.data.model.RaBillStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
+import com.example.data.model.SettlementStatus
 import com.example.data.model.SiteExpense
+import com.example.data.model.SiteIncident
 import java.util.Locale
 
 enum class StepStatus {
@@ -67,7 +76,11 @@ enum class AnomalyActionType {
     OPEN_SITE_PROFIT,
     OPEN_PPE_LOG,
     OPEN_HIRING_BOARD,
-    OPEN_SITE_COMMAND
+    OPEN_SITE_COMMAND,
+    OPEN_LIFECYCLE,
+    OPEN_RA_BILLS,
+    OPEN_COMPLIANCE,
+    OPEN_INCIDENTS
 }
 
 data class PayrollAnomaly(
@@ -832,6 +845,114 @@ object PayrollIntelligenceEngine {
             count += dupCodes + dupUans + dupAadhaar
         }
         return count
+    }
+
+    fun buildOperationalAlerts(
+        firmId: String,
+        monthYear: String,
+        employees: List<Employee>,
+        settlements: List<ExitSettlement>,
+        raBills: List<ClientRaBill>,
+        complianceRecords: List<ComplianceRecord>,
+        incidents: List<SiteIncident>
+    ): List<PayrollAnomaly> = buildList {
+        val firmFilter: (String) -> Boolean = { id ->
+            firmId == DefaultFirms.ALL_FIRMS_ID || firmId.isBlank() || id == firmId
+        }
+        val portalPending = employees.count { emp ->
+            firmFilter(emp.firmId) &&
+                (emp.statusEnum == EmploymentStatus.INACTIVE || emp.dateOfExit.isNotBlank()) &&
+                ((emp.uanNumber.isNotBlank() && !emp.epfoExitMarked) ||
+                    (emp.esiNumber.isNotBlank() && !emp.esicExitMarked))
+        }
+        if (portalPending > 0) {
+            add(
+                PayrollAnomaly(
+                    id = "op_portal_exits_$firmId",
+                    severity = AnomalySeverity.WARNING,
+                    title = "$portalPending EPFO/ESIC exit${if (portalPending == 1) "" else "s"} pending",
+                    subtitle = "Mark date of exit on EPFO/ESIC portals to stay compliant",
+                    actionLabel = "Lifecycle",
+                    actionType = AnomalyActionType.OPEN_LIFECYCLE,
+                    firmId = firmId,
+                    siteLocation = DefaultSites.ALL_SITES,
+                    monthYear = monthYear
+                )
+            )
+        }
+        val pendingFnf = settlements.count { firmFilter(it.firmId) && it.statusEnum == SettlementStatus.PENDING }
+        if (pendingFnf > 0) {
+            add(
+                PayrollAnomaly(
+                    id = "op_fnf_pending_$firmId",
+                    severity = AnomalySeverity.WARNING,
+                    title = "$pendingFnf F&F settlement${if (pendingFnf == 1) "" else "s"} open",
+                    subtitle = "Review pending dues, advance & PPE recovery",
+                    actionLabel = "Settle F&F",
+                    actionType = AnomalyActionType.OPEN_LIFECYCLE,
+                    firmId = firmId,
+                    siteLocation = DefaultSites.ALL_SITES,
+                    monthYear = monthYear
+                )
+            )
+        }
+        val overdueBills = raBills.filter { firmFilter(it.firmId) && it.effectiveStatus() == RaBillStatus.OVERDUE }
+        if (overdueBills.isNotEmpty()) {
+            add(
+                PayrollAnomaly(
+                    id = "op_ra_overdue_$firmId",
+                    severity = AnomalySeverity.CRITICAL,
+                    title = "${overdueBills.size} RA bill${if (overdueBills.size == 1) "" else "s"} overdue",
+                    subtitle = "${shortInr(overdueBills.sumOf { it.balancePending })} pending client collection",
+                    actionLabel = "RA Bills",
+                    actionType = AnomalyActionType.OPEN_RA_BILLS,
+                    firmId = firmId,
+                    siteLocation = DefaultSites.ALL_SITES,
+                    monthYear = monthYear
+                )
+            )
+        }
+        val expiringDocs = complianceRecords.count { rec ->
+            firmFilter(rec.firmId) &&
+                LifecycleAndStatutoryEngine.effectiveComplianceStatus(rec) in setOf(
+                    ComplianceRecordStatus.EXPIRING, ComplianceRecordStatus.EXPIRED
+                )
+        }
+        if (expiringDocs > 0) {
+            add(
+                PayrollAnomaly(
+                    id = "op_compliance_exp_$firmId",
+                    severity = AnomalySeverity.WARNING,
+                    title = "$expiringDocs licence/WC polic${if (expiringDocs == 1) "y" else "ies"} expiring",
+                    subtitle = "Due within 30 days or already expired",
+                    actionLabel = "Renew",
+                    actionType = AnomalyActionType.OPEN_COMPLIANCE,
+                    firmId = firmId,
+                    siteLocation = DefaultSites.ALL_SITES,
+                    monthYear = monthYear
+                )
+            )
+        }
+        val severeIncidents = incidents.count { inc ->
+            firmFilter(inc.firmId) &&
+                inc.statusEnum != IncidentStatus.CLOSED &&
+                inc.severityEnum in setOf(IncidentSeverity.MAJOR, IncidentSeverity.CRITICAL)
+        }
+        if (severeIncidents > 0) {
+            add(
+                PayrollAnomaly(
+                    id = "op_incidents_open_$firmId",
+                    severity = AnomalySeverity.CRITICAL,
+                    title = "$severeIncidents major safety incident${if (severeIncidents == 1) "" else "s"} open",
+                    subtitle = "Check corrective action & ESIC/WC claim status",
+                    actionLabel = "HSE Log",
+                    actionType = AnomalyActionType.OPEN_INCIDENTS,
+                    firmId = firmId,
+                    siteLocation = DefaultSites.ALL_SITES,
+                    monthYear = monthYear
+                )
+            )
+        }
     }
 
     private fun shortInr(amount: Double): String = when {
