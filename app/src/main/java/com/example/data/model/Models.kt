@@ -173,6 +173,8 @@ data class BusinessProfile(
 data class SkillLevel(
     @DocumentId val id: String = "",
     val userId: String = "",
+    val firmId: String = "",
+    val siteLocation: String = "",
     val name: String = "",
     val shortCode: String = "",
     val actualDailyRate: Double = 0.0,
@@ -196,6 +198,45 @@ data class SkillLevel(
             SalarySheetType.COMPLIANCE -> complianceOtHourlyRate
         }
 
+    val isFirmSpecific: Boolean
+        get() = firmId.isNotBlank() && firmId != DefaultFirms.ALL_FIRMS_ID
+
+    val isSiteSpecific: Boolean
+        get() = siteLocation.isNotBlank() && !siteLocation.equals(DefaultSites.ALL_SITES, ignoreCase = true)
+
+    fun matchesFirm(targetFirmId: String): Boolean =
+        !isFirmSpecific || targetFirmId.isBlank() || targetFirmId == DefaultFirms.ALL_FIRMS_ID || firmId == targetFirmId
+
+    fun matchesFirmAndSite(targetFirmId: String, targetSite: String): Boolean {
+        if (!matchesFirm(targetFirmId)) return false
+        if (!isSiteSpecific) return true
+        val cleanTarget = targetSite.trim()
+        if (cleanTarget.isEmpty() || cleanTarget.equals(DefaultSites.ALL_SITES, ignoreCase = true)) return true
+        return DefaultSites.canonicalSiteName(siteLocation).equals(DefaultSites.canonicalSiteName(cleanTarget), ignoreCase = true)
+    }
+
+    fun scopeRank(targetFirmId: String, targetSite: String): Int {
+        if (!matchesFirmAndSite(targetFirmId, targetSite)) return -1
+        val firmExact = isFirmSpecific && targetFirmId.isNotBlank() && targetFirmId != DefaultFirms.ALL_FIRMS_ID && firmId == targetFirmId
+        val siteExact = isSiteSpecific && targetSite.isNotBlank() && !targetSite.equals(DefaultSites.ALL_SITES, ignoreCase = true) &&
+            DefaultSites.canonicalSiteName(siteLocation).equals(DefaultSites.canonicalSiteName(targetSite), ignoreCase = true)
+        return when {
+            firmExact && siteExact -> 3
+            firmExact -> 2
+            siteExact -> 1
+            else -> 0
+        }
+    }
+
+    fun scopeBadge(firms: List<BusinessProfile>): String {
+        val firmLabel = if (isFirmSpecific) {
+            val f = firms.firstOrNull { it.id == firmId }
+            f?.shortCode?.ifBlank { f.companyName.take(10) } ?: firmId
+        } else "Shared"
+        val siteLabel = if (isSiteSpecific) DefaultSites.canonicalSiteName(siteLocation) else "All Sites"
+        return "$firmLabel • $siteLabel"
+    }
+
     val badgeLabel: String
         get() = shortCode.trim().uppercase(Locale.US).ifBlank {
             name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
@@ -213,6 +254,33 @@ object DefaultSkillLevels {
 
     fun normalizeKey(name: String): String =
         name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "")
+
+    fun resolveMatch(
+        skills: List<SkillLevel>,
+        rawQuery: String,
+        targetFirmId: String = "",
+        targetSite: String = ""
+    ): SkillLevel? {
+        val key = normalizeKey(rawQuery)
+        if (key.isEmpty()) return null
+        return skills
+            .filter {
+                normalizeKey(it.name) == key ||
+                    (it.shortCode.isNotBlank() && normalizeKey(it.shortCode) == key)
+            }
+            .map { it to it.scopeRank(targetFirmId, targetSite) }
+            .filter { it.second >= 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    fun scopedIdForPreset(presetId: String, firmId: String, siteLocation: String): String {
+        val cleanFirm = firmId.trim().takeIf { it.isNotEmpty() && it != DefaultFirms.ALL_FIRMS_ID }
+            ?.lowercase(Locale.US)?.replace(Regex("[^a-z0-9]+"), "_")?.trim('_').orEmpty()
+        val cleanSite = siteLocation.trim().takeIf { it.isNotEmpty() && !it.equals(DefaultSites.ALL_SITES, ignoreCase = true) }
+            ?.lowercase(Locale.US)?.replace(Regex("[^a-z0-9]+"), "_")?.trim('_').orEmpty()
+        return listOf(cleanFirm, cleanSite, presetId).filter { it.isNotEmpty() }.joinToString("_")
+    }
 }
 
 @Keep

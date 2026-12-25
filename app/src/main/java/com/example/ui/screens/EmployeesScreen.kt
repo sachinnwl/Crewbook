@@ -233,7 +233,10 @@ fun EmployeesScreen(
             }
         }
 
-        if (skillLevels.isNotEmpty()) {
+        val scopedSkillLevels = remember(skillLevels, selectedFirmId, selectedSite) {
+            skillLevels.filter { it.matchesFirmAndSite(selectedFirmId, selectedSite) }
+        }
+        if (scopedSkillLevels.isNotEmpty()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -246,11 +249,12 @@ fun EmployeesScreen(
                     onClick = { selectedSkillFilter = "ALL" },
                     label = { Text("All Skills") }
                 )
-                skillLevels.forEach { sk ->
+                scopedSkillLevels.forEach { sk ->
+                    val labelTxt = if (sk.isSiteSpecific) "${sk.name} (${sk.siteLocation})" else sk.name
                     FilterChip(
                         selected = selectedSkillFilter == sk.id,
                         onClick = { selectedSkillFilter = if (selectedSkillFilter == sk.id) "ALL" else sk.id },
-                        label = { Text(sk.name, maxLines = 1) }
+                        label = { Text(labelTxt, maxLines = 1) }
                     )
                 }
                 FilterChip(
@@ -670,9 +674,19 @@ fun EmployeesScreen(
     }
 
     if (showAssignSkillDialog) {
+        val selectedEmployees = remember(allLoadedEmployees, selectedIds) {
+            allLoadedEmployees.filter { it.id in selectedIds }
+        }
+        val selectedFirms = selectedEmployees.map { it.firmId }.distinct()
+        val commonFirm = if (selectedFirms.size == 1) selectedFirms.first() else selectedFirmId
+        val selectedSites = selectedEmployees.map { it.siteLocation }.filter { it.isNotBlank() }.distinct()
+        val commonSite = if (selectedSites.size == 1) selectedSites.first() else selectedSite
+        val bulkSkills = skillLevels.filter { it.matchesFirmAndSite(commonFirm, commonSite) }
+            .ifEmpty { skillLevels }
         AssignSkillBulkDialog(
             selectedCount = selectedIds.size,
-            skillLevels = skillLevels,
+            skillLevels = bulkSkills,
+            firms = firms,
             isSaving = isSaving,
             onDismiss = { if (!isSaving) showAssignSkillDialog = false },
             onOpenManageSkills = {
@@ -1090,6 +1104,7 @@ private fun MoveEmployeesSiteDialog(
 private fun AssignSkillBulkDialog(
     selectedCount: Int,
     skillLevels: List<SkillLevel>,
+    firms: List<BusinessProfile>,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onOpenManageSkills: () -> Unit,
@@ -1139,6 +1154,12 @@ private fun AssignSkillBulkDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = sk.scopeBadge(firms),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
                                 Text(
                                     text = "Actual: ${if (sk.actualDailyRate > 0) "${PayrollFormatters.formatInr(sk.actualDailyRate)}/d" else "—"}  •  OT ${if (sk.actualOtHourlyRate > 0) "${PayrollFormatters.formatInr(sk.actualOtHourlyRate, true)}/hr" else "—"}",
                                     style = MaterialTheme.typography.labelMedium,

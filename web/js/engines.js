@@ -34,13 +34,82 @@ export const DEFAULT_SKILL_LEVELS = [
 
 export const normSkillKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export const findSkillLevel = (skillLevels, query) => {
+export const isSkillFirmSpecific = (sk) => {
+  const fid = String(sk?.firmId || "").trim();
+  return Boolean(fid && fid !== ALL_FIRMS_ID);
+};
+
+export const isSkillSiteSpecific = (sk) => {
+  const st = String(sk?.siteLocation || "").trim();
+  return Boolean(st && st.toLowerCase() !== ALL_SITES.toLowerCase());
+};
+
+export const skillMatchesScope = (sk, firmId = "", siteLocation = "") => {
+  if (!sk) return false;
+  const f = String(firmId || "").trim();
+  const s = String(siteLocation || "").trim();
+  if (isSkillFirmSpecific(sk) && f && f !== ALL_FIRMS_ID && String(sk.firmId) !== f) return false;
+  if (isSkillSiteSpecific(sk) && s && s.toLowerCase() !== ALL_SITES.toLowerCase()) {
+    if (String(sk.siteLocation).trim().toLowerCase() !== s.toLowerCase()) return false;
+  }
+  return true;
+};
+
+export const skillScopeRank = (sk, firmId = "", siteLocation = "") => {
+  if (!skillMatchesScope(sk, firmId, siteLocation)) return -1;
+  const f = String(firmId || "").trim();
+  const s = String(siteLocation || "").trim();
+  const firmExact = isSkillFirmSpecific(sk) && f && f !== ALL_FIRMS_ID && String(sk.firmId) === f;
+  const siteExact = isSkillSiteSpecific(sk) && s && s.toLowerCase() !== ALL_SITES.toLowerCase() &&
+    String(sk.siteLocation).trim().toLowerCase() === s.toLowerCase();
+  if (firmExact && siteExact) return 3;
+  if (firmExact) return 2;
+  if (siteExact) return 1;
+  return 0;
+};
+
+export const skillScopeBadge = (sk, firms = []) => {
+  const fid = isSkillFirmSpecific(sk) ? String(sk.firmId) : "";
+  const f = fid ? (firms || []).find((x) => x.id === fid) : null;
+  const firmLabel = fid ? (f?.shortCode || f?.companyName?.slice(0, 12) || fid) : "Shared";
+  const siteLabel = isSkillSiteSpecific(sk) ? String(sk.siteLocation).trim() : "All Sites";
+  return `${firmLabel} • ${siteLabel}`;
+};
+
+export const scopedPresetSkillId = (presetId, firmId = "", siteLocation = "") => {
+  const cleanFirm = firmId && firmId !== ALL_FIRMS_ID ? String(firmId).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") : "";
+  const cleanSite = siteLocation && siteLocation.toLowerCase() !== ALL_SITES.toLowerCase()
+    ? String(siteLocation).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") : "";
+  return [cleanFirm, cleanSite, presetId].filter(Boolean).join("_");
+};
+
+export const findSkillLevel = (skillLevels, query, firmId = "", siteLocation = "") => {
   const q = normSkillKey(query);
   if (!q || !Array.isArray(skillLevels)) return null;
-  return skillLevels.find((s) => normSkillKey(s.id) === q || normSkillKey(s.name) === q || (s.shortCode && normSkillKey(s.shortCode) === q)) || null;
+  const candidates = skillLevels
+    .filter((s) => normSkillKey(s.id) === q || normSkillKey(s.name) === q || (s.shortCode && normSkillKey(s.shortCode) === q))
+    .map((s) => ({ s, rank: skillScopeRank(s, firmId, siteLocation) }))
+    .filter((x) => x.rank >= 0)
+    .sort((a, b) => b.rank - a.rank);
+  return candidates.length ? candidates[0].s : null;
+};
+
+export const lastDayOfMonthIso = (year, month1Based) => {
+  const d = new Date(year, month1Based, 0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
 export const CHANGELOG = [
+  {
+    versionName: "3.6", versionCode: 24, date: "25 Dec 2026",
+    changes: [
+      "Firm & Site Scoped Skill Levels: Keep Skill Levels separate for each Firm and optional Site on both Android and Desktop, with Firm & Site dropdowns (+ Add New Site), scope badges, filtered pickers, and firm-scoped starter presets.",
+      "Salary Slip Paid Preservation & Filters: Regenerating salary slips on Desktop now preserves existing PAID status, payment mode, and payment date. Added All / Actual / Compliance filters and slip delete confirmation.",
+      "Restored Shortcuts & Bookmark Hub: Restored Statutory Challan shortcut in Android More → Billing & Compliance, and added a Desktop App, Bookmark & Launchers card inside Desktop Firms & Settings.",
+      "Smarter Excel / CSV Importers: Blank Employee Codes auto-generate sequentially per firm during import, unrecognized Skill Level names show clear warnings instead of creating empty updates or orphan labels, and OT hours use each firm's configured shift hours.",
+      "Reliability & Math Polish: Fixed Home & Site Command Actual-only slip totals, real month-end MH PTRC due dates, worker statutory toggles & exit fields in Desktop Edit modal, site-profit 'All Sites' guard, and error toasts across Desktop ops/admin forms."
+    ]
+  },
   {
     versionName: "3.5", versionCode: 23, date: "25 Dec 2026",
     changes: [

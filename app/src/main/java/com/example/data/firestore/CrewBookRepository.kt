@@ -18,6 +18,7 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.JobRequisition
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PaymentStatus
+import com.example.data.model.PayrollFormatters
 import com.example.data.model.PpeIssue
 import com.example.data.model.PpeStatus
 import com.example.data.model.RequisitionStatus
@@ -2177,6 +2178,17 @@ class CrewBookRepository(
                 attCol.get().await().documents.map { it.id }.toSet()
             } else emptySet()
 
+            // Load existing employees for sequential per-firm Employee Code generation when blank
+            val existingEmployeesForCodes = empCol.get().await().toObjects(Employee::class.java).toMutableList()
+            // Load firm hoursPerDay from deduction_configs (default 8.0)
+            val firmHoursPerDay = runCatching {
+                val cfgDocs = userRef.collection("deduction_configs").get().await()
+                val match = cfgDocs.documents.firstOrNull {
+                    it.getString("firmId") == targetFirm.id && (it.getDouble("hoursPerDay") ?: 0.0) > 0.0
+                } ?: cfgDocs.documents.firstOrNull { (it.getDouble("hoursPerDay") ?: 0.0) > 0.0 }
+                (match?.getDouble("hoursPerDay") ?: 8.0).coerceIn(1.0, 24.0)
+            }.getOrDefault(8.0)
+
             val ops = mutableListOf<(WriteBatch) -> Unit>()
             val safeFallbackOps = mutableListOf<(WriteBatch) -> Unit>()
             val pendingSkillAssign = mutableMapOf<String, String>()
@@ -2222,6 +2234,23 @@ class CrewBookRepository(
                         } else if (row.tabKind == ImportTabKind.EMPLOYEES) {
                             val newName = (payload["fullName"] as? String).orEmpty().ifBlank { row.displayName }
                             if (newName.isNotBlank()) {
+                                if ((payload["empCode"] as? String).orEmpty().isBlank()) {
+                                    val generatedCode = PayrollFormatters.generateNextEmpCodeForFirm(
+                                        allEmployees = existingEmployeesForCodes,
+                                        firmId = targetFirm.id,
+                                        firmShortCode = targetFirm.shortCode,
+                                        firmName = targetFirm.companyName
+                                    )
+                                    payload["empCode"] = generatedCode
+                                    existingEmployeesForCodes.add(
+                                        Employee(
+                                            id = "pending_$createdEmp",
+                                            firmId = targetFirm.id,
+                                            empCode = generatedCode,
+                                            fullName = newName
+                                        )
+                                    )
+                                }
                                 payload["userId"] = uid
                                 payload["firmId"] = targetFirm.id
                                 payload["firmName"] = targetFirm.companyName
@@ -2248,6 +2277,13 @@ class CrewBookRepository(
                         val docId = AttendanceEntry.docIdFor(targetMonthYear, emp.id)
                         val ref = attCol.document(docId)
                         val cleanEmpSite = DefaultSites.canonicalSiteName(emp.siteLocation)
+                        val otDaysVal = row.rawNumeric["otDays"]
+                        val explicitOtHours = row.rawNumeric["otHours"]
+                        val resolvedOtHours = when {
+                            explicitOtHours != null -> explicitOtHours.coerceAtLeast(0.0)
+                            otDaysVal != null -> (otDaysVal.coerceAtLeast(0.0) * firmHoursPerDay)
+                            else -> null
+                        }
                         if (existingAttIds.contains(docId)) {
                             val updates = mutableMapOf<String, Any>(
                                 "firmId" to emp.firmId,
@@ -2258,6 +2294,9 @@ class CrewBookRepository(
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                             row.rawNumeric.forEach { (k, v) -> updates[k] = v.coerceAtLeast(0.0) }
+                            if (explicitOtHours == null && resolvedOtHours != null) {
+                                updates["otHours"] = resolvedOtHours
+                            }
                             row.rawText["remarks"]?.takeIf { it.isNotBlank() }?.let { updates["remarks"] = it.take(250) }
                             val op: (WriteBatch) -> Unit = { b -> b.update(ref, updates) }
                             ops.add(op)
@@ -2275,8 +2314,8 @@ class CrewBookRepository(
                                 "monthYear" to targetMonthYear,
                                 "totalWorkingDays" to (row.rawNumeric["totalWorkingDays"] ?: 26.0),
                                 "presentDays" to (row.rawNumeric["presentDays"] ?: 0.0),
-                                "otDays" to (row.rawNumeric["otDays"] ?: 0.0),
-                                "otHours" to (row.rawNumeric["otHours"] ?: 0.0),
+                                "otDays" to (otDaysVal ?: 0.0),
+                                "otHours" to (resolvedOtHours ?: 0.0),
                                 "pieceUnits" to (row.rawNumeric["pieceUnits"] ?: 0.0),
                                 "pieceRate" to (row.rawNumeric["pieceRate"] ?: 0.0),
                                 "actualAdvance" to 0.0,
@@ -2301,6 +2340,7 @@ class CrewBookRepository(
                         if (amount <= 0.0) return@forEach
                         val advDate = row.rawText["entryDate"].orEmpty()
                             .ifBlank { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }
+                        val advMonth = if (Regex("^\\d{4}-\\d{2}").containsMatchIn(advDate)) advDate.take(7) else targetMonthYear
                         val advType = row.rawText["type"].orEmpty().ifBlank { AdvanceType.ADVANCE.name }
                         val payMode = row.rawText["paymentMode"].orEmpty().ifBlank { "Cash" }
                         val ref = advCol.document()
@@ -2310,7 +2350,7 @@ class CrewBookRepository(
                             "employeeName" to emp.fullName,
                             "firmId" to emp.firmId,
                             "siteLocation" to DefaultSites.canonicalSiteName(emp.siteLocation),
-                            "monthYear" to targetMonthYear,
+                            "monthYear" to advMonth,
                             "entryDate" to advDate,
                             "type" to advType,
                             "amount" to amount,
@@ -2382,6 +2422,10 @@ class CrewBookRepository(
                     add(
                         SkillLevel(
                             id = id,
+                            firmId = obj.optString("firmId", "").trim(),
+                            siteLocation = obj.optString("siteLocation", "").trim()
+                                .takeIf { it.isNotEmpty() && !it.equals(DefaultSites.ALL_SITES, true) }
+                                ?.let { DefaultSites.canonicalSiteName(it) }.orEmpty(),
                             name = name,
                             shortCode = obj.optString("shortCode", "").trim(),
                             actualDailyRate = obj.optDouble("actualDailyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
@@ -2410,12 +2454,14 @@ class CrewBookRepository(
 
     private fun serializeSkillRegistry(payload: SkillRegistryPayload): String {
         val root = JSONObject()
-        root.put("v", 1)
+        root.put("v", 2)
         val arr = JSONArray()
-        payload.skills.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.US) })).forEach { sk ->
+        payload.skills.sortedWith(compareBy({ it.firmId }, { it.siteLocation }, { it.sortOrder }, { it.name.lowercase(Locale.US) })).forEach { sk ->
             arr.put(
                 JSONObject().apply {
                     put("id", sk.id)
+                    put("firmId", sk.firmId.trim())
+                    put("siteLocation", sk.siteLocation.trim())
                     put("name", sk.name)
                     put("shortCode", sk.shortCode)
                     put("actualDailyRate", sk.actualDailyRate.coerceIn(0.0, 500_000.0))
@@ -2538,8 +2584,14 @@ class CrewBookRepository(
             } else {
                 skill.id.trim()
             }
+            val cleanFirmId = skill.firmId.trim().takeUnless { it == DefaultFirms.ALL_FIRMS_ID }.orEmpty()
+            val cleanSite = skill.siteLocation.trim()
+                .takeIf { it.isNotEmpty() && !it.equals(DefaultSites.ALL_SITES, true) }
+                ?.let { DefaultSites.canonicalSiteName(it) }.orEmpty()
             val normalizedSkill = skill.copy(
                 id = resolvedId,
+                firmId = cleanFirmId,
+                siteLocation = cleanSite,
                 name = cleanName,
                 shortCode = skill.shortCode.trim().uppercase(Locale.US).take(12),
                 actualDailyRate = skill.actualDailyRate.coerceIn(0.0, 500_000.0),
@@ -2549,45 +2601,34 @@ class CrewBookRepository(
                 sortOrder = skill.sortOrder.coerceIn(0, 10_000),
                 notes = skill.notes.trim().take(250)
             )
-            val col = db.collection("users").document(uid).collection("skill_levels")
-            val docRef = col.document(resolvedId)
-            docPath = docRef.path
-
-            val fields = mapOf(
-                "name" to normalizedSkill.name,
-                "shortCode" to normalizedSkill.shortCode,
-                "actualDailyRate" to normalizedSkill.actualDailyRate,
-                "actualOtHourlyRate" to normalizedSkill.actualOtHourlyRate,
-                "complianceDailyRate" to normalizedSkill.complianceDailyRate,
-                "complianceOtHourlyRate" to normalizedSkill.complianceOtHourlyRate,
-                "sortOrder" to normalizedSkill.sortOrder,
-                "notes" to normalizedSkill.notes,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            try {
-                if (isCreate) {
-                    val createMap = fields.toMutableMap().apply {
-                        put("userId", uid)
-                        put("createdAt", FieldValue.serverTimestamp())
-                    }
-                    docRef.set(createMap).await()
-                } else {
-                    val existing = docRef.get().await()
-                    if (existing.exists()) {
-                        docRef.update(fields).await()
+            // Always persist firm/site-scoped skills in cb_skill_registry so zero permission errors
+            // occur against live rules (which don't yet include firmId/siteLocation on skill_levels).
+            val currentRegistry = readSkillRegistry(uid)
+            val updatedList = currentRegistry.skills.filterNot { it.id == resolvedId } + normalizedSkill
+            writeSkillRegistry(uid, currentRegistry.copy(skills = updatedList))
+            // Best-effort mirror to native collection only for legacy unscoped skills
+            if (!normalizedSkill.isFirmSpecific && !normalizedSkill.isSiteSpecific) {
+                runCatching {
+                    val docRef = db.collection("users").document(uid).collection("skill_levels").document(resolvedId)
+                    val fields = mapOf(
+                        "name" to normalizedSkill.name,
+                        "shortCode" to normalizedSkill.shortCode,
+                        "actualDailyRate" to normalizedSkill.actualDailyRate,
+                        "actualOtHourlyRate" to normalizedSkill.actualOtHourlyRate,
+                        "complianceDailyRate" to normalizedSkill.complianceDailyRate,
+                        "complianceOtHourlyRate" to normalizedSkill.complianceOtHourlyRate,
+                        "sortOrder" to normalizedSkill.sortOrder,
+                        "notes" to normalizedSkill.notes,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (isCreate) {
+                        docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
                     } else {
-                        val createMap = fields.toMutableMap().apply {
-                            put("userId", uid)
-                            put("createdAt", FieldValue.serverTimestamp())
-                        }
-                        docRef.set(createMap).await()
+                        val existing = docRef.get().await()
+                        if (existing.exists()) docRef.update(fields).await()
+                        else docRef.set(fields + mapOf("userId" to uid, "createdAt" to FieldValue.serverTimestamp())).await()
                     }
                 }
-            } catch (writeErr: Exception) {
-                if (!isPermissionDenied(writeErr)) throw writeErr
-                val current = readSkillRegistry(uid)
-                val updatedList = current.skills.filterNot { it.id == resolvedId } + normalizedSkill
-                writeSkillRegistry(uid, current.copy(skills = updatedList))
             }
             Result.success(resolvedId)
         } catch (e: CancellationException) {
@@ -2628,48 +2669,34 @@ class CrewBookRepository(
         }
     }
 
-    suspend fun seedDefaultSkillLevels(userId: String): Result<Int> {
-        val path = "users/$userId/skill_levels"
+    suspend fun seedDefaultSkillLevels(
+        userId: String,
+        firmId: String = "",
+        siteLocation: String = ""
+    ): Result<Int> {
+        val path = "users/$userId/profile/$SKILL_REGISTRY_PROFILE_ID"
         return try {
             val uid = requireMatchingUid(userId)
-            val col = db.collection("users").document(uid).collection("skill_levels")
-            var added = 0
-            try {
-                val existing = col.get().await().documents.map { it.id }.toSet()
-                val batch = db.batch()
-                DefaultSkillLevels.starters.forEach { sk ->
-                    if (!existing.contains(sk.id)) {
-                        batch.set(
-                            col.document(sk.id),
-                            mapOf(
-                                "userId" to uid,
-                                "name" to sk.name,
-                                "shortCode" to sk.shortCode,
-                                "actualDailyRate" to sk.actualDailyRate,
-                                "actualOtHourlyRate" to sk.actualOtHourlyRate,
-                                "complianceDailyRate" to sk.complianceDailyRate,
-                                "complianceOtHourlyRate" to sk.complianceOtHourlyRate,
-                                "sortOrder" to sk.sortOrder,
-                                "notes" to sk.notes,
-                                "createdAt" to FieldValue.serverTimestamp(),
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        added++
-                    }
-                }
-                if (added > 0) batch.commit().await()
-            } catch (seedErr: Exception) {
-                if (!isPermissionDenied(seedErr)) throw seedErr
-                val current = readSkillRegistry(uid)
-                val existingIds = current.skills.map { it.id }.toSet()
-                val toAdd = DefaultSkillLevels.starters.filterNot { existingIds.contains(it.id) }
-                added = toAdd.size
-                if (added > 0) {
-                    writeSkillRegistry(uid, current.copy(skills = current.skills + toAdd))
-                }
+            val cleanFirmId = firmId.trim().takeUnless { it == DefaultFirms.ALL_FIRMS_ID }.orEmpty()
+            val cleanSite = siteLocation.trim()
+                .takeIf { it.isNotEmpty() && !it.equals(DefaultSites.ALL_SITES, true) }
+                ?.let { DefaultSites.canonicalSiteName(it) }.orEmpty()
+            val current = readSkillRegistry(uid)
+            val existingIds = current.skills.map { it.id }.toSet()
+            val existingNamesInScope = current.skills
+                .filter { it.firmId == cleanFirmId && it.siteLocation.equals(cleanSite, ignoreCase = true) }
+                .map { DefaultSkillLevels.normalizeKey(it.name) }
+                .toSet()
+            val toAdd = DefaultSkillLevels.starters.mapNotNull { preset ->
+                val scopedId = DefaultSkillLevels.scopedIdForPreset(preset.id, cleanFirmId, cleanSite)
+                val nameKey = DefaultSkillLevels.normalizeKey(preset.name)
+                if (existingIds.contains(scopedId) || existingNamesInScope.contains(nameKey)) null
+                else preset.copy(id = scopedId, firmId = cleanFirmId, siteLocation = cleanSite)
             }
-            Result.success(added)
+            if (toAdd.isNotEmpty()) {
+                writeSkillRegistry(uid, current.copy(skills = current.skills + toAdd))
+            }
+            Result.success(toAdd.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

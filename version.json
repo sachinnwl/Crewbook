@@ -1,14 +1,14 @@
 {
-  "versionCode": 23,
-  "versionName": "3.5",
+  "versionCode": 24,
+  "versionName": "3.6",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.5 (Build 23): Fixed Skill Levels permission error with transparent cloud sync & auto-overwrite rates, smart per-firm incremental Employee Codes, typo-proof Title Case Site dropdowns + automatic duplicate cleanup, hardcoded sachinnwl/Crewbook updater & desktop links, and hardened payroll math.",
+  "releaseNotes": "CrewBook v3.6 (Build 24): Firm & Site-scoped Skill Levels, Desktop Salary Slip Paid-status preservation & Actual/Compliance filters, smarter Excel/CSV imports (auto codes & unknown-skill warnings), restored Statutory Challan & Desktop Bookmark shortcuts, and full Desktop error-handling hardening.",
   "changes": [
-    "Skill Levels Fixed & Cloud Synced: Eliminated the Firestore permission-denied error when creating, editing, or assigning Skill Levels using a transparent cloud-sync fallback (hidden from firm lists). Editing any Skill Level rate now automatically overwrites Actual & Compliance rates for all mapped workers.",
-    "Smart Per-Firm Incremental Employee Codes: Adding a worker automatically continues each firm's existing numbering series (prefix, separator, and zero-padding across active & inactive workers) and updates live when switching firms.",
-    "Typo-Proof Site Dropdowns & Auto-Cleanup: Replaced free-text site inputs across Android and Desktop with canonical Title Case dropdowns (+ Add New Site), automatically merged duplicate spellings (EVEREST / Everest / everest -> Everest), and added a Clean Site Typos & Verify button in Firms & Settings.",
-    "Hardcoded Crewbook Repo & Desktop Links: Pinned sachinnwl/Crewbook (main) and https://sachinnwl.github.io/Crewbook/ across the in-app updater, PC Access Hub, bookmarks, and desktop launchers with a 1-tap Reset to Default option.",
-    "Permanent Rate Carry-Forward & Payroll Math Hardening: Guarded payroll calculations against NaN, Infinity, negative rates, and stale OT hours carryover, and added a Mandays & OT Days-only monthly banner across Salary Sheets."
+    "Firm & Site-Scoped Skill Levels: Skill Levels are now separate per Firm and support selecting a Firm and optional Site (or All Sites in Firm) when creating, editing, or loading starter presets across both Android and Desktop. Assigning and rate auto-overwrite apply strictly to matching Firm & Site workers.",
+    "Desktop Payroll & Slip Fixes: Regenerating Salary Slips now preserves existing PAID status, payment mode, and payment date; added All / Actual / Compliance filter chips and slip delete confirmation; Home & Site Command now count Actual slips only to avoid double-counting.",
+    "Importer Accuracy & Safety: All-in-One Excel/CSV imports now auto-generate sequential per-firm Employee Codes for blank rows, warn on unrecognized Skill Level names (instead of writing orphan labels), use each firm's hours-per-day for OT hours, and canonicalize site names.",
+    "Shortcuts & Form Parity: Restored Statutory Challans shortcut in Android More -> Billing & Compliance, added Desktop App Bookmark & Launchers card in Desktop Firms & Settings, and added Statutory Applicability flags plus Exit Date/Reason fields in the Desktop Edit Employee modal.",
+    "Compliance & Reliability Hardening: Fixed following-month and month-end statutory due dates (including MH PTRC) in Desktop Compliance Vault, guarded negative/All-Sites entries across billing & site P&L, and wrapped remaining Desktop save/delete actions in error handling."
   ],
   "publishedAt": "2026-12-25"
 }

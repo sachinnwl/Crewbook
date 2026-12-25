@@ -1438,7 +1438,11 @@ class CrewBookViewModel(
                     val shouldSync = isEdit || syncAssignedWorkers
                     if (shouldSync && (applyActualRates || applyComplianceRates)) {
                         val assignedIds = currentEmployees()
-                            .filter { it.skillLevelId == savedId }
+                            .filter { emp ->
+                                emp.skillLevelId == savedId &&
+                                    (!resolved.isFirmSpecific || emp.firmId == resolved.firmId) &&
+                                    (!resolved.isSiteSpecific || DefaultSites.canonicalSiteName(emp.siteLocation).equals(DefaultSites.canonicalSiteName(resolved.siteLocation), ignoreCase = true))
+                            }
                             .map { it.id }
                         if (assignedIds.isNotEmpty()) {
                             repository.assignSkillLevelBatch(
@@ -1475,14 +1479,19 @@ class CrewBookViewModel(
         }
     }
 
-    fun seedDefaultSkillLevels() {
+    fun seedDefaultSkillLevels(firmId: String = "", siteLocation: String = "") {
         viewModelScope.launch {
             _isSaving.value = true
-            val res = repository.seedDefaultSkillLevels(currentUserId)
+            val res = repository.seedDefaultSkillLevels(currentUserId, firmId, siteLocation)
             _isSaving.value = false
             res.fold(
                 onSuccess = { count ->
-                    val msg = if (count > 0) "Added $count starter skill tiers" else "Starter skill tiers already added"
+                    val scopeNote = when {
+                        firmId.isNotBlank() && siteLocation.isNotBlank() && !siteLocation.equals(DefaultSites.ALL_SITES, true) -> " for $siteLocation"
+                        firmId.isNotBlank() && firmId != DefaultFirms.ALL_FIRMS_ID -> " for selected firm"
+                        else -> ""
+                    }
+                    val msg = if (count > 0) "Added $count starter skill tiers$scopeNote" else "Starter skill tiers already added$scopeNote"
                     _events.emit(CrewBookEvent.ShowMessage(msg))
                 },
                 onFailure = { err -> _events.emit(CrewBookEvent.ShowError(err.message ?: "Could not load presets")) }

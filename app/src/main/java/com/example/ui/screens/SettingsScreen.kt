@@ -92,6 +92,7 @@ fun SettingsScreen(
     onOpenHrLetters: () -> Unit = {},
     onOpenRaBills: () -> Unit = {},
     onOpenClraRegisters: () -> Unit = {},
+    onOpenChallan: () -> Unit = {},
     onOpenComplianceVault: () -> Unit = {},
     onOpenBonusGratuity: () -> Unit = {},
     onOpenSiteIncidents: () -> Unit = {},
@@ -410,6 +411,15 @@ fun SettingsScreen(
                         badgeText = null,
                         testTag = "settings_clra_registers_row",
                         onClick = onOpenClraRegisters
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.AccountBalance,
+                        title = "Statutory Challans (PF / ESIC / PT)",
+                        subtitle = "Monthly PF, ESIC, PTRC & MLWF challan summary",
+                        badgeText = null,
+                        testTag = "settings_challan_row",
+                        onClick = onOpenChallan
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     ManagerToolRow(

@@ -735,7 +735,11 @@ fun EmployeeFormScreen(
 
             // Separate Actual vs Compliance Daily Rates
             FormCard("Skill Level & Daily Wage Rates") {
-                if (skillLevels.isNotEmpty()) {
+                val scopedSkills = remember(skillLevels, selectedFirmId, siteLocation) {
+                    skillLevels.filter { it.matchesFirmAndSite(selectedFirmId, siteLocation) }
+                        .sortedByDescending { it.scopeRank(selectedFirmId, siteLocation) }
+                }
+                if (scopedSkills.isNotEmpty()) {
                     Text(
                         text = "Skill Level (tap to auto-fill rates)",
                         style = MaterialTheme.typography.labelMedium,
@@ -745,8 +749,9 @@ fun EmployeeFormScreen(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        skillLevels.forEach { sk ->
+                        scopedSkills.forEach { sk ->
                             val isSelected = selectedSkillLevelId == sk.id
+                            val siteSuffix = if (sk.isSiteSpecific) " (${DefaultSites.canonicalSiteName(sk.siteLocation)})" else ""
                             FilterChip(
                                 selected = isSelected,
                                 onClick = {
@@ -757,7 +762,7 @@ fun EmployeeFormScreen(
                                     if (sk.complianceDailyRate > 0.0) complianceDailyRate = PayrollFormatters.formatNumber(sk.complianceDailyRate)
                                     if (sk.complianceOtHourlyRate > 0.0) complianceOtHourlyRate = PayrollFormatters.formatNumber(sk.complianceOtHourlyRate)
                                 },
-                                label = { Text(sk.name, maxLines = 1) },
+                                label = { Text("${sk.name}$siteSuffix", maxLines = 1) },
                                 modifier = Modifier.testTag("form_skill_chip_${sk.id}")
                             )
                         }

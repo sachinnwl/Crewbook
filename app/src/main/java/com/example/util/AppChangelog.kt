@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.6",
+            versionCode = 24,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Firm & Site-Scoped Skill Levels: Skill Levels are now separate per Firm and support selecting a Firm and optional Site (or All Sites in Firm) when creating, editing, or loading starter presets across both Android and Desktop. Assigning and rate auto-overwrite apply strictly to matching Firm & Site workers.",
+                "Desktop Payroll & Slip Fixes: Regenerating Salary Slips now preserves existing PAID status, payment mode, and payment date; added All / Actual / Compliance filter chips and slip delete confirmation; Home & Site Command now count Actual slips only to avoid double-counting.",
+                "Importer Accuracy & Safety: All-in-One Excel/CSV imports now auto-generate sequential per-firm Employee Codes for blank rows, warn on unrecognized Skill Level names (instead of writing orphan labels), use each firm's hours-per-day for OT hours, and canonicalize site names.",
+                "Shortcuts & Form Parity: Restored Statutory Challans shortcut in Android More → Billing & Compliance, added Desktop App Bookmark & Launchers card in Desktop Firms & Settings, and added Statutory Applicability flags plus Exit Date/Reason fields in the Desktop Edit Employee modal.",
+                "Compliance & Reliability Hardening: Fixed following-month and month-end statutory due dates (including MH PTRC) in Desktop Compliance Vault, guarded negative/All-Sites entries across billing & site P&L, and wrapped remaining Desktop save/delete actions in error handling."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.5",
             versionCode = 23,
             date = "25 Dec 2026",

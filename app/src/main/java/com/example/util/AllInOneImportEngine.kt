@@ -527,7 +527,8 @@ object AllInOneImportEngine {
                     addTextDiff("department", "Dept", pick(row, "department", "dept"), matched?.department.orEmpty())
                     val siteVal = pick(row, "sitecompany", "sitelocation", "site")
                         .ifBlank { if (matched == null && isSpecificSite) targetSite else "" }
-                    addTextDiff("siteLocation", "Site", siteVal, matched?.siteLocation.orEmpty())
+                        .let { if (it.isNotBlank()) DefaultSites.canonicalSiteName(it) else "" }
+                    addTextDiff("siteLocation", "Site", siteVal, matched?.siteLocation?.takeIf { it.isNotBlank() }?.let { DefaultSites.canonicalSiteName(it) }.orEmpty())
                     val statusRaw = pick(row, "employmentstatus", "status")
                     if (statusRaw.isNotEmpty()) {
                         val normStatus = EmploymentStatus.fromRaw(statusRaw.uppercase(Locale.US)).name
@@ -554,14 +555,19 @@ object AllInOneImportEngine {
                     addBoolDiff("mlwfApplicable", "MLWF", pick(row, "mlwfapplicable", "mlwf"), matched?.mlwfApplicable ?: true)
                 }
 
+                var skillWarning: String? = null
                 if (kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.ACTUAL_RATES || kind == ImportTabKind.COMPLIANCE_RATES) {
                     val skillRaw = pick(row, "skilllevel", "skill", "skilltier", "category", "grade")
+                    val rowSiteForSkill = pick(row, "sitecompany", "sitelocation", "site")
+                        .ifBlank { matched?.siteLocation.orEmpty() }
+                        .ifBlank { if (isSpecificSite) targetSite else "" }
                     val matchedSkill = skillRaw.takeIf { it.isNotEmpty() }?.let { rawSk ->
-                        val key = DefaultSkillLevels.normalizeKey(rawSk)
-                        skillLevels.firstOrNull {
-                            DefaultSkillLevels.normalizeKey(it.name) == key ||
-                                (it.shortCode.isNotBlank() && DefaultSkillLevels.normalizeKey(it.shortCode) == key)
-                        }
+                        DefaultSkillLevels.resolveMatch(
+                            skills = skillLevels,
+                            rawQuery = rawSk,
+                            targetFirmId = targetFirm.id,
+                            targetSite = rowSiteForSkill
+                        )
                     }
                     if (matchedSkill != null) {
                         if (matched == null || matched.skillLevelId != matchedSkill.id || matched.skillLevelName != matchedSkill.name) {
@@ -570,7 +576,7 @@ object AllInOneImportEngine {
                             texts["skillLevelName"] = matchedSkill.name
                         }
                     } else if (skillRaw.isNotEmpty()) {
-                        diffs["skillLevelName"] = "Skill (unrecognized): $skillRaw"
+                        skillWarning = "⚠ Unknown skill \"$skillRaw\" ignored for ${targetFirm.shortCode.ifBlank { targetFirm.companyName }}"
                     }
 
                     val includeActual = kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.ACTUAL_RATES
@@ -628,7 +634,7 @@ object AllInOneImportEngine {
                     diffs.isEmpty() -> ImportRowStatus.SKIP
                     else -> ImportRowStatus.UPDATE
                 }
-                val note = when {
+                val baseNote = when {
                     matched == null && status == ImportRowStatus.NEW -> "Will create new worker under ${targetFirm.shortCode.ifBlank { targetFirm.companyName }}"
                     matched == null -> "Worker not found — add via Employee Details tab first"
                     crossFirm -> "Currently in ${matched.firmName.ifBlank { matched.firmId }}"
@@ -636,6 +642,11 @@ object AllInOneImportEngine {
                     diffs.isEmpty() -> "No changed filled values"
                     else -> "${diffs.size} filled field(s) to update"
                 }
+                val note = if (skillWarning != null) "$baseNote • $skillWarning" else baseNote
+                val summaryText = listOfNotNull(
+                    diffs.values.take(4).joinToString(" • ").takeIf { it.isNotBlank() },
+                    skillWarning
+                ).joinToString(" • ")
                 return ImportPreviewRow(
                     id = id,
                     tabKind = kind,
@@ -646,7 +657,7 @@ object AllInOneImportEngine {
                     status = status,
                     note = note,
                     fieldDiffs = diffs,
-                    changesSummary = diffs.values.take(4).joinToString(" • "),
+                    changesSummary = summaryText,
                     rawNumeric = nums,
                     rawText = texts,
                     selected = status == ImportRowStatus.NEW || status == ImportRowStatus.UPDATE

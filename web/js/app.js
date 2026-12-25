@@ -57,6 +57,11 @@ const parseSkillRegistry = (rawJson) => {
     const skills = Array.isArray(parsed?.skills)
       ? parsed.skills.filter((s) => s && s.id && s.name).map((s) => ({
           id: String(s.id),
+          firmId: String(s.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(s.firmId || "").trim(),
+          siteLocation: (() => {
+            const raw = String(s.siteLocation || "").trim();
+            return raw && raw.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(raw) : "";
+          })(),
           name: String(s.name),
           shortCode: String(s.shortCode || ""),
           actualDailyRate: Number(s.actualDailyRate) || 0,
@@ -100,7 +105,7 @@ const writeSkillRegistry = async (nextPayload) => {
   if (!user) throw new Error("Not signed in");
   const isExisting = state.profile.some((p) => p.id === SKILL_REGISTRY_ID);
   const json = JSON.stringify({
-    v: 1,
+    v: 2,
     skills: nextPayload.skills || [],
     assignments: nextPayload.assignments || {}
   });
@@ -298,16 +303,19 @@ const saveDoc = async (col, id, data) => {
     ? normalizeFirmId(id, normalized?.companyName)
     : id;
   if (col === "skill_levels") {
-    const skillObj = { id: targetId, ...normalized };
-    const isExisting = rawSkillLevelsCache.some((d) => d.id === targetId);
-    try {
-      return await upsertDoc(user.uid, col, targetId, normalized, isExisting);
-    } catch (err) {
-      if (!isPermissionDenied(err)) throw err;
-      const nextSkills = [...skillRegistryCache.skills.filter((s) => s.id !== targetId), skillObj];
-      await writeSkillRegistry({ skills: nextSkills, assignments: skillRegistryCache.assignments });
-      return targetId;
+    const cleanFirm = String(normalized.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(normalized.firmId || "").trim();
+    const rawSite = String(normalized.siteLocation || "").trim();
+    const cleanSite = rawSite && rawSite.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(rawSite) : "";
+    const skillObj = { id: targetId, ...normalized, firmId: cleanFirm, siteLocation: cleanSite };
+    // Persist firm/site-scoped skills cleanly in cb_skill_registry so zero permission errors occur
+    const nextSkills = [...skillRegistryCache.skills.filter((s) => s.id !== targetId), skillObj];
+    await writeSkillRegistry({ skills: nextSkills, assignments: skillRegistryCache.assignments });
+    if (!cleanFirm && !cleanSite) {
+      const { firmId: _f, siteLocation: _s, ...legacyData } = skillObj;
+      const isExisting = rawSkillLevelsCache.some((d) => d.id === targetId);
+      await upsertDoc(user.uid, col, targetId, legacyData, isExisting).catch(() => {});
     }
+    return targetId;
   }
   if (col === "employees") {
     const isExisting = rawEmployeesCache.some((d) => d.id === targetId);
@@ -354,16 +362,15 @@ const deleteDoc = async (col, id) => {
 const batchSave = async (col, items) => {
   if (!user) throw new Error("Not signed in");
   if (col === "skill_levels") {
-    const existingSet = new Set(rawSkillLevelsCache.map((d) => d.id));
-    try {
-      return await batchUpsertDocs(user.uid, col, items, existingSet);
-    } catch (err) {
-      if (!isPermissionDenied(err)) throw err;
-      const map = new Map(skillRegistryCache.skills.map((s) => [s.id, s]));
-      for (const it of items) map.set(it.id, { id: it.id, ...it.data });
-      await writeSkillRegistry({ skills: [...map.values()], assignments: skillRegistryCache.assignments });
-      return;
+    const map = new Map(skillRegistryCache.skills.map((s) => [s.id, s]));
+    for (const it of items) {
+      const cleanFirm = String(it.data?.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(it.data?.firmId || "").trim();
+      const rawSite = String(it.data?.siteLocation || "").trim();
+      const cleanSite = rawSite && rawSite.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(rawSite) : "";
+      map.set(it.id, { id: it.id, ...it.data, firmId: cleanFirm, siteLocation: cleanSite });
     }
+    await writeSkillRegistry({ skills: [...map.values()], assignments: skillRegistryCache.assignments });
+    return;
   }
   const existingSet = new Set((col === "employees" ? rawEmployeesCache : state[col]).map((d) => d.id));
   const normalized = items.map((it) => ({
@@ -457,6 +464,21 @@ async function cleanSiteTyposAndVerifyFirms(manual = false) {
       const existingSet = new Set(state.worker_transfers.map((x) => x.id));
       await batchUpsertDocs(user.uid, "worker_transfers", trUpdates, existingSet);
       fixed += trUpdates.length;
+    }
+    // 4. Normalize siteLocation inside cb_skill_registry
+    let skillFixed = 0;
+    const nextRegSkills = skillRegistryCache.skills.map((sk) => {
+      if (!sk.siteLocation) return sk;
+      const canon = canonicalSiteName(sk.siteLocation);
+      if (canon && canon !== sk.siteLocation) {
+        skillFixed++;
+        return { ...sk, siteLocation: canon };
+      }
+      return sk;
+    });
+    if (skillFixed > 0) {
+      await writeSkillRegistry({ skills: nextRegSkills, assignments: skillRegistryCache.assignments });
+      fixed += skillFixed;
     }
     if (manual || fixed > 0) {
       toast(fixed > 0 ? `Cleaned ${fixed} site typo(s) & verified firms!` : "All sites & firms are already clean & verified.", "ok");
@@ -558,6 +580,7 @@ const ctx = {
   deleteDoc,
   batchSave,
   cleanSiteTypos: cleanSiteTyposAndVerifyFirms,
+  openInstallBookmark: () => openInstallBookmarkModal(),
   openModal,
   closeModal,
   openAffectedWorkers,

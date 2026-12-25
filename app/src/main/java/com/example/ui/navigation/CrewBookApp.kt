@@ -944,6 +944,7 @@ fun CrewBookApp(
                             onOpenHrLetters = { navController.navigate(Routes.hrLetters()) },
                             onOpenRaBills = { navController.navigate(Routes.RA_BILLS) },
                             onOpenClraRegisters = { navController.navigate(Routes.CLRA_REGISTERS) },
+                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
                             onOpenComplianceVault = { navController.navigate(Routes.COMPLIANCE_VAULT) },
                             onOpenBonusGratuity = { navController.navigate(Routes.BONUS_GRATUITY) },
                             onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
@@ -1120,7 +1121,15 @@ fun CrewBookApp(
                             existingEmployees = employeesList,
                             skillLevels = skillLevels,
                             prefillCandidate = candidateForHire,
-                            suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
+                            suggestedEmpCode = remember(employeesList, defaultFirmIdForCreate, firms) {
+                                val f = firms.firstOrNull { it.id == defaultFirmIdForCreate }
+                                PayrollFormatters.generateNextEmpCodeForFirm(
+                                    allEmployees = employeesList,
+                                    firmId = defaultFirmIdForCreate,
+                                    firmShortCode = f?.shortCode.orEmpty(),
+                                    firmName = f?.companyName.orEmpty()
+                                )
+                            },
                             isSaving = isSaving,
                             onAddSiteToFirm = viewModel::addSiteToFirm,
                             onBack = {
@@ -1180,9 +1189,19 @@ fun CrewBookApp(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = employee,
+                            existingEmployees = employeesList,
                             existingDocs = empDocs,
                             skillLevels = skillLevels,
-                            suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
+                            suggestedEmpCode = remember(employeesList, employee?.firmId, defaultFirmIdForCreate, firms) {
+                                val targetFid = employee?.firmId?.takeIf { it.isNotBlank() } ?: defaultFirmIdForCreate
+                                val f = firms.firstOrNull { it.id == targetFid }
+                                PayrollFormatters.generateNextEmpCodeForFirm(
+                                    allEmployees = employeesList,
+                                    firmId = targetFid,
+                                    firmShortCode = f?.shortCode.orEmpty(),
+                                    firmName = f?.companyName.orEmpty()
+                                )
+                            },
                             isSaving = isSaving,
                             onAddSiteToFirm = viewModel::addSiteToFirm,
                             onBack = { navController.popBackStack() },
@@ -1692,6 +1711,9 @@ fun CrewBookApp(
                         SkillLevelsScreen(
                             skillLevels = skillLevels,
                             employees = employeesList,
+                            firms = firms,
+                            initialFirmId = selectedFirmId,
+                            initialSite = selectedSite,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onSaveSkill = { skill, syncAssigned, applyActual, applyCompliance, onDone ->
@@ -1704,9 +1726,16 @@ fun CrewBookApp(
                                 )
                             },
                             onDeleteSkill = viewModel::deleteSkillLevel,
-                            onSeedDefaults = viewModel::seedDefaultSkillLevels,
+                            onSeedDefaults = { firmId, siteLocation ->
+                                viewModel.seedDefaultSkillLevels(firmId, siteLocation)
+                            },
                             onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
                                 viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, onDone)
+                            },
+                            onAddSiteToFirm = { firmId, siteName ->
+                                firms.firstOrNull { it.id == firmId }?.let { firm ->
+                                    viewModel.addSiteToFirm(firm, siteName)
+                                }
                             }
                         )
                     }

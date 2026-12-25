@@ -1,6 +1,7 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate,
-  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, canonicalSiteName, sitesForFirm, allSitesList,
+  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, skillMatchesScope, isSkillFirmSpecific, isSkillSiteSpecific,
+  skillScopeBadge, scopedPresetSkillId, canonicalSiteName, sitesForFirm, allSitesList,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
@@ -124,14 +125,18 @@ export function renderAdvances(el, ctx) {
         const emp = workers.find((w) => w.id === fd.get("employeeId"));
         if (!emp) return;
         const dt = fd.get("entryDate") || todayIso();
-        await ctx.saveDoc("advances", `adv_${Date.now()}`, {
-          employeeId: emp.id, employeeName: emp.fullName, firmId: emp.firmId,
-          siteLocation: emp.siteLocation || "", monthYear: dt.slice(0, 7),
-          entryDate: dt, type: fd.get("type"), amount: num(fd.get("amount")),
-          paymentMode: fd.get("paymentMode"), sourceSlipId: "", note: String(fd.get("note") || "").trim()
-        });
-        ctx.closeModal();
-        ctx.toast("Advance saved & synced!", "ok");
+        try {
+          await ctx.saveDoc("advances", `adv_${Date.now()}`, {
+            employeeId: emp.id, employeeName: emp.fullName, firmId: emp.firmId,
+            siteLocation: emp.siteLocation || "", monthYear: dt.slice(0, 7),
+            entryDate: dt, type: fd.get("type"), amount: num(fd.get("amount")),
+            paymentMode: fd.get("paymentMode"), sourceSlipId: "", note: String(fd.get("note") || "").trim()
+          });
+          ctx.closeModal();
+          ctx.toast("Advance saved & synced!", "ok");
+        } catch (err) {
+          ctx.toast(`Save failed: ${err.message}`, "err");
+        }
       };
     };
     el.querySelector("#adv-bulk").onclick = () => {
@@ -234,11 +239,29 @@ export function renderBankPayout(el, ctx) {
 }
 
 export function renderSkillLevels(el, ctx) {
-  const getSkills = () => [...(ctx.state.skill_levels || [])]
+  const firms = ctx.firms();
+  let filterFirmId = ctx.firmId || ALL_FIRMS_ID;
+  let filterSite = ctx.site || ALL_SITES;
+
+  const getAllSkills = () => [...(ctx.state.skill_levels || [])]
     .sort((a, b) => (num(a.sortOrder) - num(b.sortOrder)) || String(a.name || "").localeCompare(String(b.name || "")));
+
+  const getVisibleSkills = () => getAllSkills().filter((s) => skillMatchesScope(s, filterFirmId, filterSite));
+
+  const buildSiteOptionsForSkill = (fid, selected) => {
+    const fObj = firms.find((f) => f.id === fid);
+    const base = fObj ? sitesForFirm(fObj, ctx.state.employees) : allSitesList(firms, ctx.state.employees);
+    const canonSel = selected ? canonicalSiteName(selected) : "";
+    const list = [...new Set([...base.map(canonicalSiteName).filter(Boolean), ...(canonSel ? [canonSel] : [])])].sort((a, b) => a.localeCompare(b));
+    return `<option value="">All Sites in Firm</option>` +
+      list.map((s) => `<option value="${esc(s)}" ${canonSel && s.toLowerCase() === canonSel.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("") +
+      `<option value="__ADD_NEW__">+ Add New Site…</option>`;
+  };
 
   const openSkillFormModal = (existing = null) => {
     const isEdit = !!existing;
+    const defaultFid = existing ? (existing.firmId || "") : (filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || ""));
+    const defaultSite = existing ? (existing.siteLocation || "") : (filterSite !== ALL_SITES ? canonicalSiteName(filterSite) : "");
     const sk = existing || { name: "", shortCode: "", actualDailyRate: "", actualOtHourlyRate: "", complianceDailyRate: "", complianceOtHourlyRate: "", notes: "" };
     const assignedCount = isEdit ? ctx.state.employees.filter((e) => e.skillLevelId === existing.id).length : 0;
 
@@ -250,6 +273,19 @@ export function renderSkillLevels(el, ctx) {
       <form id="sk-form" class="form-grid">
         <div class="field"><label>Skill Level Name *</label><input name="name" class="input" required value="${esc(sk.name || "")}" placeholder="e.g. Skilled, Welder, Helper" /></div>
         <div class="field"><label>Short Code</label><input name="shortCode" class="input mono" value="${esc(sk.shortCode || "")}" placeholder="e.g. SK, HSK, USK" maxlength="8" /></div>
+        <div class="field">
+          <label>Firm *</label>
+          <select name="firmId" id="sk-firm-select">
+            ${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defaultFid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}
+            <option value="" ${!defaultFid ? "selected" : ""}>All Firms (Legacy Shared)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>Site (Optional)</label>
+          <select name="siteLocation" id="sk-site-select">
+            ${buildSiteOptionsForSkill(defaultFid, defaultSite)}
+          </select>
+        </div>
         <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualDailyRate !== "" ? num(sk.actualDailyRate) : ""}" /></div>
         <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualOtHourlyRate !== "" ? num(sk.actualOtHourlyRate) : ""}" /></div>
         <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceDailyRate !== "" ? num(sk.complianceDailyRate) : ""}" /></div>
@@ -257,7 +293,7 @@ export function renderSkillLevels(el, ctx) {
         <div class="field full"><label>Notes</label><input name="notes" class="input" value="${esc(sk.notes || "")}" placeholder="Optional trades included (e.g. Fitter, Electrician)" /></div>
         ${isEdit && assignedCount > 0 ? `
           <div class="field full" style="padding:10px 12px;border-radius:10px;background:var(--surface-2, rgba(37,99,235,0.08));border:1px solid var(--border)">
-            <div class="small"><strong>Auto-Sync Rates:</strong> Saving will automatically overwrite Actual &amp; Compliance rates for all <strong>${assignedCount}</strong> assigned worker(s).</div>
+            <div class="small"><strong>Auto-Sync Rates:</strong> Saving will automatically overwrite Actual &amp; Compliance rates for matching assigned workers.</div>
           </div>` : ""}
         <div class="field full row" style="justify-content:flex-end">
           <button type="button" class="btn" data-close>Cancel</button>
@@ -267,6 +303,43 @@ export function renderSkillLevels(el, ctx) {
     `);
 
     const form = document.querySelector("#sk-form");
+    const firmSel = document.querySelector("#sk-firm-select");
+    const siteSel = document.querySelector("#sk-site-select");
+    let lastSite = defaultSite;
+
+    if (firmSel && siteSel) {
+      firmSel.onchange = () => {
+        siteSel.innerHTML = buildSiteOptionsForSkill(firmSel.value, "");
+        lastSite = "";
+      };
+      siteSel.onchange = async () => {
+        if (siteSel.value !== "__ADD_NEW__") {
+          lastSite = siteSel.value;
+          return;
+        }
+        const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+        const clean = canonicalSiteName(raw || "");
+        if (!clean) { siteSel.value = lastSite; return; }
+        const fObj = firms.find((f) => f.id === firmSel.value);
+        if (fObj) {
+          const existingSites = sitesForFirm(fObj, ctx.state.employees);
+          if (!existingSites.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+            const nextCsv = [...new Set([...String(fObj.sitesCsv || "").split(",").map(canonicalSiteName).filter(Boolean), clean])].sort((a, b) => a.localeCompare(b)).join(", ");
+            try {
+              await ctx.saveDoc("profile", fObj.id, { ...fObj, sitesCsv: nextCsv });
+              fObj.sitesCsv = nextCsv;
+              ctx.toast(`Added site "${clean}" to ${firmShort(fObj)}`, "ok");
+            } catch (err) {
+              ctx.toast(`Could not save site: ${err.message}`, "err");
+            }
+          }
+        }
+        siteSel.innerHTML = buildSiteOptionsForSkill(firmSel.value, clean);
+        siteSel.value = clean;
+        lastSite = clean;
+      };
+    }
+
     form.onsubmit = async (ev) => {
       ev.preventDefault();
       const btn = form.querySelector('button[type="submit"]');
@@ -275,21 +348,31 @@ export function renderSkillLevels(el, ctx) {
         const fd = new FormData(form);
         const name = String(fd.get("name") || "").trim();
         if (!name) return;
-        const id = existing?.id || (normSkillKey(name) || `skill_${Date.now()}`);
+        const chosenFirm = String(fd.get("firmId") || "").trim();
+        const rawSiteVal = String(fd.get("siteLocation") || "").trim();
+        const chosenSite = rawSiteVal && rawSiteVal !== "__ADD_NEW__" ? canonicalSiteName(rawSiteVal) : "";
+        const slugParts = [chosenFirm, chosenSite, normSkillKey(name)].filter(Boolean).map((p) => String(p).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
+        const id = existing?.id || (slugParts.join("_") || `skill_${Date.now()}`);
         const payload = {
+          firmId: chosenFirm,
+          siteLocation: chosenSite,
           name,
           shortCode: String(fd.get("shortCode") || "").trim().toUpperCase(),
           actualDailyRate: Math.max(0, num(fd.get("actualDailyRate"))),
           actualOtHourlyRate: Math.max(0, num(fd.get("actualOtHourlyRate"))),
           complianceDailyRate: Math.max(0, num(fd.get("complianceDailyRate"))),
           complianceOtHourlyRate: Math.max(0, num(fd.get("complianceOtHourlyRate"))),
-          sortOrder: existing?.sortOrder || (getSkills().length + 1),
+          sortOrder: existing?.sortOrder || (getAllSkills().length + 1),
           notes: String(fd.get("notes") || "").trim()
         };
         await ctx.saveDoc("skill_levels", id, payload);
         let syncedCount = 0;
         if (isEdit) {
-          const assigned = ctx.state.employees.filter((e) => e.skillLevelId === id);
+          const assigned = ctx.state.employees.filter((e) =>
+            e.skillLevelId === id &&
+            (!chosenFirm || e.firmId === chosenFirm) &&
+            (!chosenSite || canonicalSiteName(e.siteLocation).toLowerCase() === chosenSite.toLowerCase())
+          );
           if (assigned.length) {
             await ctx.batchSave("employees", assigned.map((e) => {
               const data = { skillLevelId: id, skillLevelName: name };
@@ -318,8 +401,11 @@ export function renderSkillLevels(el, ctx) {
   };
 
   const openAssignCrewModal = (sk) => {
-    const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && inScope(ctx, e))
-      .sort((a, b) => String(a.fullName || "").localeCompare(String(b.fullName || "")));
+    const activeCrew = ctx.state.employees.filter((e) =>
+      e.employmentStatus !== "INACTIVE" &&
+      (!isSkillFirmSpecific(sk) || e.firmId === sk.firmId) &&
+      (!isSkillSiteSpecific(sk) || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(sk.siteLocation).toLowerCase())
+    ).sort((a, b) => String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const chosen = new Set(activeCrew.filter((e) => e.skillLevelId === sk.id).map((e) => e.id));
     let q = "";
 
@@ -335,7 +421,7 @@ export function renderSkillLevels(el, ctx) {
             <div class="small muted">${esc(e.siteLocation || "—")}${e.skillLevelName ? ` • Currently: ${esc(e.skillLevelName)}` : ""}</div>
           </div>
           <span class="mono small">₹${fmtNum(e.actualDailyRate)} / ₹${fmtNum(e.complianceDailyRate)}</span>
-        </label>`).join("") || `<div class="muted small" style="padding:18px;text-align:center">No matching workers</div>`;
+        </label>`).join("") || `<div class="muted small" style="padding:18px;text-align:center">No matching workers in ${esc(skillScopeBadge(sk, firms))}</div>`;
       box.querySelectorAll("[data-sa-id]").forEach((chk) => {
         chk.onchange = () => {
           if (chk.checked) chosen.add(chk.dataset.saId);
@@ -350,7 +436,7 @@ export function renderSkillLevels(el, ctx) {
       <div class="row-between" style="margin-bottom:10px">
         <div>
           <h3 style="margin:0">Assign Crew to "${esc(sk.name)}"</h3>
-          <div class="small muted">Actual ₹${fmtNum(sk.actualDailyRate)}/d (OT ₹${fmtNum(sk.actualOtHourlyRate)}/h) • Comp ₹${fmtNum(sk.complianceDailyRate)}/d (OT ₹${fmtNum(sk.complianceOtHourlyRate)}/h)</div>
+          <div class="small muted">${esc(skillScopeBadge(sk, firms))} • Actual ₹${fmtNum(sk.actualDailyRate)}/d • Comp ₹${fmtNum(sk.complianceDailyRate)}/d</div>
         </div>
         <button type="button" class="btn btn-sm" data-close>Close</button>
       </div>
@@ -398,25 +484,41 @@ export function renderSkillLevels(el, ctx) {
   };
 
   const draw = () => {
-    const skills = getSkills();
+    const skills = getVisibleSkills();
+    const filterSites = filterFirmId === ALL_FIRMS_ID
+      ? allSitesList(firms, ctx.state.employees)
+      : sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
     const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
-    const assignedTotal = activeCrew.filter((e) => e.skillLevelId || e.skillLevelName).length;
-    const unassignedTotal = Math.max(0, activeCrew.length - assignedTotal);
+    const scopedCrew = activeCrew.filter((e) =>
+      (filterFirmId === ALL_FIRMS_ID || e.firmId === filterFirmId) &&
+      (filterSite === ALL_SITES || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(filterSite).toLowerCase())
+    );
+    const assignedTotal = scopedCrew.filter((e) => e.skillLevelId || e.skillLevelName).length;
+    const unassignedTotal = Math.max(0, scopedCrew.length - assignedTotal);
+    const seedFirm = filterFirmId === ALL_FIRMS_ID ? "" : filterFirmId;
+    const seedSite = filterSite === ALL_SITES ? "" : canonicalSiteName(filterSite);
 
     el.innerHTML = `
       <div class="card">
-        <div class="row-between">
+        <div class="row-between" style="flex-wrap:wrap;gap:10px">
           <div>
-            <h3 class="card-title">Worker Skill Levels &amp; Rate Cards</h3>
-            <div class="small muted">Define standard Actual &amp; Compliance daily/OT rates per skill tier. Pick a skill during registration or bulk-assign to multiple workers from Crew.</div>
+            <h3 class="card-title">Skill Levels &amp; Rate Cards (Per Firm &amp; Site)</h3>
+            <div class="small muted">Keep separate skill rate cards for each Firm and optional Site. Pick a skill during registration or bulk-assign to Crew.</div>
           </div>
           <div class="row">
-            <button type="button" class="btn btn-sm" id="sk-seed">Load Starter Presets</button>
+            <button type="button" class="btn btn-sm" id="sk-seed">Load Starter Presets${seedFirm ? ` (${esc(firmShort(firms.find((f) => f.id === seedFirm)))})` : ""}</button>
             <button type="button" class="btn btn-primary btn-sm" id="sk-add">+ Add Skill Level</button>
           </div>
         </div>
+        <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:12px">
+          <button type="button" class="chip ${filterFirmId === ALL_FIRMS_ID ? "active" : ""}" data-skf="${ALL_FIRMS_ID}">All Firms</button>
+          ${firms.map((f) => `<button type="button" class="chip ${filterFirmId === f.id ? "active" : ""}" data-skf="${esc(f.id)}">${esc(firmShort(f))}</button>`).join("")}
+          ${filterSites.length ? `<span style="width:1px;height:20px;background:var(--border);margin:0 4px"></span>
+            <button type="button" class="chip ${filterSite === ALL_SITES ? "active" : ""}" data-sks="${ALL_SITES}">All Sites</button>
+            ${filterSites.map((s) => `<button type="button" class="chip ${filterSite.toLowerCase() === s.toLowerCase() ? "active" : ""}" data-sks="${esc(s)}">${esc(s)}</button>`).join("")}` : ""}
+        </div>
         <div class="grid-3" style="margin-top:12px">
-          <div class="stat-tile"><div class="stat-label">Skill Tiers</div><div class="stat-value">${skills.length}</div></div>
+          <div class="stat-tile"><div class="stat-label">Skill Tiers Shown</div><div class="stat-value">${skills.length}</div></div>
           <div class="stat-tile"><div class="stat-label">Assigned Crew</div><div class="stat-value">${assignedTotal}</div></div>
           <div class="stat-tile"><div class="stat-label">Unassigned Crew</div><div class="stat-value" style="color:${unassignedTotal ? "var(--warn, #d97706)" : "inherit"}">${unassignedTotal}</div></div>
         </div>
@@ -431,6 +533,7 @@ export function renderSkillLevels(el, ctx) {
                 <div class="row-between" style="margin-bottom:10px">
                   <div>
                     <div class="bold" style="font-size:16px">${esc(sk.name)} ${sk.shortCode ? `<span class="pill info">${esc(sk.shortCode)}</span>` : ""}</div>
+                    <div class="small" style="color:var(--primary);font-weight:600;margin-top:2px">${esc(skillScopeBadge(sk, firms))}</div>
                     ${sk.notes ? `<div class="small muted">${esc(sk.notes)}</div>` : ""}
                   </div>
                   <span class="pill ${cnt ? "ok" : ""}">${cnt} crew</span>
@@ -458,58 +561,96 @@ export function renderSkillLevels(el, ctx) {
         </div>
       ` : `
         <div class="card" style="text-align:center;padding:36px">
-          <div class="bold" style="font-size:16px;margin-bottom:6px">No skill levels yet</div>
-          <div class="small muted" style="margin-bottom:14px">Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets in one click, then set your rates.</div>
+          <div class="bold" style="font-size:16px;margin-bottom:6px">No skill levels for this firm / site yet</div>
+          <div class="small muted" style="margin-bottom:14px">Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets for the selected firm/site in one click, then set your rates.</div>
           <button type="button" class="btn btn-primary" id="sk-seed-empty">Load 4 Starter Skill Levels</button>
         </div>
       `}
     `;
 
-    const doSeed = async () => {
-      const existingIds = new Set(getSkills().map((s) => normSkillKey(s.id)));
-      const missing = DEFAULT_SKILL_LEVELS.filter((p) => !existingIds.has(normSkillKey(p.id)));
-      if (!missing.length) { ctx.toast("All 4 starter skill levels already exist.", "ok"); return; }
-      await ctx.batchSave("skill_levels", missing.map((p) => ({
-        id: p.id,
-        data: { name: p.name, shortCode: p.shortCode, actualDailyRate: p.actualDailyRate, actualOtHourlyRate: p.actualOtHourlyRate, complianceDailyRate: p.complianceDailyRate, complianceOtHourlyRate: p.complianceOtHourlyRate, sortOrder: p.sortOrder, notes: p.notes }
-      })));
-      ctx.toast(`Loaded ${missing.length} starter skill level(s)! Edit rates to apply.`, "ok");
+    el.querySelectorAll("[data-skf]").forEach((b) => b.onclick = () => {
+      filterFirmId = b.dataset.skf;
+      if (filterFirmId !== ALL_FIRMS_ID) {
+        const nextSites = sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
+        if (filterSite !== ALL_SITES && !nextSites.some((s) => s.toLowerCase() === filterSite.toLowerCase())) filterSite = ALL_SITES;
+      }
       draw();
+    });
+    el.querySelectorAll("[data-sks]").forEach((b) => b.onclick = () => { filterSite = b.dataset.sks; draw(); });
+
+    const doSeed = async () => {
+      try {
+        const all = getAllSkills();
+        const existingIds = new Set(all.map((s) => s.id));
+        const existingNamesInScope = new Set(
+          all.filter((s) => String(s.firmId || "") === seedFirm && String(s.siteLocation || "").toLowerCase() === seedSite.toLowerCase())
+            .map((s) => normSkillKey(s.name))
+        );
+        const toAdd = DEFAULT_SKILL_LEVELS
+          .map((p) => ({ p, id: scopedPresetSkillId(p.id, seedFirm, seedSite) }))
+          .filter(({ p, id }) => !existingIds.has(id) && !existingNamesInScope.has(normSkillKey(p.name)));
+        if (!toAdd.length) { ctx.toast("All 4 starter skill levels already exist for this scope.", "ok"); return; }
+        await ctx.batchSave("skill_levels", toAdd.map(({ p, id }) => ({
+          id,
+          data: { firmId: seedFirm, siteLocation: seedSite, name: p.name, shortCode: p.shortCode, actualDailyRate: p.actualDailyRate, actualOtHourlyRate: p.actualOtHourlyRate, complianceDailyRate: p.complianceDailyRate, complianceOtHourlyRate: p.complianceOtHourlyRate, sortOrder: p.sortOrder, notes: p.notes }
+        })));
+        ctx.toast(`Loaded ${toAdd.length} starter skill level(s)! Edit rates to apply.`, "ok");
+        draw();
+      } catch (err) {
+        ctx.toast(`Preset load failed: ${err.message}`, "err");
+      }
     };
 
     el.querySelector("#sk-add").onclick = () => openSkillFormModal(null);
     el.querySelector("#sk-seed").onclick = doSeed;
     el.querySelector("#sk-seed-empty")?.addEventListener("click", doSeed);
     el.querySelectorAll("[data-sk-assign]").forEach((b) => b.onclick = () => {
-      const sk = getSkills().find((s) => s.id === b.dataset.skAssign);
+      const sk = getAllSkills().find((s) => s.id === b.dataset.skAssign);
       if (sk) openAssignCrewModal(sk);
     });
     el.querySelectorAll("[data-sk-edit]").forEach((b) => b.onclick = () => {
-      const sk = getSkills().find((s) => s.id === b.dataset.skEdit);
+      const sk = getAllSkills().find((s) => s.id === b.dataset.skEdit);
       if (sk) openSkillFormModal(sk);
     });
     el.querySelectorAll("[data-sk-sync]").forEach((b) => b.onclick = async () => {
-      const sk = getSkills().find((s) => s.id === b.dataset.skSync);
+      const sk = getAllSkills().find((s) => s.id === b.dataset.skSync);
       if (!sk) return;
-      const targets = ctx.state.employees.filter((e) => e.skillLevelId === sk.id);
+      const targets = ctx.state.employees.filter((e) =>
+        e.skillLevelId === sk.id &&
+        (!isSkillFirmSpecific(sk) || e.firmId === sk.firmId) &&
+        (!isSkillSiteSpecific(sk) || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(sk.siteLocation).toLowerCase())
+      );
       if (!targets.length) return;
       if (!confirm(`Push "${sk.name}" Actual & Compliance rates to ${targets.length} assigned worker(s)?`)) return;
-      await ctx.batchSave("employees", targets.map((e) => {
-        const data = { skillLevelName: sk.name };
-        if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
-        if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
-        if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
-        if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
-        return { id: e.id, data };
-      }));
-      ctx.toast(`Synced "${sk.name}" rates to ${targets.length} worker(s)!`, "ok");
+      b.disabled = true;
+      try {
+        await ctx.batchSave("employees", targets.map((e) => {
+          const data = { skillLevelName: sk.name };
+          if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
+          if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
+          if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
+          if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
+          return { id: e.id, data };
+        }));
+        ctx.toast(`Synced "${sk.name}" rates to ${targets.length} worker(s)!`, "ok");
+      } catch (err) {
+        ctx.toast(`Sync failed: ${err.message}`, "err");
+      } finally {
+        b.disabled = false;
+      }
     });
     el.querySelectorAll("[data-sk-del]").forEach((b) => b.onclick = async () => {
-      const sk = getSkills().find((s) => s.id === b.dataset.skDel);
+      const sk = getAllSkills().find((s) => s.id === b.dataset.skDel);
       if (!sk || !confirm(`Delete skill level "${sk.name}"? Assigned workers keep their current rates.`)) return;
-      await ctx.deleteDoc("skill_levels", sk.id);
-      ctx.toast(`Deleted "${sk.name}"`, "ok");
-      draw();
+      b.disabled = true;
+      try {
+        await ctx.deleteDoc("skill_levels", sk.id);
+        ctx.toast(`Deleted "${sk.name}"`, "ok");
+        draw();
+      } catch (err) {
+        ctx.toast(`Delete failed: ${err.message}`, "err");
+        b.disabled = false;
+      }
     });
   };
   draw();
@@ -608,6 +749,7 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
       const updates = [];
       let autoFilledCount = 0;
 
+      let unknownSkills = 0;
       for (const r of rows) {
         const code = String(r["Emp Code"] ?? r.EmpCode ?? r.Code ?? r.empCode ?? "").trim().toUpperCase();
         const name = String(r["Full Name"] ?? r.FullName ?? r.Name ?? r.fullName ?? "").trim().toLowerCase();
@@ -617,12 +759,12 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
         if (!isUploads) {
           const patch = {};
           const rawSkill = String(r["Skill Level"] ?? r.SkillLevel ?? r.Skill ?? r["Skill Tier"] ?? r.Category ?? r.Grade ?? "").trim();
-          const matchedSkill = rawSkill ? findSkillLevel(skills, rawSkill) : null;
+          const matchedSkill = rawSkill ? findSkillLevel(skills, rawSkill, emp.firmId, emp.siteLocation) : null;
           if (matchedSkill) {
             patch.skillLevelId = matchedSkill.id;
             patch.skillLevelName = matchedSkill.name;
           } else if (rawSkill) {
-            patch.skillLevelName = rawSkill;
+            unknownSkills++;
           }
 
           if (isActual) {
@@ -644,16 +786,20 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
         } else {
           const pd = r["Present Days"] ?? r.PresentDays ?? r.Mandays ?? r.Days;
           const od = r["OT Days"] ?? r.OtDays ?? r.OTDays ?? r.OT;
-          const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: emp.siteLocation, employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
+          const cfg = ctx.state.deduction_configs.find((c) => c.firmId === emp.firmId && num(c.hoursPerDay) > 0)
+            || ctx.state.deduction_configs.find((c) => num(c.hoursPerDay) > 0);
+          const hoursPerDay = Math.min(24, Math.max(1, num(cfg?.hoursPerDay, 8)));
+          const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: canonicalSiteName(emp.siteLocation), employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
           let hasAny = false;
           if (hasVal(pd)) { data.presentDays = Math.min(31, Math.max(0, num(pd))); hasAny = true; }
-          if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * 8 * 100) / 100; hasAny = true; }
+          if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * hoursPerDay * 100) / 100; hasAny = true; }
           if (hasAny) updates.push({ id: `${ctx.month}_${emp.id}`, data });
         }
       }
+      const warnTxt = unknownSkills ? ` • <span style="color:var(--warn, #d97706)">${unknownSkills} unknown skill name(s) ignored</span>` : "";
       el.querySelector("#ru-preview").innerHTML = updates.length
-        ? `Matched <b>${updates.length}</b> of ${rows.length} rows${autoFilledCount ? ` (<b>${autoFilledCount}</b> auto-filled from Skill Level)` : ""}. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
-        : `<span style="color:var(--danger)">0 matching workers found in this firm/site.</span>`;
+        ? `Matched <b>${updates.length}</b> of ${rows.length} rows${autoFilledCount ? ` (<b>${autoFilledCount}</b> auto-filled from Skill Level)` : ""}${warnTxt}. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
+        : `<span style="color:var(--danger)">0 matching changes found in this firm/site.${warnTxt}</span>`;
       const btn = el.querySelector("#ru-apply");
       if (btn) btn.onclick = async () => {
         btn.disabled = true;
@@ -705,9 +851,24 @@ export function renderLifecycle(el, ctx) {
       </table></div>`}`;
 
     el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { tab = b.dataset.t; draw(); });
-    el.querySelectorAll("[data-epfo]").forEach((b) => b.onclick = async () => { await ctx.saveDoc("employees", b.dataset.epfo, { epfoExitMarked: true, epfoExitDate: todayIso() }); ctx.toast("EPFO exit marked!", "ok"); });
-    el.querySelectorAll("[data-esic]").forEach((b) => b.onclick = async () => { await ctx.saveDoc("employees", b.dataset.esic, { esicExitMarked: true, esicExitDate: todayIso() }); ctx.toast("ESIC exit marked!", "ok"); });
-    el.querySelectorAll("[data-settle]").forEach((b) => b.onclick = async () => { await ctx.saveDoc("exit_settlements", b.dataset.settle, { settlementStatus: "SETTLED", paymentDate: todayIso() }); ctx.toast("F&F marked Settled!", "ok"); });
+    el.querySelectorAll("[data-epfo]").forEach((b) => b.onclick = async () => {
+      try {
+        await ctx.saveDoc("employees", b.dataset.epfo, { epfoExitMarked: true, epfoExitDate: todayIso() });
+        ctx.toast("EPFO exit marked!", "ok");
+      } catch (err) { ctx.toast(`EPFO update failed: ${err.message}`, "err"); }
+    });
+    el.querySelectorAll("[data-esic]").forEach((b) => b.onclick = async () => {
+      try {
+        await ctx.saveDoc("employees", b.dataset.esic, { esicExitMarked: true, esicExitDate: todayIso() });
+        ctx.toast("ESIC exit marked!", "ok");
+      } catch (err) { ctx.toast(`ESIC update failed: ${err.message}`, "err"); }
+    });
+    el.querySelectorAll("[data-settle]").forEach((b) => b.onclick = async () => {
+      try {
+        await ctx.saveDoc("exit_settlements", b.dataset.settle, { settlementStatus: "SETTLED", paymentDate: todayIso() });
+        ctx.toast("F&F marked Settled!", "ok");
+      } catch (err) { ctx.toast(`Settlement update failed: ${err.message}`, "err"); }
+    });
     el.querySelectorAll("[data-nd]").forEach((b) => b.onclick = () => {
       const f = fnfs.find((x) => x.id === b.dataset.nd);
       ctx.printHtml(`<div class="print-sheet"><h2>Full &amp; Final Settlement / No-Dues Voucher</h2><p><b>Worker:</b> ${esc(f.employeeName)} (${esc(f.empCode)}) • <b>Site:</b> ${esc(f.siteLocation)} • <b>Exit:</b> ${esc(f.dateOfExit)} (${esc(f.exitReason)})</p><p>Pending Wages: ${formatInr(f.pendingWages)} | OT: ${formatInr(f.otPay)} | Bonus/Arrears: ${formatInr(f.bonusOrArrears)}</p><p>Advance Recovery: -${formatInr(f.advanceDeduction)} | Unreturned PPE: -${formatInr(f.ppeDeduction)} | Statutory/Other: -${formatInr(num(f.statutoryDeduction) + num(f.otherDeduction))}</p><h3>Net Settlement Payable: ${formatInr(f.netSettlement)} (${esc(f.settlementStatus)})</h3></div>`);
@@ -733,9 +894,11 @@ export function renderLifecycle(el, ctx) {
         const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
         const toSite = canonicalSiteName(fd.get("toSite")); if (!toSite || toSite === "__ADD_NEW__") return;
         const dt = fd.get("transferDate") || todayIso();
-        await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: canonicalSiteName(w.siteLocation || ""), toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
-        await ctx.saveDoc("employees", w.id, { siteLocation: toSite, lastTransferDate: dt });
-        ctx.closeModal(); ctx.toast("Worker transferred & synced!", "ok");
+        try {
+          await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: canonicalSiteName(w.siteLocation || ""), toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
+          await ctx.saveDoc("employees", w.id, { siteLocation: toSite, lastTransferDate: dt });
+          ctx.closeModal(); ctx.toast("Worker transferred & synced!", "ok");
+        } catch (err) { ctx.toast(`Transfer failed: ${err.message}`, "err"); }
       };
     };
     el.querySelector("#lc-fnf").onclick = () => {
@@ -766,14 +929,16 @@ export function renderLifecycle(el, ctx) {
         ev.preventDefault(); const fd = new FormData(ev.target);
         const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
         const pw = num(fd.get("pendingWages")), ot = num(fd.get("otPay")), adv = num(fd.get("advanceDeduction")), ppe = num(fd.get("ppeDeduction"));
-        await ctx.saveDoc("exit_settlements", `fnf_${Date.now()}`, {
-          employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", firmId: w.firmId, siteLocation: w.siteLocation || "",
-          dateOfJoining: w.dateOfJoining || "", dateOfExit: fd.get("dateOfExit") || todayIso(), exitReason: fd.get("exitReason"),
-          pendingWages: pw, otPay: ot, bonusOrArrears: 0, advanceDeduction: adv, ppeDeduction: ppe, statutoryDeduction: 0, otherDeduction: 0,
-          netSettlement: pw + ot - adv - ppe, settlementStatus: "PENDING", paymentDate: "", paymentMode: "Bank Transfer", settledPpeIdsCsv: "", advanceRecoveryLogged: false, remarks: ""
-        });
-        await ctx.saveDoc("employees", w.id, { employmentStatus: "INACTIVE", dateOfExit: fd.get("dateOfExit") || todayIso(), exitReason: fd.get("exitReason") });
-        ctx.closeModal(); ctx.toast("F&F created & worker marked inactive!", "ok");
+        try {
+          await ctx.saveDoc("exit_settlements", `fnf_${Date.now()}`, {
+            employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", firmId: w.firmId, siteLocation: w.siteLocation || "",
+            dateOfJoining: w.dateOfJoining || "", dateOfExit: fd.get("dateOfExit") || todayIso(), exitReason: fd.get("exitReason"),
+            pendingWages: pw, otPay: ot, bonusOrArrears: 0, advanceDeduction: adv, ppeDeduction: ppe, statutoryDeduction: 0, otherDeduction: 0,
+            netSettlement: pw + ot - adv - ppe, settlementStatus: "PENDING", paymentDate: "", paymentMode: "Bank Transfer", settledPpeIdsCsv: "", advanceRecoveryLogged: false, remarks: ""
+          });
+          await ctx.saveDoc("employees", w.id, { employmentStatus: "INACTIVE", dateOfExit: fd.get("dateOfExit") || todayIso(), exitReason: fd.get("exitReason") });
+          ctx.closeModal(); ctx.toast("F&F created & worker marked inactive!", "ok");
+        } catch (err) { ctx.toast(`F&F save failed: ${err.message}`, "err"); }
       };
     };
   };
@@ -786,7 +951,12 @@ export function renderPpeLog(el, ctx) {
     <div class="table-wrap"><table><thead><tr><th>Date</th><th>Worker</th><th>Site</th><th>Item</th><th class="num">Qty</th><th class="num">Cost</th><th>Status</th><th></th></tr></thead>
     <tbody>${issues.map((p) => `<tr><td class="mono small">${esc(p.issueDate)}</td><td class="bold">${esc(p.employeeName)}</td><td class="small">${esc(p.siteLocation)}</td><td>${esc(p.itemLabel || p.category)}</td><td class="num">${num(p.quantity, 1)}</td><td class="num">${formatInr(num(p.quantity, 1) * num(p.unitCost))}</td><td><span class="pill ${p.status === "RETURNED" ? "ok" : p.status === "ISSUED" ? "warn" : "err"}">${esc(p.status)}</span></td>
       <td class="num">${p.status === "ISSUED" ? `<button class="btn btn-sm" data-ret="${esc(p.id)}">Return</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="muted" style="text-align:center;padding:24px">No PPE issued yet.</td></tr>`}</tbody></table></div>`;
-  el.querySelectorAll("[data-ret]").forEach((b) => b.onclick = async () => { await ctx.saveDoc("ppe_issues", b.dataset.ret, { status: "RETURNED", returnDate: todayIso() }); ctx.toast("Marked returned!", "ok"); });
+  el.querySelectorAll("[data-ret]").forEach((b) => b.onclick = async () => {
+    try {
+      await ctx.saveDoc("ppe_issues", b.dataset.ret, { status: "RETURNED", returnDate: todayIso() });
+      ctx.toast("Marked returned!", "ok");
+    } catch (err) { ctx.toast(`PPE update failed: ${err.message}`, "err"); }
+  });
   el.querySelector("#ppe-add").onclick = () => {
     const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
     ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Issue PPE / Uniform</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
@@ -802,8 +972,10 @@ export function renderPpeLog(el, ctx) {
     document.querySelector("#ppe-form").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
-      await ctx.saveDoc("ppe_issues", `ppe_${Date.now()}`, { firmId: w.firmId, employeeId: w.id, employeeName: w.fullName, siteLocation: w.siteLocation || "", category: fd.get("category"), itemLabel: String(fd.get("itemLabel") || "").trim(), quantity: Math.max(1, num(fd.get("quantity"), 1)), unitCost: num(fd.get("unitCost")), issueDate: todayIso(), returnDate: "", status: "ISSUED", note: "" });
-      ctx.closeModal(); ctx.toast("PPE issued!", "ok");
+      try {
+        await ctx.saveDoc("ppe_issues", `ppe_${Date.now()}`, { firmId: w.firmId, employeeId: w.id, employeeName: w.fullName, siteLocation: w.siteLocation || "", category: fd.get("category"), itemLabel: String(fd.get("itemLabel") || "").trim(), quantity: Math.max(1, num(fd.get("quantity"), 1)), unitCost: num(fd.get("unitCost")), issueDate: todayIso(), returnDate: "", status: "ISSUED", note: "" });
+        ctx.closeModal(); ctx.toast("PPE issued!", "ok");
+      } catch (err) { ctx.toast(`PPE issue failed: ${err.message}`, "err"); }
     };
   };
 }
@@ -836,8 +1008,10 @@ export function renderHiringBoard(el, ctx) {
     document.querySelector("#req-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       const rawSite = fd.get("siteLocation") || "";
-      await ctx.saveDoc("job_requisitions", `req_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, siteLocation: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), roleTrade: fd.get("roleTrade"), headcountNeeded: Math.max(1, num(fd.get("headcountNeeded"), 1)), headcountFilled: 0, dailyRateBudget: num(fd.get("dailyRateBudget")), urgency: fd.get("urgency"), targetDate: "", status: "OPEN", note: "" });
-      ctx.closeModal(); ctx.toast("Requisition added!", "ok");
+      try {
+        await ctx.saveDoc("job_requisitions", `req_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, siteLocation: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), roleTrade: fd.get("roleTrade"), headcountNeeded: Math.max(1, num(fd.get("headcountNeeded"), 1)), headcountFilled: 0, dailyRateBudget: num(fd.get("dailyRateBudget")), urgency: fd.get("urgency"), targetDate: "", status: "OPEN", note: "" });
+        ctx.closeModal(); ctx.toast("Requisition added!", "ok");
+      } catch (err) { ctx.toast(`Requisition failed: ${err.message}`, "err"); }
     };
   };
   el.querySelector("#hr-add-cand").onclick = () => {
@@ -853,8 +1027,10 @@ export function renderHiringBoard(el, ctx) {
     document.querySelector("#cn-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       const rawSite = fd.get("preferredSite") || "";
-      await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
-      ctx.closeModal(); ctx.toast("Candidate added!", "ok");
+      try {
+        await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
+        ctx.closeModal(); ctx.toast("Candidate added!", "ok");
+      } catch (err) { ctx.toast(`Candidate save failed: ${err.message}`, "err"); }
     };
   };
 }

@@ -3,7 +3,7 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, todayIso, monthLabel,
   sitesForFirm, exportWorkbookXlsx, readSpreadsheetWorkbook, firmShort, normalizeFirmId,
-  normalizeIsoDate, findSkillLevel
+  normalizeIsoDate, findSkillLevel, canonicalSiteName, generateNextEmpCodeForFirm
 } from "./engines.js";
 
 const EMP_HEADERS = [
@@ -279,13 +279,15 @@ export function renderAllInOneImporter(el, ctx) {
           };
 
           const rawSkill = strVal(get("Skill Level", "Skill", "Skill Tier", "Category", "Grade"));
-          const matchedSkill = rawSkill ? findSkillLevel(skillLevels, rawSkill) : null;
+          const siteForSkill = canonicalSiteName(lockedSite || rowSite || emp?.siteLocation || "");
+          const matchedSkill = rawSkill ? findSkillLevel(skillLevels, rawSkill, targetFirm.id, siteForSkill) : null;
+          let skillWarn = "";
           if (kind === "EMPLOYEES" || kind === "ACTUAL_RATES" || kind === "COMPLIANCE_RATES") {
             if (matchedSkill) {
               patch.skillLevelId = matchedSkill.id;
               patch.skillLevelName = matchedSkill.name;
             } else if (rawSkill) {
-              patch.skillLevelName = rawSkill;
+              skillWarn = `⚠ Unknown skill "${rawSkill}" ignored`;
             }
           }
 
@@ -350,34 +352,53 @@ export function renderAllInOneImporter(el, ctx) {
           }
 
           if (emp) {
-            // Strictly skip unchanged values and blank cells
+            // Strictly skip unchanged values (numeric, boolean, string) and blank cells
+            const boolFields = new Set(["pfApplicable", "esicApplicable", "ptrcApplicable", "mlwfApplicable"]);
+            const numFields = new Set(["actualDailyRate", "actualOtHourlyRate", "complianceDailyRate", "complianceOtHourlyRate"]);
             const diff = {};
             for (const [k, v] of Object.entries(patch)) {
               const cur = emp[k];
-              if (String(cur ?? "").trim() !== String(v ?? "").trim()) diff[k] = v;
+              if (numFields.has(k)) {
+                if (Math.abs(num(cur) - num(v)) > 0.001) diff[k] = v;
+              } else if (boolFields.has(k)) {
+                const curBool = cur !== false;
+                if (Boolean(v) !== curBool) diff[k] = Boolean(v);
+              } else if (k === "siteLocation") {
+                const cv = canonicalSiteName(cur || "");
+                const nv = canonicalSiteName(v || "");
+                if (cv !== nv) diff[k] = nv;
+              } else if (String(cur ?? "").trim() !== String(v ?? "").trim()) {
+                diff[k] = v;
+              }
             }
             const fieldCount = Object.keys(diff).length;
+            const detailBase = fieldCount > 0
+              ? Object.keys(diff).slice(0, 5).join(", ") + (fieldCount > 5 ? ` +${fieldCount - 5} more` : "")
+              : "No changes (blank or identical)";
             items.push({
               selected: fieldCount > 0 && !crossFirm && !crossSite,
               status: crossFirm ? "CROSS_FIRM" : crossSite ? "CROSS_SITE" : fieldCount > 0 ? "UPDATE" : "SKIP",
               label: emp.fullName,
               sub: `${emp.empCode || "—"} • ${emp.siteLocation || "—"}`,
-              detail: fieldCount > 0
-                ? Object.keys(diff).slice(0, 5).join(", ") + (fieldCount > 5 ? ` +${fieldCount - 5} more` : "")
-                : "No changes (blank or identical)",
+              detail: skillWarn ? `${detailBase} • ${skillWarn}` : detailBase,
               collection: "employees",
               docId: emp.id,
               payload: diff,
               emp
             });
           } else if (kind === "EMPLOYEES" && rowName) {
-            const siteVal = lockedSite || rowSite || "";
+            const siteVal = canonicalSiteName(lockedSite || rowSite || "");
+            if (!patch.empCode) {
+              const virtualList = [...ctx.state.employees, ...plan.flatMap((p) => p.items.filter((x) => x.status === "NEW" && x.collection === "employees" && x.payload).map((x) => x.payload)), ...items.filter((x) => x.status === "NEW" && x.payload).map((x) => x.payload)];
+              patch.empCode = generateNextEmpCodeForFirm(virtualList, targetFirm.id, targetFirm.shortCode, targetFirm.companyName);
+            }
+            const newDetail = `New worker in ${firmShort(targetFirm)} (${Object.keys(patch).length} filled fields)`;
             items.push({
               selected: true,
               status: "NEW",
               label: rowName,
-              sub: `${rowCode || "New Code"} • ${siteVal || "No Site"}`,
-              detail: `New worker in ${firmShort(targetFirm)} (${Object.keys(patch).length} filled fields)`,
+              sub: `${patch.empCode || "New Code"} • ${siteVal || "No Site"}`,
+              detail: skillWarn ? `${newDetail} • ${skillWarn}` : newDetail,
               collection: "employees",
               docId: `emp_${Date.now()}_${i}`,
               payload: {
@@ -409,10 +430,13 @@ export function renderAllInOneImporter(el, ctx) {
             items.push({ selected: false, status: "SKIP", label: rowName || rowCode || `Row ${i + 2}`, sub: rowSite || "Unmatched", detail: "Worker not found in directory", collection: "attendance_entries", docId: null, payload: null });
             continue;
           }
+          const firmCfg = (ctx.state.deduction_configs || []).find((c) => c.firmId === emp.firmId && num(c.hoursPerDay) > 0)
+            || (ctx.state.deduction_configs || []).find((c) => num(c.hoursPerDay) > 0);
+          const hoursPerDay = Math.min(24, Math.max(1, num(firmCfg?.hoursPerDay, 8)));
           const patch = {
             firmId: normalizeFirmId(emp.firmId, emp.firmName),
             firmName: emp.firmName || targetFirm.companyName,
-            siteLocation: emp.siteLocation || lockedSite || rowSite,
+            siteLocation: canonicalSiteName(emp.siteLocation || lockedSite || rowSite),
             employeeId: emp.id,
             employeeName: emp.fullName,
             empCode: emp.empCode || "",
@@ -425,7 +449,7 @@ export function renderAllInOneImporter(el, ctx) {
           if (od !== undefined) { patch.otDays = Math.min(31, Math.max(0, od)); changed++; }
           const oh = parseNum(get("OT Hours", "OtHours"));
           if (oh !== undefined) { patch.otHours = Math.max(0, oh); changed++; }
-          else if (od !== undefined) { patch.otHours = Math.round(patch.otDays * 8 * 100) / 100; }
+          else if (od !== undefined) { patch.otHours = Math.round(patch.otDays * hoursPerDay * 100) / 100; }
           const aAdv = parseNum(get("Actual Advance Deduction", "ActualAdvance", "Advance"));
           if (aAdv !== undefined) { patch.actualAdvance = Math.max(0, aAdv); changed++; }
           const aOth = parseNum(get("Actual Other Deduction", "ActualOtherDeduction"));
@@ -456,6 +480,7 @@ export function renderAllInOneImporter(el, ctx) {
             continue;
           }
           const dt = normalizeDate(get("Date (YYYY-MM-DD)", "Date", "Entry Date")) || todayIso();
+          const advMonth = /^\d{4}-\d{2}/.test(dt) ? dt.slice(0, 7) : impMonth;
           const typRaw = strVal(get("Type (ADVANCE/RECOVERY)", "Type")).toUpperCase();
           const typ = typRaw.includes("REC") ? "RECOVERY" : "ADVANCE";
           const mode = strVal(get("Payment Mode", "Mode")) || "Cash";
@@ -471,8 +496,8 @@ export function renderAllInOneImporter(el, ctx) {
             payload: {
               employeeId: emp.id, employeeName: emp.fullName,
               firmId: normalizeFirmId(emp.firmId, emp.firmName),
-              siteLocation: emp.siteLocation || lockedSite || rowSite,
-              monthYear: dt.slice(0, 7), entryDate: dt,
+              siteLocation: canonicalSiteName(emp.siteLocation || lockedSite || rowSite),
+              monthYear: advMonth, entryDate: dt,
               type: typ, amount: amt, paymentMode: mode, sourceSlipId: "", note
             }
           });

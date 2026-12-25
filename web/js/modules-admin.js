@@ -1,7 +1,7 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, CHANGELOG, esc, num, fmtNum, formatInr, shortInr,
   todayIso, monthLabel, normalizeIsoDate, formatDisplayDate, firmShort, sitesForFirm, canonicalSiteName, matchesEmployeeQuery,
-  defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, isMlwfMonth,
+  defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, isMlwfMonth, lastDayOfMonthIso,
   exportXlsx, exportCsv, progressRingSvg, maskAadhaar
 } from "./engines.js";
 
@@ -283,29 +283,33 @@ function openRaBillModal(ctx, existing, onDone) {
   document.querySelector("#m-close").onclick = ctx.closeModal;
   form.onsubmit = async (e) => {
     e.preventDefault();
-    const gross = num(form.grossWorkValue.value);
-    const sc = num(form.serviceChargeAmount.value);
-    const gst = num(form.gstAmount.value);
-    const tds = num(form.tdsDeduction.value);
-    const ret = num(form.retentionDeduction.value);
-    const rec = num(form.receivedAmount.value);
+    const gross = Math.max(0, num(form.grossWorkValue.value));
+    const sc = Math.max(0, num(form.serviceChargeAmount.value));
+    const gst = Math.max(0, num(form.gstAmount.value));
+    const tds = Math.max(0, num(form.tdsDeduction.value));
+    const ret = Math.max(0, num(form.retentionDeduction.value));
+    const rec = Math.max(0, num(form.receivedAmount.value));
     const net = Math.max(0, gross + sc + gst - tds - ret);
     const status = rec >= net && net > 0 ? "PAID" : (rec > 0 ? "PARTIAL" : form.status.value);
-    await ctx.saveDoc("client_ra_bills", existing?.id || `ra_${Date.now()}`, {
-      firmId: form.firmId.value,
-      siteLocation: form.siteLocation.value === "__ADD_NEW__" ? "" : canonicalSiteName(form.siteLocation.value),
-      monthYear: form.monthYear.value,
-      billNumber: form.billNumber.value.trim(),
-      billDate: form.billDate.value,
-      dueDate: form.dueDate.value,
-      grossWorkValue: gross, serviceChargeAmount: sc, gstAmount: gst,
-      tdsDeduction: tds, retentionDeduction: ret, netReceivable: net,
-      receivedAmount: rec, receivedDate: rec > 0 ? (existing?.receivedDate || todayIso()) : "",
-      status, challanAttached: form.challanAttached.checked, notes: form.notes.value.trim()
-    });
-    ctx.closeModal();
-    ctx.toast(existing ? "RA bill updated" : "RA bill created", "ok");
-    onDone?.();
+    try {
+      await ctx.saveDoc("client_ra_bills", existing?.id || `ra_${Date.now()}`, {
+        firmId: form.firmId.value,
+        siteLocation: form.siteLocation.value === "__ADD_NEW__" ? "" : canonicalSiteName(form.siteLocation.value),
+        monthYear: form.monthYear.value,
+        billNumber: form.billNumber.value.trim(),
+        billDate: form.billDate.value,
+        dueDate: form.dueDate.value,
+        grossWorkValue: gross, serviceChargeAmount: sc, gstAmount: gst,
+        tdsDeduction: tds, retentionDeduction: ret, netReceivable: net,
+        receivedAmount: rec, receivedDate: rec > 0 ? (existing?.receivedDate || todayIso()) : "",
+        status, challanAttached: form.challanAttached.checked, notes: form.notes.value.trim()
+      });
+      ctx.closeModal();
+      ctx.toast(existing ? "RA bill updated" : "RA bill created", "ok");
+      onDone?.();
+    } catch (err) {
+      ctx.toast(`Save failed: ${err.message}`, "err");
+    }
   };
 }
 
@@ -428,30 +432,50 @@ export function renderSiteProfit(el, ctx) {
 
   el.querySelector("#bill-form").onsubmit = async (e) => {
     e.preventDefault();
+    if (site === ALL_SITES) {
+      ctx.toast("Select a specific Contract Site from the top bar before saving billing.", "warn");
+      return;
+    }
     const f = e.target;
     const id = billingDoc?.id || `bill_${fid}_${site.replace(/\W+/g, "_")}_${ctx.month}`;
-    await ctx.saveDoc("monthly_billing", id, {
-      firmId: fid, siteLocation: site, monthYear: ctx.month,
-      clientBillAmount: num(f.clientBillAmount.value),
-      serviceChargePercent: num(f.serviceChargePercent.value),
-      notes: f.notes.value.trim()
-    });
-    ctx.toast("Monthly billing saved", "ok");
+    try {
+      await ctx.saveDoc("monthly_billing", id, {
+        firmId: fid, siteLocation: canonicalSiteName(site), monthYear: ctx.month,
+        clientBillAmount: Math.max(0, num(f.clientBillAmount.value)),
+        serviceChargePercent: Math.max(0, num(f.serviceChargePercent.value)),
+        notes: f.notes.value.trim()
+      });
+      ctx.toast("Monthly billing saved", "ok");
+    } catch (err) {
+      ctx.toast(`Billing save failed: ${err.message}`, "err");
+    }
   };
   el.querySelector("#exp-form").onsubmit = async (e) => {
     e.preventDefault();
+    if (site === ALL_SITES) {
+      ctx.toast("Select a specific Contract Site from the top bar before logging expenses.", "warn");
+      return;
+    }
     const f = e.target;
-    await ctx.saveDoc("site_expenses", `exp_${Date.now()}`, {
-      firmId: fid, siteLocation: site, monthYear: ctx.month,
-      expenseDate: f.expenseDate.value, category: f.category.value,
-      amount: num(f.amount.value), note: f.note.value.trim()
-    });
-    ctx.toast("Expense added", "ok");
+    try {
+      await ctx.saveDoc("site_expenses", `exp_${Date.now()}`, {
+        firmId: fid, siteLocation: canonicalSiteName(site), monthYear: ctx.month,
+        expenseDate: f.expenseDate.value, category: f.category.value,
+        amount: Math.max(0, num(f.amount.value)), note: f.note.value.trim()
+      });
+      ctx.toast("Expense added", "ok");
+    } catch (err) {
+      ctx.toast(`Expense save failed: ${err.message}`, "err");
+    }
   };
   el.querySelectorAll("[data-expdel]").forEach((btn) => {
     btn.onclick = async () => {
-      await ctx.deleteDoc("site_expenses", btn.dataset.expdel);
-      ctx.toast("Expense deleted", "ok");
+      try {
+        await ctx.deleteDoc("site_expenses", btn.dataset.expdel);
+        ctx.toast("Expense deleted", "ok");
+      } catch (err) {
+        ctx.toast(`Delete failed: ${err.message}`, "err");
+      }
     };
   });
 }
@@ -717,13 +741,15 @@ export function renderComplianceVault(el, ctx) {
     .sort((a, b) => String(a.expiryDate || "9999").localeCompare(String(b.expiryDate || "9999")));
 
   const [y, m] = (ctx.month || todayIso().slice(0, 7)).split("-").map(Number);
+  const nextM = m === 12 ? 1 : m + 1;
+  const nextY = m === 12 ? y + 1 : y;
   const calDue = [
-    { title: "EPFO ECR Filing & Payment", due: `${y}-${String(m).padStart(2, "0")}-15`, note: "15th of following month" },
-    { title: "ESIC Contribution Return", due: `${y}-${String(m).padStart(2, "0")}-15`, note: "15th of following month" },
-    { title: "MH PTRC Professional Tax", due: `${y}-${String(m).padStart(2, "0")}-28`, note: "End of month" },
-    { title: "GST GSTR-1 / GSTR-3B", due: `${y}-${String(m).padStart(2, "0")}-20`, note: "11th / 20th monthly" }
+    { title: "EPFO ECR Filing & Payment", due: `${nextY}-${String(nextM).padStart(2, "0")}-15`, note: `15th of following month (for ${monthLabel(ctx.month)})` },
+    { title: "ESIC Contribution Return", due: `${nextY}-${String(nextM).padStart(2, "0")}-15`, note: `15th of following month (for ${monthLabel(ctx.month)})` },
+    { title: "MH PTRC Professional Tax", due: lastDayOfMonthIso(nextY, nextM), note: `Last day of following month (for ${monthLabel(ctx.month)})` },
+    { title: "GST GSTR-1 / GSTR-3B", due: `${nextY}-${String(nextM).padStart(2, "0")}-20`, note: `11th / 20th of following month` }
   ];
-  if (m === 6 || m === 12) calDue.push({ title: "MLWF Half-Yearly Return", due: `${y}-${String(m).padStart(2, "0")}-15`, note: "June & December cycle" });
+  if (m === 6 || m === 12) calDue.push({ title: "MLWF Half-Yearly Return", due: `${nextY}-${String(nextM).padStart(2, "0")}-15`, note: "15th of July / January" });
 
   el.innerHTML = `
     <div class="grid-2">
@@ -1015,21 +1041,34 @@ export function renderSettings(el, ctx) {
       </div>
 
       <div class="card">
-        <h3 class="card-title" style="margin-bottom:10px">What's New (v${esc(latest.versionName)} Build ${latest.versionCode})</h3>
-        <details id="settings-changelog">
-          <summary class="btn btn-sm" style="list-style:none;width:100%;justify-content:space-between">
-            <span>View release notes &amp; changelog (${CHANGELOG.length} versions)</span>
-            <span class="mono muted">▾</span>
-          </summary>
-          <div class="changelog-box" style="margin-top:10px">
-            ${CHANGELOG.map((r) => `<div class="changelog-entry">
-              <div class="row-between"><strong class="mono">v${esc(r.versionName)} (Build ${r.versionCode})</strong><span class="small muted">${esc(r.date)}</span></div>
-              <ul>${r.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
-            </div>`).join("")}
-          </div>
-          <div class="small muted" style="text-align:center;margin-top:6px">Scroll inside box to view all releases</div>
-        </details>
+        <h3 class="card-title" style="margin-bottom:10px">Desktop App, Bookmark &amp; Launchers</h3>
+        <div class="small muted" style="margin-bottom:10px">Keep CrewBook Desktop one click away in Chrome, Windows, or Mac with zero 404 errors:</div>
+        <div class="stat-tile col" style="gap:6px;margin-bottom:10px">
+          <div class="small muted">Permanent Desktop URL</div>
+          <div class="mono bold small" style="word-break:break-all">https://sachinnwl.github.io/Crewbook/</div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" id="btn-settings-copy-url">Copy Permanent Link</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-settings-install-bookmark">Bookmark &amp; PC Launchers</button>
+        </div>
       </div>
+    </div>
+
+    <div class="card">
+      <h3 class="card-title" style="margin-bottom:10px">What's New (v${esc(latest.versionName)} Build ${latest.versionCode})</h3>
+      <details id="settings-changelog">
+        <summary class="btn btn-sm" style="list-style:none;width:100%;justify-content:space-between">
+          <span>View release notes &amp; changelog (${CHANGELOG.length} versions)</span>
+          <span class="mono muted">▾</span>
+        </summary>
+        <div class="changelog-box" style="margin-top:10px">
+          ${CHANGELOG.map((r) => `<div class="changelog-entry">
+            <div class="row-between"><strong class="mono">v${esc(r.versionName)} (Build ${r.versionCode})</strong><span class="small muted">${esc(r.date)}</span></div>
+            <ul>${r.changes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+          </div>`).join("")}
+        </div>
+        <div class="small muted" style="text-align:center;margin-top:6px">Scroll inside box to view all releases</div>
+      </details>
     </div>
 
     <div class="card">
@@ -1059,6 +1098,8 @@ export function renderSettings(el, ctx) {
     btn.onclick = () => { ctx.setTheme(btn.dataset.themeSet); renderSettings(el, ctx); };
   });
   el.querySelector("#btn-signout").onclick = () => ctx.signOut();
+  el.querySelector("#btn-settings-copy-url")?.addEventListener("click", () => ctx.copyText("https://sachinnwl.github.io/Crewbook/", "Copied CrewBook Desktop URL!"));
+  el.querySelector("#btn-settings-install-bookmark")?.addEventListener("click", () => ctx.openInstallBookmark?.());
   el.querySelector("#btn-clean-sites").onclick = async () => {
     const btn = el.querySelector("#btn-clean-sites");
     btn.disabled = true; btn.textContent = "Cleaning…";
@@ -1070,19 +1111,23 @@ export function renderSettings(el, ctx) {
       const fid = form.dataset.firmform;
       const existing = firms.find((f) => f.id === fid) || {};
       const cleanSites = [...new Set(String(form.sitesCsv.value || "").split(",").map(canonicalSiteName).filter(Boolean))].sort((a, b) => a.localeCompare(b)).join(", ");
-      await ctx.saveDoc("profile", fid, {
-        companyName: form.companyName.value.trim(),
-        shortCode: form.shortCode.value.trim().toUpperCase(),
-        ownerName: existing.ownerName || "",
-        phone: existing.phone || "",
-        email: existing.email || "",
-        address: form.address.value.trim(),
-        gstNumber: form.gstNumber.value.trim().toUpperCase(),
-        panNumber: form.panNumber.value.trim().toUpperCase(),
-        sitesCsv: cleanSites,
-        defaultSlipFooter: existing.defaultSlipFooter || ""
-      });
-      ctx.toast("Firm profile synced to mobile", "ok");
+      try {
+        await ctx.saveDoc("profile", fid, {
+          companyName: form.companyName.value.trim(),
+          shortCode: form.shortCode.value.trim().toUpperCase(),
+          ownerName: existing.ownerName || "",
+          phone: existing.phone || "",
+          email: existing.email || "",
+          address: form.address.value.trim(),
+          gstNumber: form.gstNumber.value.trim().toUpperCase(),
+          panNumber: form.panNumber.value.trim().toUpperCase(),
+          sitesCsv: cleanSites,
+          defaultSlipFooter: existing.defaultSlipFooter || ""
+        });
+        ctx.toast("Firm profile synced to mobile", "ok");
+      } catch (err) {
+        ctx.toast(`Could not save firm: ${err.message}`, "err");
+      }
     };
   });
 }
