@@ -64,6 +64,7 @@ import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SkillLevel
 import com.example.util.AllInOneCommitSummary
 import com.example.util.AllInOneImportEngine
 import com.example.util.ImportPreviewRow
@@ -79,6 +80,7 @@ fun AllInOneImportScreen(
     firms: List<BusinessProfile>,
     employees: List<Employee>,
     attendanceRecords: List<AttendanceEntry>,
+    skillLevels: List<SkillLevel> = emptyList(),
     initialFirmId: String,
     initialSite: String,
     isSaving: Boolean,
@@ -149,7 +151,7 @@ fun AllInOneImportScreen(
             )
             isExporting = false
             res.onSuccess { file ->
-                val label = singleTab?.sheetTitle ?: "5-Tab All-in-One Template"
+                val label = singleTab?.sheetTitle ?: "6-Tab All-in-One Template"
                 XlsxEngine.shareXlsxFile(
                     context = context,
                     xlsxFile = file,
@@ -179,7 +181,8 @@ fun AllInOneImportScreen(
                 targetSite = uploadSite,
                 targetMonthYear = uploadMonth,
                 allEmployees = employees,
-                attendanceRecords = attendanceRecords
+                attendanceRecords = attendanceRecords,
+                skillLevels = skillLevels
             )
             isParsing = false
             res.onSuccess { parsed ->
@@ -333,7 +336,7 @@ fun AllInOneImportScreen(
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
                             }
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Export 5-Tab All-in-One .xlsx", fontWeight = FontWeight.Bold)
+                            Text("Export 6-Tab All-in-One .xlsx", fontWeight = FontWeight.Bold)
                         }
 
                         Text(

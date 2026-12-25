@@ -28,6 +28,7 @@ import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.data.model.SkillLevel
 import com.example.data.model.UiState
 import com.example.util.AllInOneCommitSummary
 import com.example.util.AttendanceImportEngine
@@ -169,6 +170,18 @@ class CrewBookViewModel(
                 scope = viewModelScope,
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = DefaultFirms.list.map { it.copy(userId = currentUserId) }
+            )
+
+    val skillLevelsState: StateFlow<List<SkillLevel>> =
+        repository.observeSkillLevels(currentUserId)
+            .catch { error ->
+                handleStreamError("skill_levels", error)
+                emit(emptyList())
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyList()
             )
 
     val deductionConfigsState: StateFlow<List<DeductionConfig>> =
@@ -690,7 +703,8 @@ class CrewBookViewModel(
                 sheetType = sheetType,
                 rows = rows,
                 existingEmployees = currentEmployees(),
-                targetSite = siteLocation
+                targetSite = siteLocation,
+                skillLevels = skillLevelsState.value
             )
             _isSaving.value = false
             res.fold(
@@ -1367,6 +1381,108 @@ class CrewBookViewModel(
                 _events.emit(CrewBookEvent.ShowError(err.message ?: "All-in-One Import failed"))
             }
             onResult(res)
+        }
+    }
+
+    fun saveSkillLevel(
+        skill: SkillLevel,
+        syncAssignedWorkers: Boolean = false,
+        applyActualRates: Boolean = true,
+        applyComplianceRates: Boolean = true,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.saveSkillLevel(currentUserId, skill)
+            res.fold(
+                onSuccess = { savedId ->
+                    val resolved = skill.copy(id = savedId)
+                    var syncedCount = 0
+                    if (syncAssignedWorkers && (applyActualRates || applyComplianceRates)) {
+                        val assignedIds = currentEmployees()
+                            .filter { it.skillLevelId == savedId }
+                            .map { it.id }
+                        if (assignedIds.isNotEmpty()) {
+                            repository.assignSkillLevelBatch(
+                                userId = currentUserId,
+                                employeeIds = assignedIds,
+                                skill = resolved,
+                                applyActualRates = applyActualRates,
+                                applyComplianceRates = applyComplianceRates
+                            ).onSuccess { syncedCount = it }
+                        }
+                    }
+                    _isSaving.value = false
+                    val suffix = if (syncedCount > 0) " • Updated $syncedCount worker(s)" else ""
+                    _events.emit(CrewBookEvent.ShowMessage("Saved skill \"${skill.name}\"$suffix"))
+                    onDone()
+                },
+                onFailure = { err ->
+                    _isSaving.value = false
+                    _events.emit(CrewBookEvent.ShowError(err.message ?: "Failed to save skill level"))
+                }
+            )
+        }
+    }
+
+    fun deleteSkillLevel(skill: SkillLevel) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.deleteSkillLevel(currentUserId, skill.id)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Deleted skill \"${skill.name}\"")) },
+                onFailure = { err -> _events.emit(CrewBookEvent.ShowError(err.message ?: "Delete failed")) }
+            )
+        }
+    }
+
+    fun seedDefaultSkillLevels() {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.seedDefaultSkillLevels(currentUserId)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    val msg = if (count > 0) "Added $count starter skill tiers" else "Starter skill tiers already added"
+                    _events.emit(CrewBookEvent.ShowMessage(msg))
+                },
+                onFailure = { err -> _events.emit(CrewBookEvent.ShowError(err.message ?: "Could not load presets")) }
+            )
+        }
+    }
+
+    fun assignSkillLevelToEmployees(
+        employeeIds: List<String>,
+        skill: SkillLevel,
+        applyActualRates: Boolean = true,
+        applyComplianceRates: Boolean = true,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.assignSkillLevelBatch(
+                userId = currentUserId,
+                employeeIds = employeeIds,
+                skill = skill,
+                applyActualRates = applyActualRates,
+                applyComplianceRates = applyComplianceRates
+            )
+            _isSaving.value = false
+            res.fold(
+                onSuccess = { count ->
+                    val rateNote = buildList {
+                        if (applyActualRates && (skill.actualDailyRate > 0 || skill.actualOtHourlyRate > 0)) add("Actual")
+                        if (applyComplianceRates && (skill.complianceDailyRate > 0 || skill.complianceOtHourlyRate > 0)) add("Compliance")
+                    }.joinToString(" & ")
+                    val suffix = if (rateNote.isNotEmpty()) " ($rateNote rates applied)" else ""
+                    _events.emit(CrewBookEvent.ShowMessage("Assigned \"${skill.name}\" to $count worker(s)$suffix"))
+                    onDone()
+                },
+                onFailure = { err ->
+                    _events.emit(CrewBookEvent.ShowError(err.message ?: "Skill assignment failed"))
+                }
+            )
         }
     }
 

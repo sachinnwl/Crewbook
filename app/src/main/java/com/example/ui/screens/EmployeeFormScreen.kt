@@ -74,6 +74,7 @@ import com.example.data.model.EmployeeDoc
 import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SkillLevel
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.KycOcrReviewDialog
@@ -92,6 +93,7 @@ fun EmployeeFormScreen(
     existingEmployees: List<Employee> = emptyList(),
     existingDocs: List<EmployeeDoc> = emptyList(),
     prefillCandidate: Candidate? = null,
+    skillLevels: List<SkillLevel> = emptyList(),
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -176,6 +178,8 @@ fun EmployeeFormScreen(
     var complianceOtHourlyRate by remember(existingEmployee) {
         mutableStateOf(existingEmployee?.complianceOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
     }
+    var selectedSkillLevelId by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelId.orEmpty()) }
+    var selectedSkillLevelName by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelName.orEmpty()) }
     var pfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.pfApplicable ?: true) }
     var esicApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.esicApplicable ?: true) }
     var ptrcApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.ptrcApplicable ?: true) }
@@ -695,7 +699,50 @@ fun EmployeeFormScreen(
             }
 
             // Separate Actual vs Compliance Daily Rates
-            FormCard("Daily Wage Rates — Actual vs Compliance") {
+            FormCard("Skill Level & Daily Wage Rates") {
+                if (skillLevels.isNotEmpty()) {
+                    Text(
+                        text = "Skill Level (tap to auto-fill rates)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        skillLevels.forEach { sk ->
+                            val isSelected = selectedSkillLevelId == sk.id
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = {
+                                    selectedSkillLevelId = sk.id
+                                    selectedSkillLevelName = sk.name
+                                    if (sk.actualDailyRate > 0.0) actualDailyRate = PayrollFormatters.formatNumber(sk.actualDailyRate)
+                                    if (sk.actualOtHourlyRate > 0.0) actualOtHourlyRate = PayrollFormatters.formatNumber(sk.actualOtHourlyRate)
+                                    if (sk.complianceDailyRate > 0.0) complianceDailyRate = PayrollFormatters.formatNumber(sk.complianceDailyRate)
+                                    if (sk.complianceOtHourlyRate > 0.0) complianceOtHourlyRate = PayrollFormatters.formatNumber(sk.complianceOtHourlyRate)
+                                },
+                                label = { Text(sk.name, maxLines = 1) },
+                                modifier = Modifier.testTag("form_skill_chip_${sk.id}")
+                            )
+                        }
+                        if (selectedSkillLevelId.isNotBlank()) {
+                            TextButton(
+                                onClick = {
+                                    selectedSkillLevelId = ""
+                                    selectedSkillLevelName = ""
+                                }
+                            ) { Text("Clear") }
+                        }
+                    }
+                    if (selectedSkillLevelName.isNotBlank()) {
+                        Text(
+                            text = "Rates linked to \"$selectedSkillLevelName\" — you can still adjust manually below.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Text(
                     text = "Kept separate so Actual Labour Payment and Compliance sheets never mix.",
                     style = MaterialTheme.typography.bodySmall,
@@ -955,6 +1002,8 @@ fun EmployeeFormScreen(
                         actualOtHourlyRate = actualOtHourlyRate.toDoubleOrNull() ?: 0.0,
                         complianceDailyRate = complianceDailyRate.toDoubleOrNull() ?: 0.0,
                         complianceOtHourlyRate = complianceOtHourlyRate.toDoubleOrNull() ?: 0.0,
+                        skillLevelId = selectedSkillLevelId,
+                        skillLevelName = selectedSkillLevelName,
                         pfApplicable = pfApplicable,
                         esicApplicable = esicApplicable,
                         ptrcApplicable = ptrcApplicable,

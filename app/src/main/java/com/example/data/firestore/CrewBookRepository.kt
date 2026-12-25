@@ -22,9 +22,11 @@ import com.example.data.model.PpeIssue
 import com.example.data.model.PpeStatus
 import com.example.data.model.RequisitionStatus
 import com.example.data.model.RequisitionUrgency
+import com.example.data.model.DefaultSkillLevels
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.data.model.SkillLevel
 import com.example.util.AllInOneCommitSummary
 import com.example.util.AttendanceImportEngine
 import com.example.util.AttendanceImportResult
@@ -525,6 +527,8 @@ class CrewBookRepository(
                 "isPinned" to employee.isPinned,
                 "bloodGroup" to employee.bloodGroup.trim().uppercase(Locale.US).take(10),
                 "fatherOrSpouseName" to employee.fatherOrSpouseName.trim().take(100),
+                "skillLevelId" to employee.skillLevelId.trim().take(128),
+                "skillLevelName" to employee.skillLevelName.trim().take(60),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
@@ -717,7 +721,8 @@ class CrewBookRepository(
         sheetType: SalarySheetType,
         rows: List<ParsedRateRow>,
         existingEmployees: List<Employee>,
-        targetSite: String = com.example.data.model.DefaultSites.ALL_SITES
+        targetSite: String = com.example.data.model.DefaultSites.ALL_SITES,
+        skillLevels: List<SkillLevel> = emptyList()
     ): Result<RateImportResult> {
         val path = "users/$userId/employees"
         return try {
@@ -733,6 +738,12 @@ class CrewBookRepository(
             val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
             val byEsi = firmEmps.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
             val byName = firmEmps.associateBy { EcrParser.normalizeName(it.fullName) }
+
+            val skillByKey = mutableMapOf<String, SkillLevel>()
+            skillLevels.forEach { sk ->
+                skillByKey[DefaultSkillLevels.normalizeKey(sk.name)] = sk
+                if (sk.shortCode.isNotBlank()) skillByKey[DefaultSkillLevels.normalizeKey(sk.shortCode)] = sk
+            }
 
             var updated = 0
             var unmatched = 0
@@ -753,12 +764,24 @@ class CrewBookRepository(
                 if (r.siteLocation.isNotBlank()) {
                     updates["siteLocation"] = r.siteLocation.trim().take(120)
                 }
+
+                val matchedSkill = r.skillLevelName.trim().takeIf { it.isNotEmpty() }?.let { rawSkill ->
+                    skillByKey[DefaultSkillLevels.normalizeKey(rawSkill)]
+                }
+                if (matchedSkill != null) {
+                    updates["skillLevelId"] = matchedSkill.id
+                    updates["skillLevelName"] = matchedSkill.name.take(60)
+                }
+
+                val effectiveDaily = r.dailyRate ?: matchedSkill?.dailyRateFor(sheetType)?.takeIf { it > 0.0 }
+                val effectiveOt = r.otHourlyRate ?: matchedSkill?.otHourlyRateFor(sheetType)?.takeIf { it > 0.0 }
+
                 if (sheetType == SalarySheetType.ACTUAL) {
-                    r.dailyRate?.let { updates["actualDailyRate"] = it.coerceIn(0.0, 500_000.0) }
-                    r.otHourlyRate?.let { updates["actualOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
+                    effectiveDaily?.let { updates["actualDailyRate"] = it.coerceIn(0.0, 500_000.0) }
+                    effectiveOt?.let { updates["actualOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
                 } else {
-                    r.dailyRate?.let { updates["complianceDailyRate"] = it.coerceIn(0.0, 500_000.0) }
-                    r.otHourlyRate?.let { updates["complianceOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
+                    effectiveDaily?.let { updates["complianceDailyRate"] = it.coerceIn(0.0, 500_000.0) }
+                    effectiveOt?.let { updates["complianceOtHourlyRate"] = it.coerceIn(0.0, 100_000.0) }
                 }
 
                 if (updates.size > 1) {
@@ -1997,7 +2020,7 @@ class CrewBookRepository(
 
             rows.forEach { row ->
                 when (row.tabKind) {
-                    ImportTabKind.EMPLOYEES, ImportTabKind.RATES, ImportTabKind.BANK -> {
+                    ImportTabKind.EMPLOYEES, ImportTabKind.ACTUAL_RATES, ImportTabKind.COMPLIANCE_RATES, ImportTabKind.BANK -> {
                         val existing = row.matchedEmployee
                         val payload = mutableMapOf<String, Any>()
                         row.rawText.forEach { (k, v) ->
@@ -2128,6 +2151,170 @@ class CrewBookRepository(
                     addedAdvances = addedAdv
                 )
             )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Worker Skill Levels & Standard Rate Cards ----
+    fun observeSkillLevels(userId: String): Flow<List<SkillLevel>> =
+        db.collection("users").document(userId).collection("skill_levels")
+            .snapshots()
+            .map { snapshot ->
+                snapshot.toObjects(
+                    SkillLevel::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.US) }))
+            }
+            .catch { error ->
+                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/skill_levels", userId)
+                throw error
+            }
+
+    suspend fun saveSkillLevel(userId: String, skill: SkillLevel): Result<String> {
+        val isCreate = skill.id.isBlank()
+        var docPath = "users/$userId/skill_levels/${skill.id}"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val cleanName = skill.name.trim().take(60)
+            require(cleanName.isNotEmpty()) { "Skill level name is required." }
+            val col = db.collection("users").document(uid).collection("skill_levels")
+            val docRef = if (isCreate) col.document() else col.document(skill.id)
+            docPath = docRef.path
+
+            val fields = mapOf(
+                "name" to cleanName,
+                "shortCode" to skill.shortCode.trim().uppercase(Locale.US).take(12),
+                "actualDailyRate" to skill.actualDailyRate.coerceIn(0.0, 500_000.0),
+                "actualOtHourlyRate" to skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0),
+                "complianceDailyRate" to skill.complianceDailyRate.coerceIn(0.0, 500_000.0),
+                "complianceOtHourlyRate" to skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0),
+                "sortOrder" to skill.sortOrder.coerceIn(0, 10_000),
+                "notes" to skill.notes.trim().take(250),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isCreate) {
+                val createMap = fields.toMutableMap().apply {
+                    put("userId", uid)
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+                docRef.set(createMap).await()
+            } else {
+                val existing = docRef.get().await()
+                if (existing.exists()) {
+                    docRef.update(fields).await()
+                } else {
+                    val createMap = fields.toMutableMap().apply {
+                        put("userId", uid)
+                        put("createdAt", FieldValue.serverTimestamp())
+                    }
+                    docRef.set(createMap).await()
+                }
+            }
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSkillLevel(userId: String, skillId: String): Result<Unit> {
+        val docPath = "users/$userId/skill_levels/$skillId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            require(skillId.isNotBlank()) { "Skill level ID is required." }
+            db.collection("users").document(uid)
+                .collection("skill_levels").document(skillId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedDefaultSkillLevels(userId: String): Result<Int> {
+        val path = "users/$userId/skill_levels"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val col = db.collection("users").document(uid).collection("skill_levels")
+            val existing = col.get().await().documents.map { it.id }.toSet()
+            val batch = db.batch()
+            var added = 0
+            DefaultSkillLevels.starters.forEach { sk ->
+                if (!existing.contains(sk.id)) {
+                    batch.set(
+                        col.document(sk.id),
+                        mapOf(
+                            "userId" to uid,
+                            "name" to sk.name,
+                            "shortCode" to sk.shortCode,
+                            "actualDailyRate" to sk.actualDailyRate,
+                            "actualOtHourlyRate" to sk.actualOtHourlyRate,
+                            "complianceDailyRate" to sk.complianceDailyRate,
+                            "complianceOtHourlyRate" to sk.complianceOtHourlyRate,
+                            "sortOrder" to sk.sortOrder,
+                            "notes" to sk.notes,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    added++
+                }
+            }
+            if (added > 0) batch.commit().await()
+            Result.success(added)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun assignSkillLevelBatch(
+        userId: String,
+        employeeIds: List<String>,
+        skill: SkillLevel,
+        applyActualRates: Boolean = true,
+        applyComplianceRates: Boolean = true
+    ): Result<Int> {
+        val uniqueIds = employeeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (uniqueIds.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Select at least one employee."))
+        }
+        val path = "users/$userId/employees"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val empCol = db.collection("users").document(uid).collection("employees")
+            val updates = mutableMapOf<String, Any>(
+                "skillLevelId" to skill.id.trim().take(128),
+                "skillLevelName" to skill.name.trim().take(60),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (applyActualRates) {
+                if (skill.actualDailyRate > 0.0) updates["actualDailyRate"] = skill.actualDailyRate.coerceIn(0.0, 500_000.0)
+                if (skill.actualOtHourlyRate > 0.0) updates["actualOtHourlyRate"] = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0)
+            }
+            if (applyComplianceRates) {
+                if (skill.complianceDailyRate > 0.0) updates["complianceDailyRate"] = skill.complianceDailyRate.coerceIn(0.0, 500_000.0)
+                if (skill.complianceOtHourlyRate > 0.0) updates["complianceOtHourlyRate"] = skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0)
+            }
+            uniqueIds.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { empId ->
+                    batch.update(empCol.document(empId), updates)
+                }
+                batch.commit().await()
+            }
+            Result.success(uniqueIds.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

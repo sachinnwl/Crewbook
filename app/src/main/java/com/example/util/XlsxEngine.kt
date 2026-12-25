@@ -54,7 +54,8 @@ data class ParsedRateRow(
     val pfApplicable: Boolean?,
     val esicApplicable: Boolean?,
     val ptrcApplicable: Boolean?,
-    val selected: Boolean = true
+    val selected: Boolean = true,
+    val skillLevelName: String = ""
 )
 
 data class ParsedSheetOption(
@@ -121,6 +122,7 @@ object XlsxEngine {
                         "UAN Number",
                         "ESI Number",
                         "Designation",
+                        "Skill Level",
                         "Daily Wage Rate (INR)",
                         "OT Hourly Rate (Optional)"
                     ).map { CellVal.Text(it) },
@@ -141,6 +143,7 @@ object XlsxEngine {
                             CellVal.Text(emp.uanNumber),
                             CellVal.Text(emp.esiNumber),
                             CellVal.Text(emp.designation),
+                            CellVal.Text(emp.skillLevelName),
                             if (daily > 0.0) CellVal.Num(daily) else CellVal.Text(""),
                             if (otHr > 0.0) CellVal.Num(otHr) else CellVal.Text("")
                         ),
@@ -162,7 +165,7 @@ object XlsxEngine {
                     WorkbookSheet(
                         name = tabName,
                         rows = rows,
-                        columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 22.0, 22.0)
+                        columnWidths = listOf(12.0, 26.0, 18.0, 16.0, 15.0, 16.0, 16.0, 22.0, 22.0)
                     )
                 )
             )
@@ -590,6 +593,9 @@ object XlsxEngine {
         val pfAppCol = findCol { h -> h.contains("pf applicable") || h == "pf?" || h == "pf (y/n)" }
         val esiAppCol = findCol { h -> h.contains("esic applicable") || h.contains("esi applicable") || h == "esic?" || h == "esi?" }
         val ptAppCol = findCol { h -> h.contains("ptrc applicable") || h.contains("pt applicable") || h == "ptrc?" }
+        val skillCol = findCol { h ->
+            h.contains("skill level") || h == "skill" || h.contains("skill tier") || h == "category" || h == "grade"
+        }
 
         if (nameCol < 0 && codeCol < 0 && uanCol < 0) {
             return emptyList<ParsedRateRow>() to rawHeaders
@@ -616,6 +622,7 @@ object XlsxEngine {
             val pfApp = parseBool(cell(pfAppCol))
             val esiApp = parseBool(cell(esiAppCol))
             val ptApp = parseBool(cell(ptAppCol))
+            val skillName = cell(skillCol)
 
             ParsedRateRow(
                 rowKey = "${idx}_${empCode}_${uan}_$fullName",
@@ -631,7 +638,8 @@ object XlsxEngine {
                 ptrcOverride = ptOv,
                 pfApplicable = pfApp,
                 esicApplicable = esiApp,
-                ptrcApplicable = ptApp
+                ptrcApplicable = ptApp,
+                skillLevelName = skillName
             )
         }
         return parsed to rawHeaders

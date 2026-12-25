@@ -63,6 +63,7 @@ import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
+import com.example.data.model.SkillLevel
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.EcrParser
@@ -82,6 +83,7 @@ fun RateSheetScreen(
     initialSite: String = DefaultSites.ALL_SITES,
     initialSheetType: SalarySheetType,
     employees: List<Employee>,
+    skillLevels: List<SkillLevel> = emptyList(),
     isSaving: Boolean,
     onBack: () -> Unit,
     onExportTemplate: (firm: BusinessProfile, sheetType: SalarySheetType, siteLocation: String) -> Unit,
@@ -183,7 +185,12 @@ fun RateSheetScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Excel Rate Sheets", style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        if (selectedSheetType == SalarySheetType.ACTUAL) "Actual Rate Uploader" else "Compliance Rate Uploader",
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
                 navigationIcon = {
                     IconButton(onClick = onBack, modifier = Modifier.testTag("rate_sheet_back_button")) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -287,7 +294,7 @@ fun RateSheetScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("2. Export Crew List to Excel (.xlsx)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                         Text(
-                            text = "Exports ${firmEmployees.size} employees of $scopeLabel sorted site-wise. Enter Daily Wage Rate & OT Hourly Rate in Excel, then import back to sync everywhere.",
+                            text = "Exports ${firmEmployees.size} employees of $scopeLabel sorted site-wise with a Skill Level column. Enter a Skill Level (auto-fills rate), a custom Daily/OT Rate, or both!",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -503,12 +510,27 @@ fun RateSheetScreen(
                                         contentColor = if (match != null) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onErrorContainer
                                     )
                                 }
+                                val matchedSkill = row.skillLevelName.trim().takeIf { it.isNotEmpty() }?.let { rawSk ->
+                                    val key = com.example.data.model.DefaultSkillLevels.normalizeKey(rawSk)
+                                    skillLevels.firstOrNull {
+                                        com.example.data.model.DefaultSkillLevels.normalizeKey(it.name) == key ||
+                                            (it.shortCode.isNotBlank() && com.example.data.model.DefaultSkillLevels.normalizeKey(it.shortCode) == key)
+                                    }
+                                }
+                                val previewDaily = row.dailyRate ?: matchedSkill?.dailyRateFor(selectedSheetType)?.takeIf { it > 0.0 }
+                                val previewOt = row.otHourlyRate ?: matchedSkill?.otHourlyRateFor(selectedSheetType)?.takeIf { it > 0.0 }
                                 val rateLine = buildList {
                                     row.siteLocation.takeIf { it.isNotBlank() }?.let { add("Site: $it") }
-                                    row.dailyRate?.let {
-                                        add("Day: ${PayrollFormatters.formatInr(oldRate)} → ${PayrollFormatters.formatInr(it)}")
+                                    if (matchedSkill != null) add("Skill: ${matchedSkill.name}")
+                                    else if (row.skillLevelName.isNotBlank()) add("Skill?: ${row.skillLevelName}")
+                                    previewDaily?.let {
+                                        val tag = if (row.dailyRate == null && matchedSkill != null) " (auto)" else ""
+                                        add("Day: ${PayrollFormatters.formatInr(oldRate)} → ${PayrollFormatters.formatInr(it)}$tag")
                                     }
-                                    row.otHourlyRate?.let { add("OT/hr: ${PayrollFormatters.formatInr(it, true)}") }
+                                    previewOt?.let {
+                                        val tag = if (row.otHourlyRate == null && matchedSkill != null) " (auto)" else ""
+                                        add("OT/hr: ${PayrollFormatters.formatInr(it, true)}$tag")
+                                    }
                                 }.joinToString("  •  ")
                                 if (rateLine.isNotBlank()) {
                                     Text(

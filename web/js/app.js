@@ -13,7 +13,7 @@ import {
   renderSalarySheets, renderSlips
 } from "./modules-core.js";
 import {
-  renderAdvances, renderBankPayout, renderRatesAndUploads,
+  renderAdvances, renderBankPayout, renderRatesAndUploads, renderSkillLevels,
   renderLifecycle, renderPpeLog, renderHiringBoard, renderHrLetters
 } from "./modules-ops.js";
 import {
@@ -333,7 +333,10 @@ const ROUTE_META = {
   home: { title: "Executive Home", render: (el) => renderHome(el, ctx) },
   site_command: { title: "Site Command Center", render: (el) => renderSiteCommand(el, ctx) },
   crew: { title: "Crew Directory", render: (el) => renderCrew(el, ctx) },
-  sheets: { title: "Salary Sheets", render: (el) => renderSalarySheets(el, ctx) },
+  skills: { title: "Skill Levels & Rates", render: (el) => renderSkillLevels(el, ctx) },
+  sheets: { title: "Salary Sheets", render: (el) => renderSalarySheets(el, ctx, "ACTUAL") },
+  sheets_actual: { title: "Actual Salary Sheet (Direct Payout)", render: (el) => renderSalarySheets(el, ctx, "ACTUAL") },
+  sheets_compliance: { title: "Compliance Salary Sheet (PF / ESIC)", render: (el) => renderSalarySheets(el, ctx, "COMPLIANCE") },
   slips: { title: "Salary Slips", render: (el) => renderSlips(el, ctx) },
   lifecycle: { title: "Worker Lifecycle & F&F", render: (el) => renderLifecycle(el, ctx) },
   hr_letters: { title: "HR Letters & Gate Passes", render: (el) => renderHrLetters(el, ctx) },
@@ -341,7 +344,9 @@ const ROUTE_META = {
   ppe: { title: "PPE & Uniform Log", render: (el) => renderPpeLog(el, ctx) },
   advances: { title: "Advance & Bulk Payout", render: (el) => renderAdvances(el, ctx) },
   bank: { title: "Bank NEFT Payout", render: (el) => renderBankPayout(el, ctx) },
-  rates: { title: "Daily & OT Rate Sync", render: (el) => renderRatesAndUploads(el, ctx, "rates") },
+  rates: { title: "Actual Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "actual_rates") },
+  rates_actual: { title: "Actual Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "actual_rates") },
+  rates_compliance: { title: "Compliance Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "compliance_rates") },
   uploads: { title: "Mandays & OT Upload", render: (el) => renderRatesAndUploads(el, ctx, "uploads") },
   importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
   ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
@@ -376,7 +381,9 @@ function renderSidebar() {
         ["home", "Home", critAlerts ? `${critAlerts}` : "", critAlerts ? "danger" : ""],
         ["site_command", "Site Command", "", ""],
         ["crew", "Crew", `${activeCrew}`, ""],
-        ["sheets", "Salary Sheets", "", ""],
+        ["skills", "Skill Levels & Rates", `${(state.skill_levels || []).length || ""}`, ""],
+        ["sheets_actual", "Actual Salary Sheet", "", ""],
+        ["sheets_compliance", "Compliance Sheet", "", ""],
         ["slips", "Salary Slips", unpaidSlips ? `${unpaidSlips}` : "", unpaidSlips ? "warn" : ""]
       ]
     },
@@ -394,8 +401,9 @@ function renderSidebar() {
       items: [
         ["advances", "Advances & Bulk Pay", "", ""],
         ["bank", "Bank NEFT Payout", "", ""],
-        ["importer", "All-in-One Importer", "NEW", ""],
-        ["rates", "Rate Sync (Excel)", "", ""],
+        ["importer", "All-in-One Importer", "6-TAB", ""],
+        ["rates_actual", "Actual Rate Upload", "", ""],
+        ["rates_compliance", "Comp. Rate Upload", "", ""],
         ["uploads", "Mandays & OT Upload", "", ""]
       ]
     },
@@ -529,7 +537,12 @@ window.addEventListener("appinstalled", () => {
 
 const getCanonicalAppUrl = () => {
   if (window.location.hostname.endsWith(".github.io")) {
-    return `${window.location.origin}/LABOUR-/`;
+    const segs = window.location.pathname.split("/").filter(Boolean);
+    const repo = segs.length > 0 && segs[0] !== "web" ? `/${segs[0]}/` : "/";
+    return `${window.location.origin}${repo}`;
+  }
+  if (window.location.protocol.startsWith("http")) {
+    return `${window.location.origin}/`;
   }
   return LIVE_APP_URL;
 };

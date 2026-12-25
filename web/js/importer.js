@@ -3,11 +3,11 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, todayIso, monthLabel,
   sitesForFirm, exportWorkbookXlsx, readSpreadsheetWorkbook, firmShort, normalizeFirmId,
-  normalizeIsoDate
+  normalizeIsoDate, findSkillLevel
 } from "./engines.js";
 
 const EMP_HEADERS = [
-  "Emp Code", "Full Name", "Firm", "Site", "Designation", "Department",
+  "Emp Code", "Full Name", "Firm", "Site", "Skill Level", "Designation", "Department",
   "Status", "Gender", "Date of Joining", "Date of Birth", "Father / Spouse Name",
   "Blood Group", "Mobile", "Emergency Contact", "Aadhaar Number", "PAN Number",
   "UAN Number", "ESIC Number", "Bank Name", "Bank Account Number", "IFSC Code",
@@ -16,10 +16,14 @@ const EMP_HEADERS = [
   "PF Applicable", "ESIC Applicable", "PTRC Applicable", "MLWF Applicable", "Notes"
 ];
 
-const RATE_HEADERS = [
-  "Emp Code", "Full Name", "Site",
-  "Actual Daily Rate", "Actual OT Hourly Rate",
-  "Compliance Daily Rate", "Compliance OT Hourly Rate"
+const ACTUAL_RATE_HEADERS = [
+  "Emp Code", "Full Name", "Site", "Skill Level",
+  "Actual Daily Rate", "Actual OT Hourly Rate", "Notes"
+];
+
+const COMP_RATE_HEADERS = [
+  "Emp Code", "Full Name", "Site", "Skill Level",
+  "Compliance Daily Rate", "Compliance OT Hourly Rate", "Notes"
 ];
 
 const MANDAY_HEADERS = [
@@ -75,7 +79,15 @@ const rowGetter = (rawRow) => {
 const detectSheetKind = (sheetName, headers) => {
   const sn = normKey(sheetName);
   const hn = new Set((headers || []).map(normKey));
-  if (sn.includes("rate")) return "RATES";
+  if (sn.includes("compliance") && sn.includes("rate")) return "COMPLIANCE_RATES";
+  if (sn.includes("comp") && sn.includes("rate")) return "COMPLIANCE_RATES";
+  if (sn.includes("actual") && sn.includes("rate")) return "ACTUAL_RATES";
+  if (sn.includes("rate")) {
+    const hasComp = hn.has("compliancedailyrate") || hn.has("comprate");
+    const hasActual = hn.has("actualdailyrate") || hn.has("actualrate");
+    if (hasComp && !hasActual) return "COMPLIANCE_RATES";
+    return "ACTUAL_RATES";
+  }
   if (sn.includes("manday") || sn.includes("attendance") || sn.includes("ot")) return "MANDAYS";
   if (sn.includes("advance")) return "ADVANCES";
   if (sn.includes("bank") || sn.includes("neft")) return "BANK";
@@ -83,7 +95,8 @@ const detectSheetKind = (sheetName, headers) => {
 
   if (hn.has("presentdays") || hn.has("mandays") || hn.has("otdays")) return "MANDAYS";
   if (hn.has("amount") && (hn.has("type") || hn.has("typeadvancerecovery") || hn.has("paymentmode"))) return "ADVANCES";
-  if (hn.has("actualdailyrate") && !hn.has("designation") && !hn.has("dateofjoining")) return "RATES";
+  if (hn.has("compliancedailyrate") && !hn.has("actualdailyrate") && !hn.has("designation")) return "COMPLIANCE_RATES";
+  if ((hn.has("actualdailyrate") || hn.has("skilllevel")) && !hn.has("designation") && !hn.has("dateofjoining")) return "ACTUAL_RATES";
   if (hn.has("bankaccountnumber") && !hn.has("actualdailyrate") && !hn.has("dateofjoining")) return "BANK";
   return "EMPLOYEES";
 };
@@ -95,7 +108,7 @@ function buildSheetExportData(kind, crew, attMap, firmName, prefill) {
     if (prefill) {
       for (const e of crew) {
         rows.push([
-          e.empCode || "", e.fullName || "", e.firmName || firmName, e.siteLocation || "",
+          e.empCode || "", e.fullName || "", e.firmName || firmName, e.siteLocation || "", e.skillLevelName || "",
           e.designation || "", e.department || "", e.employmentStatus || "ACTIVE",
           e.gender || "", normalizeIsoDate(e.dateOfJoining || ""), normalizeIsoDate(e.dateOfBirth || ""),
           e.fatherOrSpouseName || "", e.bloodGroup || "", e.mobileNumber || "",
@@ -111,18 +124,29 @@ function buildSheetExportData(kind, crew, attMap, firmName, prefill) {
     }
     return { name: "Employee Details", rows, widths: EMP_HEADERS.map(() => 18) };
   }
-  if (kind === "RATES") {
-    const rows = [RATE_HEADERS];
+  if (kind === "ACTUAL_RATES") {
+    const rows = [ACTUAL_RATE_HEADERS];
     if (prefill) {
       for (const e of crew) {
         rows.push([
-          e.empCode || "", e.fullName || "", e.siteLocation || "",
-          num(e.actualDailyRate) || "", num(e.actualOtHourlyRate) || "",
-          num(e.complianceDailyRate) || "", num(e.complianceOtHourlyRate) || ""
+          e.empCode || "", e.fullName || "", e.siteLocation || "", e.skillLevelName || "",
+          num(e.actualDailyRate) || "", num(e.actualOtHourlyRate) || "", ""
         ]);
       }
     }
-    return { name: "Daily & OT Rates", rows, widths: [12, 24, 16, 16, 18, 18, 18] };
+    return { name: "Actual Rates", rows, widths: [12, 24, 16, 16, 18, 20, 22] };
+  }
+  if (kind === "COMPLIANCE_RATES") {
+    const rows = [COMP_RATE_HEADERS];
+    if (prefill) {
+      for (const e of crew) {
+        rows.push([
+          e.empCode || "", e.fullName || "", e.siteLocation || "", e.skillLevelName || "",
+          num(e.complianceDailyRate) || "", num(e.complianceOtHourlyRate) || "", ""
+        ]);
+      }
+    }
+    return { name: "Compliance Rates", rows, widths: [12, 24, 16, 16, 20, 22, 22] };
   }
   if (kind === "MANDAYS") {
     const rows = [MANDAY_HEADERS];
@@ -238,8 +262,9 @@ export function renderAllInOneImporter(el, ctx) {
         const lockedSite = impSiteMode !== "__ROW__" ? impSiteMode : "";
         const crossSite = emp && lockedSite && String(emp.siteLocation || "").trim().toLowerCase() !== lockedSite.trim().toLowerCase();
 
-        if (kind === "EMPLOYEES" || kind === "RATES" || kind === "BANK") {
+        if (kind === "EMPLOYEES" || kind === "ACTUAL_RATES" || kind === "COMPLIANCE_RATES" || kind === "BANK") {
           const patch = {};
+          const skillLevels = ctx.state.skill_levels || [];
           const setStr = (field, ...aliases) => {
             const v = strVal(get(...aliases));
             if (v) patch[field] = v;
@@ -252,6 +277,17 @@ export function renderAllInOneImporter(el, ctx) {
             const v = parseBool(get(...aliases));
             if (v !== undefined) patch[field] = v;
           };
+
+          const rawSkill = strVal(get("Skill Level", "Skill", "Skill Tier", "Category", "Grade"));
+          const matchedSkill = rawSkill ? findSkillLevel(skillLevels, rawSkill) : null;
+          if (kind === "EMPLOYEES" || kind === "ACTUAL_RATES" || kind === "COMPLIANCE_RATES") {
+            if (matchedSkill) {
+              patch.skillLevelId = matchedSkill.id;
+              patch.skillLevelName = matchedSkill.name;
+            } else if (rawSkill) {
+              patch.skillLevelName = rawSkill;
+            }
+          }
 
           if (kind === "EMPLOYEES") {
             setStr("empCode", "Emp Code", "EmpCode", "Code");
@@ -289,11 +325,28 @@ export function renderAllInOneImporter(el, ctx) {
             if (ifsc) patch.ifscCode = ifsc;
           }
 
-          if (kind === "EMPLOYEES" || kind === "RATES") {
-            setNum("actualDailyRate", "Actual Daily Rate", "ActualDailyRate", "Actual Rate");
-            setNum("actualOtHourlyRate", "Actual OT Hourly Rate", "ActualOtHourlyRate", "Actual OT Rate");
-            setNum("complianceDailyRate", "Compliance Daily Rate", "ComplianceDailyRate", "Comp Rate");
-            setNum("complianceOtHourlyRate", "Compliance OT Hourly Rate", "ComplianceOtHourlyRate", "Comp OT Rate");
+          if (kind === "EMPLOYEES" || kind === "ACTUAL_RATES") {
+            setNum("actualDailyRate", "Actual Daily Rate", "ActualDailyRate", "Actual Rate", "Daily Rate");
+            setNum("actualOtHourlyRate", "Actual OT Hourly Rate", "ActualOtHourlyRate", "Actual OT Rate", "OT Hourly Rate");
+            // Auto-fill blank Actual rates from matched Skill Level while honoring explicit custom rates
+            if (matchedSkill) {
+              if (patch.actualDailyRate === undefined && num(matchedSkill.actualDailyRate) > 0) patch.actualDailyRate = num(matchedSkill.actualDailyRate);
+              if (patch.actualOtHourlyRate === undefined && num(matchedSkill.actualOtHourlyRate) > 0) patch.actualOtHourlyRate = num(matchedSkill.actualOtHourlyRate);
+            }
+          }
+
+          if (kind === "EMPLOYEES" || kind === "COMPLIANCE_RATES" || kind === "ACTUAL_RATES") {
+            if (kind === "EMPLOYEES" || kind === "COMPLIANCE_RATES" || parseNum(get("Compliance Daily Rate", "ComplianceDailyRate", "Comp Rate")) !== undefined) {
+              setNum("complianceDailyRate", "Compliance Daily Rate", "ComplianceDailyRate", "Comp Rate", "Daily Rate");
+            }
+            if (kind === "EMPLOYEES" || kind === "COMPLIANCE_RATES" || parseNum(get("Compliance OT Hourly Rate", "ComplianceOtHourlyRate", "Comp OT Rate")) !== undefined) {
+              setNum("complianceOtHourlyRate", "Compliance OT Hourly Rate", "ComplianceOtHourlyRate", "Comp OT Rate", "OT Hourly Rate");
+            }
+            // Auto-fill blank Compliance rates from matched Skill Level when importing Employees or Compliance Rates
+            if ((kind === "EMPLOYEES" || kind === "COMPLIANCE_RATES") && matchedSkill) {
+              if (patch.complianceDailyRate === undefined && num(matchedSkill.complianceDailyRate) > 0) patch.complianceDailyRate = num(matchedSkill.complianceDailyRate);
+              if (patch.complianceOtHourlyRate === undefined && num(matchedSkill.complianceOtHourlyRate) > 0) patch.complianceOtHourlyRate = num(matchedSkill.complianceOtHourlyRate);
+            }
           }
 
           if (emp) {
@@ -448,9 +501,9 @@ export function renderAllInOneImporter(el, ctx) {
         <div>
           <div class="small" style="opacity:.82">CENTRAL DATA HUB • ZERO ACCIDENTAL OVERWRITES</div>
           <div style="font-size:24px;font-weight:800;margin-top:4px">All-in-One Data Importer</div>
-          <div class="small" style="opacity:.86;margin-top:4px">Export one 5-tab Excel workbook (Employee Details, Rates, Mandays &amp; OT, Advances, Bank Details). Re-select Firm &amp; Site safely when uploading. Blank cells are always skipped.</div>
+          <div class="small" style="opacity:.86;margin-top:4px">Export one 6-tab Excel workbook (Employee Details, Actual Rates, Compliance Rates, Mandays &amp; OT, Advances, Bank Details). Blank rates auto-fill from each worker's Skill Level; custom rates are always honored.</div>
         </div>
-        <div class="pill ok" style="background:rgba(255,255,255,0.16);color:#fff">Auto-skips blank cells</div>
+        <div class="pill ok" style="background:rgba(255,255,255,0.16);color:#fff">Skill-aware • Skips blanks</div>
       </div>
 
       <div class="grid-2">
@@ -464,10 +517,10 @@ export function renderAllInOneImporter(el, ctx) {
             <button type="button" class="chip ${expPrefill ? "active" : ""}" id="exp-mode-prefill">Pre-filled with Current Crew</button>
             <button type="button" class="chip ${!expPrefill ? "active" : ""}" id="exp-mode-blank">Blank Template</button>
           </div>
-          <button type="button" class="btn btn-primary btn-lg" id="btn-export-all">Export All-in-One Excel (5 Tabs)</button>
+          <button type="button" class="btn btn-primary btn-lg" id="btn-export-all">Export All-in-One Excel (6 Tabs)</button>
           <div class="small muted" style="margin:12px 0 6px;font-weight:600">Or download a single tab:</div>
           <div class="row">
-            ${[["EMPLOYEES", "Employees"], ["RATES", "Rates"], ["MANDAYS", "Mandays & OT"], ["ADVANCES", "Advances"], ["BANK", "Bank Details"]].map(([k, l]) =>
+            ${[["EMPLOYEES", "Employees"], ["ACTUAL_RATES", "Actual Rates"], ["COMPLIANCE_RATES", "Comp. Rates"], ["MANDAYS", "Mandays & OT"], ["ADVANCES", "Advances"], ["BANK", "Bank Details"]].map(([k, l]) =>
               `<button type="button" class="btn btn-sm" data-exp-single="${k}">${l}</button>`
             ).join("")}
           </div>
@@ -557,7 +610,7 @@ export function renderAllInOneImporter(el, ctx) {
       exportWorkbookXlsx(name, sheets);
       ctx.toast(`Exported ${name}`, "ok");
     };
-    el.querySelector("#btn-export-all").onclick = () => doExport(["EMPLOYEES", "RATES", "MANDAYS", "ADVANCES", "BANK"]);
+    el.querySelector("#btn-export-all").onclick = () => doExport(["EMPLOYEES", "ACTUAL_RATES", "COMPLIANCE_RATES", "MANDAYS", "ADVANCES", "BANK"]);
     el.querySelectorAll("[data-exp-single]").forEach((b) => { b.onclick = () => doExport([b.dataset.expSingle]); });
 
     el.querySelector("#imp-target-firm").onchange = (e) => { impFirmId = e.target.value; impSiteMode = "__ROW__"; parsedPlan = []; draw(); };

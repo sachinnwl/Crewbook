@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -95,6 +96,10 @@ fun SettingsScreen(
     onOpenSiteIncidents: () -> Unit = {},
     onOpenPcAccess: () -> Unit = {},
     onOpenAllInOneImport: () -> Unit = {},
+    onOpenSkillLevels: () -> Unit = {},
+    onOpenActualRates: () -> Unit = {},
+    onOpenComplianceRates: () -> Unit = {},
+    skillLevelsCount: Int = 0,
     unreturnedPpeCount: Int = 0,
     openHeadcountCount: Int = 0,
     pendingBankIssuesCount: Int = 0,
@@ -297,10 +302,37 @@ fun SettingsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
                     ManagerToolRow(
+                        icon = Icons.Rounded.WorkspacePremium,
+                        title = "Skill Levels & Rates",
+                        subtitle = "Set Actual & Compliance daily/OT rates per skill tier",
+                        badgeText = if (skillLevelsCount > 0) "$skillLevelsCount tiers" else "NEW",
+                        testTag = "settings_skill_levels_row",
+                        onClick = onOpenSkillLevels
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.TableChart,
+                        title = "Actual Rate Uploader",
+                        subtitle = "Bulk Excel/CSV upload for direct payout rates & skills",
+                        badgeText = null,
+                        testTag = "settings_actual_rates_row",
+                        onClick = onOpenActualRates
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.TableChart,
+                        title = "Compliance Rate Uploader",
+                        subtitle = "Bulk Excel/CSV upload for PF / ESIC sheet rates & skills",
+                        badgeText = null,
+                        testTag = "settings_compliance_rates_row",
+                        onClick = onOpenComplianceRates
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
                         icon = Icons.Rounded.TableChart,
                         title = "All-in-One Data Importer",
-                        subtitle = "One 5-tab Excel template for Employees, Rates, Mandays, OT, Advances & Bank",
-                        badgeText = "NEW",
+                        subtitle = "6-tab Excel for Employees, Actual/Comp. Rates, Mandays, OT, Advances & Bank",
+                        badgeText = null,
                         testTag = "settings_all_in_one_importer_row",
                         onClick = onOpenAllInOneImport
                     )

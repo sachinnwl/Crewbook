@@ -236,6 +236,7 @@ service cloud.firestore {
                          'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
                          'fatherOrSpouseName', 'dateOfExit', 'exitReason', 'epfoExitMarked',
                          'epfoExitDate', 'esicExitMarked', 'esicExitDate', 'lastTransferDate',
+                         'skillLevelId', 'skillLevelName',
                          'createdAt', 'updatedAt'
                        ]);
       allow update: if isOwner(userId) && isValidId(employeeId) &&
@@ -255,6 +256,7 @@ service cloud.firestore {
                          'compMlwfOverride', 'photoBase64', 'notes', 'isPinned', 'bloodGroup',
                          'fatherOrSpouseName', 'dateOfExit', 'exitReason', 'epfoExitMarked',
                          'epfoExitDate', 'esicExitMarked', 'esicExitDate', 'lastTransferDate',
+                         'skillLevelId', 'skillLevelName',
                          'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(employeeId);
@@ -716,6 +718,45 @@ service cloud.firestore {
                          'updatedAt'
                        ]);
       allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
+
+    // ---- Worker Skill Levels & Standard Rate Cards (Actual vs Compliance) ----
+    match /users/{userId}/skill_levels/{skillId} {
+      allow get: if isOwner(userId) && isValidId(skillId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(skillId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 60 &&
+                       optStr(incoming(), 'shortCode', 12) &&
+                       optNum(incoming(), 'actualDailyRate', 0, 500000) &&
+                       optNum(incoming(), 'actualOtHourlyRate', 0, 100000) &&
+                       optNum(incoming(), 'complianceDailyRate', 0, 500000) &&
+                       optNum(incoming(), 'complianceOtHourlyRate', 0, 100000) &&
+                       optNum(incoming(), 'sortOrder', 0, 10000) &&
+                       optStr(incoming(), 'notes', 250) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'name', 'shortCode',
+                         'actualDailyRate', 'actualOtHourlyRate',
+                         'complianceDailyRate', 'complianceOtHourlyRate',
+                         'sortOrder', 'notes', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(skillId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       incoming().name is string && incoming().name.size() >= 1 && incoming().name.size() <= 60 &&
+                       optStr(incoming(), 'shortCode', 12) &&
+                       optNum(incoming(), 'actualDailyRate', 0, 500000) &&
+                       optNum(incoming(), 'actualOtHourlyRate', 0, 100000) &&
+                       optNum(incoming(), 'complianceDailyRate', 0, 500000) &&
+                       optNum(incoming(), 'complianceOtHourlyRate', 0, 100000) &&
+                       optNum(incoming(), 'sortOrder', 0, 10000) &&
+                       optStr(incoming(), 'notes', 250) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'name', 'shortCode',
+                         'actualDailyRate', 'actualOtHourlyRate',
+                         'complianceDailyRate', 'complianceOtHourlyRate',
+                         'sortOrder', 'notes', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(skillId);
     }
   }
 }

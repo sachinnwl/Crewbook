@@ -1,12 +1,14 @@
 {
-  "versionCode": 21,
-  "versionName": "3.3",
+  "versionCode": 22,
+  "versionName": "3.4",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.3 (Build 21): Fixed Desktop 404 errors on both /LABOUR-/ and /LABOUR-/web/, added 1-click Chrome Install/Bookmark & zero-Python PC shortcuts, and fixed deep Web/UX bugs across pairing, Salary Sheets, modals, dates, and uploads.",
+  "releaseNotes": "CrewBook v3.4 (Build 22): Added Worker Skill Levels & Rate Cards, multi-select bulk Skill assignment, registration rate auto-fill, separate Actual & Compliance Rate Uploaders and dual synced Salary Sheets, 6-tab Skill-aware All-in-One Importer, and repo-name-agnostic clean URL redirects.",
   "changes": [
-    "Zero-404 Desktop Link & Auto-Redirect: Added root index.html, .nojekyll, and 404.html redirects plus updated GitHub Pages workflow so both /LABOUR-/ and legacy /LABOUR-/web/ links open CrewBook Desktop cleanly with zero 404 errors.",
-    "Installable Chrome App & 1-Click Launchers: Added PWA manifest, icons, and offline shell caching plus an Install / Bookmark dialog inside Desktop Web with native Chrome install, Copy Link, netscape Bookmark import, and zero-Python Windows (.url/.bat) & Mac (.command) launchers.",
-    "Deep Reliability & UX Audit: Preserved pending PC pairing codes across page refreshes, added signInWithRedirect fallback for standalone Chrome windows, enabled in-place Salary Sheet spreadsheet editing without losing cell focus, hardened calendar-day validation across OCR/imports, fixed Bulk Advance/F&F/HR Letters/RA Payment modals, and prevented duplicate submits & filename re-upload glitches."
+    "Worker Skill Levels & Rate Cards: Create, edit, and manage custom Skill Levels (with 1-tap Unskilled, Semi-Skilled, Skilled, Highly Skilled presets), each holding separate Actual and Compliance Daily/OT rates plus 1-tap Sync to assigned workers.",
+    "Multi-Select Bulk Skill Assignment: Select multiple workers right from the Crew list (or inside Skill Levels) to assign a Skill Level and apply its Actual and/or Compliance rates in one tap.",
+    "Auto-Fill on Registration & Skill-Aware Uploaders: Selecting a Skill Level when adding or editing a worker auto-fills Actual & Compliance Daily/OT rates (still editable). Both Bulk Rate Uploaders and the new 6-tab All-in-One Importer support Skill Level auto-fill while honoring custom rates.",
+    "Separate Actual & Compliance Salary Sheets & Rate Uploaders: Two unmistakable sheets — Actual Sheet (Direct Payout) and Compliance Sheet (PF/ESIC/Statutory) — sharing synced Mandays & OT with separate rates, live net payout totals, and dedicated Actual & Compliance rate uploaders.",
+    "Cleaner URL Readiness: Made 404, install, and bookmark redirects 100% repo-name-agnostic so renaming GitHub repo LABOUR- to crewbook works seamlessly with zero 404 errors."
   ],
   "publishedAt": "2026-12-25"
 }

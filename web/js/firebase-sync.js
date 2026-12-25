@@ -71,7 +71,8 @@ export const ALLOWED_FIELDS = {
     "compPfPctOverride", "compEsicPctOverride", "compPtrcOverride", "compMlwfOverride",
     "photoBase64", "notes", "isPinned", "bloodGroup", "fatherOrSpouseName",
     "dateOfExit", "exitReason", "epfoExitMarked", "epfoExitDate",
-    "esicExitMarked", "esicExitDate", "lastTransferDate"
+    "esicExitMarked", "esicExitDate", "lastTransferDate",
+    "skillLevelId", "skillLevelName"
   ],
   salary_slips: [
     "firmId", "firmName", "sheetType", "employeeId", "employeeName", "empCode",
@@ -129,6 +130,10 @@ export const ALLOWED_FIELDS = {
     "firmId", "siteLocation", "incidentDate", "category", "severity",
     "employeeIdsCsv", "employeeNamesSummary", "description", "actionTaken",
     "claimStatus", "status"
+  ],
+  skill_levels: [
+    "name", "shortCode", "actualDailyRate", "actualOtHourlyRate",
+    "complianceDailyRate", "complianceOtHourlyRate", "sortOrder", "notes"
   ]
 };
 

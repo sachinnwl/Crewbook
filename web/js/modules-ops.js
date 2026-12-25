@@ -1,5 +1,6 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate,
+  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
@@ -203,97 +204,446 @@ export function renderBankPayout(el, ctx) {
   el.querySelector("#bk-sbi").onclick = () => exportCsv(`NEFT_SBI_${ctx.month}.csv`, aoa("SBI"));
 }
 
-export function renderRatesAndUploads(el, ctx, mode = "rates") {
-  const firms = ctx.firms();
-  const fid = ctx.firmId === ALL_FIRMS_ID ? firms[0].id : ctx.firmId;
-  const crew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && e.firmId === fid && (ctx.site === ALL_SITES || String(e.siteLocation || "").toLowerCase() === ctx.site.toLowerCase()));
+export function renderSkillLevels(el, ctx) {
+  const getSkills = () => [...(ctx.state.skill_levels || [])]
+    .sort((a, b) => (num(a.sortOrder) - num(b.sortOrder)) || String(a.name || "").localeCompare(String(b.name || "")));
 
-  el.innerHTML = `
-    <div class="card">
-      <div class="row-between">
-        <div><h3 class="card-title">${mode === "rates" ? "Daily & OT Rate Sheets (Excel Sync)" : "Mandays & OT Days Upload (Excel / CSV)"}</h3>
-        <div class="muted small">Scope: ${esc(firms.find((f) => f.id === fid)?.companyName || "")} • ${esc(ctx.site)} • ${esc(monthLabel(ctx.month))} (${crew.length} crew)</div></div>
-        <div class="row">
-          <button type="button" class="btn btn-sm" id="ru-open-all">All-in-One Importer</button>
-          <button type="button" class="btn btn-sm" id="ru-tpl">Download Template (.xlsx)</button>
-          <label class="btn btn-primary btn-sm" style="margin:0;cursor:pointer">Upload Excel / CSV <input id="ru-file" type="file" accept=".xlsx,.xls,.csv" hidden /></label>
-        </div>
+  const openSkillFormModal = (existing = null) => {
+    const isEdit = !!existing;
+    const sk = existing || { name: "", shortCode: "", actualDailyRate: "", actualOtHourlyRate: "", complianceDailyRate: "", complianceOtHourlyRate: "", notes: "" };
+    const assignedCount = isEdit ? ctx.state.employees.filter((e) => e.skillLevelId === existing.id).length : 0;
+
+    ctx.openModal(`
+      <div class="row-between" style="margin-bottom:12px">
+        <h3 style="margin:0">${isEdit ? "Edit Skill Level" : "Add Skill Level"}</h3>
+        <button type="button" class="btn btn-sm" data-close>Close</button>
       </div>
-      <div id="ru-preview" style="margin-top:12px" class="muted small">Download the pre-filled template, update values in Excel, and upload back here to sync immediately with mobile.</div>
-    </div>
-    <div class="table-wrap"><table>
-      <thead><tr><th>Code</th><th>Name</th><th>Site</th><th class="num">Actual Daily</th><th class="num">Actual OT/h</th><th class="num">Comp Daily</th><th class="num">Comp OT/h</th></tr></thead>
-      <tbody>${crew.map((e) => `<tr><td class="mono">${esc(e.empCode)}</td><td class="bold">${esc(e.fullName)}</td><td>${esc(e.siteLocation)}</td><td class="num">${fmtNum(e.actualDailyRate)}</td><td class="num">${fmtNum(e.actualOtHourlyRate)}</td><td class="num">${fmtNum(e.complianceDailyRate)}</td><td class="num">${fmtNum(e.complianceOtHourlyRate)}</td></tr>`).join("")}</tbody>
-    </table></div>`;
+      <form id="sk-form" class="form-grid">
+        <div class="field"><label>Skill Level Name *</label><input name="name" class="input" required value="${esc(sk.name || "")}" placeholder="e.g. Skilled, Welder, Helper" /></div>
+        <div class="field"><label>Short Code</label><input name="shortCode" class="input mono" value="${esc(sk.shortCode || "")}" placeholder="e.g. SK, HSK, USK" maxlength="8" /></div>
+        <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualDailyRate !== "" ? num(sk.actualDailyRate) : ""}" /></div>
+        <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualOtHourlyRate !== "" ? num(sk.actualOtHourlyRate) : ""}" /></div>
+        <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceDailyRate !== "" ? num(sk.complianceDailyRate) : ""}" /></div>
+        <div class="field"><label>Compliance OT Hourly Rate (₹)</label><input name="complianceOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceOtHourlyRate !== "" ? num(sk.complianceOtHourlyRate) : ""}" /></div>
+        <div class="field full"><label>Notes</label><input name="notes" class="input" value="${esc(sk.notes || "")}" placeholder="Optional trades included (e.g. Fitter, Electrician)" /></div>
+        ${isEdit && assignedCount > 0 ? `
+          <div class="field full col" style="gap:6px;padding:10px;border-radius:10px;background:var(--surface-2, rgba(0,0,0,0.04))">
+            <label class="row small" style="cursor:pointer"><input type="checkbox" id="sk-sync-all" checked /> Update rates for all <strong>${assignedCount}</strong> assigned worker(s)</label>
+            <div class="row small" style="gap:14px">
+              <label class="row" style="cursor:pointer"><input type="checkbox" id="sk-sync-a" checked /> Actual rates</label>
+              <label class="row" style="cursor:pointer"><input type="checkbox" id="sk-sync-c" checked /> Compliance rates</label>
+            </div>
+          </div>` : ""}
+        <div class="field full row" style="justify-content:flex-end">
+          <button type="button" class="btn" data-close>Cancel</button>
+          <button type="submit" class="btn btn-primary">${isEdit ? "Save Skill Level" : "Create Skill Level"}</button>
+        </div>
+      </form>
+    `);
 
-  el.querySelector("#ru-tpl").onclick = () => {
-    if (mode === "rates") {
-      exportXlsx(`Rates_${ctx.site}.xlsx`, "Rates", [["EmpCode", "FullName", "Site", "ActualDailyRate", "ActualOtHourlyRate", "ComplianceDailyRate", "ComplianceOtHourlyRate"], ...crew.map((e) => [e.empCode, e.fullName, e.siteLocation, num(e.actualDailyRate), num(e.actualOtHourlyRate), num(e.complianceDailyRate), num(e.complianceOtHourlyRate)])]);
-    } else {
-      const attMap = Object.fromEntries(ctx.state.attendance_entries.filter((a) => a.monthYear === ctx.month).map((a) => [a.employeeId, a]));
-      exportXlsx(`Attendance_${ctx.site}_${ctx.month}.xlsx`, "Attendance", [["EmpCode", "FullName", "Site", "PresentDays", "OtDays"], ...crew.map((e) => [e.empCode, e.fullName, e.siteLocation, num(attMap[e.id]?.presentDays), num(attMap[e.id]?.otDays)])]);
-    }
-  };
-
-  el.querySelector("#ru-open-all").onclick = () => ctx.navigate("importer");
-  el.querySelector("#ru-file").onchange = async (ev) => {
-    const file = ev.target.files?.[0];
-    if (!file) return;
-    let rows = [];
-    try {
-      rows = await readSpreadsheetFile(file);
-    } catch (err) {
-      ctx.toast(`Could not read file: ${err.message}`, "err");
-      ev.target.value = "";
-      return;
-    } finally {
-      ev.target.value = "";
-    }
-    const byCode = Object.fromEntries(crew.filter((e) => e.empCode).map((e) => [e.empCode.trim().toUpperCase(), e]));
-    const byName = Object.fromEntries(crew.map((e) => [e.fullName.trim().toLowerCase(), e]));
-    const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
-    const updates = [];
-    for (const r of rows) {
-      const code = String(r.EmpCode || r.Code || r.empCode || r["Emp Code"] || "").trim().toUpperCase();
-      const name = String(r.FullName || r.Name || r.fullName || r["Full Name"] || "").trim().toLowerCase();
-      const emp = byCode[code] || byName[name];
-      if (!emp) continue;
-      if (mode === "rates") {
-        const patch = {};
-        const aD = r.ActualDailyRate ?? r["Actual Daily Rate"];
-        const aO = r.ActualOtHourlyRate ?? r["Actual OT Hourly Rate"];
-        const cD = r.ComplianceDailyRate ?? r["Compliance Daily Rate"];
-        const cO = r.ComplianceOtHourlyRate ?? r["Compliance OT Hourly Rate"];
-        if (hasVal(aD)) patch.actualDailyRate = num(aD, emp.actualDailyRate);
-        if (hasVal(aO)) patch.actualOtHourlyRate = num(aO, emp.actualOtHourlyRate);
-        if (hasVal(cD)) patch.complianceDailyRate = num(cD, emp.complianceDailyRate);
-        if (hasVal(cO)) patch.complianceOtHourlyRate = num(cO, emp.complianceOtHourlyRate);
-        if (Object.keys(patch).length) updates.push({ id: emp.id, data: patch });
-      } else {
-        const pd = r.PresentDays ?? r.Mandays ?? r.Days ?? r["Present Days"];
-        const od = r.OtDays ?? r.OTDays ?? r.OT ?? r["OT Days"];
-        const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: emp.siteLocation, employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
-        let hasAny = false;
-        if (hasVal(pd)) { data.presentDays = Math.min(31, Math.max(0, num(pd))); hasAny = true; }
-        if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * 8 * 100) / 100; hasAny = true; }
-        if (hasAny) updates.push({ id: `${ctx.month}_${emp.id}`, data });
-      }
-    }
-    el.querySelector("#ru-preview").innerHTML = updates.length
-      ? `Matched <b>${updates.length}</b> of ${rows.length} rows. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
-      : `<span style="color:var(--danger)">0 matching workers found in this firm/site.</span>`;
-    const btn = el.querySelector("#ru-apply");
-    if (btn) btn.onclick = async () => {
+    const form = document.querySelector("#sk-form");
+    form.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       try {
-        await ctx.batchSave(mode === "rates" ? "employees" : "attendance_entries", updates);
-        ctx.toast(`Synced ${updates.length} rows to cloud!`, "ok");
+        const fd = new FormData(form);
+        const name = String(fd.get("name") || "").trim();
+        if (!name) return;
+        const id = existing?.id || (normSkillKey(name) || `skill_${Date.now()}`);
+        const payload = {
+          name,
+          shortCode: String(fd.get("shortCode") || "").trim().toUpperCase(),
+          actualDailyRate: Math.max(0, num(fd.get("actualDailyRate"))),
+          actualOtHourlyRate: Math.max(0, num(fd.get("actualOtHourlyRate"))),
+          complianceDailyRate: Math.max(0, num(fd.get("complianceDailyRate"))),
+          complianceOtHourlyRate: Math.max(0, num(fd.get("complianceOtHourlyRate"))),
+          sortOrder: existing?.sortOrder || (getSkills().length + 1),
+          notes: String(fd.get("notes") || "").trim()
+        };
+        await ctx.saveDoc("skill_levels", id, payload);
+        const syncChk = document.querySelector("#sk-sync-all");
+        if (isEdit && syncChk?.checked) {
+          const applyA = document.querySelector("#sk-sync-a")?.checked;
+          const applyC = document.querySelector("#sk-sync-c")?.checked;
+          const assigned = ctx.state.employees.filter((e) => e.skillLevelId === id);
+          if (assigned.length) {
+            await ctx.batchSave("employees", assigned.map((e) => {
+              const data = { skillLevelName: name };
+              if (applyA) {
+                if (payload.actualDailyRate > 0) data.actualDailyRate = payload.actualDailyRate;
+                if (payload.actualOtHourlyRate > 0) data.actualOtHourlyRate = payload.actualOtHourlyRate;
+              }
+              if (applyC) {
+                if (payload.complianceDailyRate > 0) data.complianceDailyRate = payload.complianceDailyRate;
+                if (payload.complianceOtHourlyRate > 0) data.complianceOtHourlyRate = payload.complianceOtHourlyRate;
+              }
+              return { id: e.id, data };
+            }));
+          }
+        }
+        ctx.closeModal();
+        ctx.toast(isEdit ? `Updated "${name}"` : `Created skill level "${name}"`, "ok");
+        draw();
       } catch (err) {
-        ctx.toast(`Sync failed: ${err.message}`, "err");
+        ctx.toast(`Save failed: ${err.message}`, "err");
         btn.disabled = false;
       }
     };
   };
+
+  const openAssignCrewModal = (sk) => {
+    const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && inScope(ctx, e))
+      .sort((a, b) => String(a.fullName || "").localeCompare(String(b.fullName || "")));
+    const chosen = new Set(activeCrew.filter((e) => e.skillLevelId === sk.id).map((e) => e.id));
+    let q = "";
+
+    const renderList = () => {
+      const vis = activeCrew.filter((e) => matchesEmployeeQuery(e, q));
+      const box = document.querySelector("#sa-list");
+      if (!box) return;
+      box.innerHTML = vis.map((e) => `
+        <label class="list-row clickable" style="gap:10px">
+          <input type="checkbox" data-sa-id="${esc(e.id)}" ${chosen.has(e.id) ? "checked" : ""} />
+          <div style="flex:1">
+            <div class="bold">${esc(e.fullName)} <span class="mono small muted">${esc(e.empCode || "")}</span></div>
+            <div class="small muted">${esc(e.siteLocation || "—")}${e.skillLevelName ? ` • Currently: ${esc(e.skillLevelName)}` : ""}</div>
+          </div>
+          <span class="mono small">₹${fmtNum(e.actualDailyRate)} / ₹${fmtNum(e.complianceDailyRate)}</span>
+        </label>`).join("") || `<div class="muted small" style="padding:18px;text-align:center">No matching workers</div>`;
+      box.querySelectorAll("[data-sa-id]").forEach((chk) => {
+        chk.onchange = () => {
+          if (chk.checked) chosen.add(chk.dataset.saId);
+          else chosen.delete(chk.dataset.saId);
+          const btn = document.querySelector("#sa-apply");
+          if (btn) btn.textContent = `Assign & Apply to ${chosen.size} Worker(s)`;
+        };
+      });
+    };
+
+    ctx.openModal(`
+      <div class="row-between" style="margin-bottom:10px">
+        <div>
+          <h3 style="margin:0">Assign Crew to "${esc(sk.name)}"</h3>
+          <div class="small muted">Actual ₹${fmtNum(sk.actualDailyRate)}/d (OT ₹${fmtNum(sk.actualOtHourlyRate)}/h) • Comp ₹${fmtNum(sk.complianceDailyRate)}/d (OT ₹${fmtNum(sk.complianceOtHourlyRate)}/h)</div>
+        </div>
+        <button type="button" class="btn btn-sm" data-close>Close</button>
+      </div>
+      <input id="sa-search" class="input" placeholder="Search name, code, site…" style="margin-bottom:8px" />
+      <div class="row small" style="margin-bottom:8px;gap:16px">
+        <label class="row" style="cursor:pointer"><input type="checkbox" id="sa-actual" checked /> Apply Actual Rates</label>
+        <label class="row" style="cursor:pointer"><input type="checkbox" id="sa-comp" checked /> Apply Compliance Rates</label>
+      </div>
+      <div id="sa-list" style="max-height:46vh;overflow-y:auto;border:1px solid var(--border);border-radius:12px"></div>
+      <div class="row" style="justify-content:flex-end;margin-top:12px">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="button" class="btn btn-primary" id="sa-apply">Assign &amp; Apply to ${chosen.size} Worker(s)</button>
+      </div>
+    `);
+    renderList();
+    document.querySelector("#sa-search").oninput = (e) => { q = e.target.value; renderList(); };
+    document.querySelector("#sa-apply").onclick = async () => {
+      const btn = document.querySelector("#sa-apply");
+      if (!chosen.size) { ctx.toast("Select at least one worker", "warn"); return; }
+      const applyA = document.querySelector("#sa-actual").checked;
+      const applyC = document.querySelector("#sa-comp").checked;
+      btn.disabled = true;
+      try {
+        const items = [...chosen].map((id) => {
+          const data = { skillLevelId: sk.id, skillLevelName: sk.name };
+          if (applyA) {
+            if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
+            if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
+          }
+          if (applyC) {
+            if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
+            if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
+          }
+          return { id, data };
+        });
+        await ctx.batchSave("employees", items);
+        ctx.closeModal();
+        ctx.toast(`Assigned "${sk.name}" to ${items.length} worker(s)!`, "ok");
+        draw();
+      } catch (err) {
+        ctx.toast(`Assign failed: ${err.message}`, "err");
+        btn.disabled = false;
+      }
+    };
+  };
+
+  const draw = () => {
+    const skills = getSkills();
+    const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
+    const assignedTotal = activeCrew.filter((e) => e.skillLevelId || e.skillLevelName).length;
+    const unassignedTotal = Math.max(0, activeCrew.length - assignedTotal);
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="row-between">
+          <div>
+            <h3 class="card-title">Worker Skill Levels &amp; Rate Cards</h3>
+            <div class="small muted">Define standard Actual &amp; Compliance daily/OT rates per skill tier. Pick a skill during registration or bulk-assign to multiple workers from Crew.</div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="sk-seed">Load Starter Presets</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sk-add">+ Add Skill Level</button>
+          </div>
+        </div>
+        <div class="grid-3" style="margin-top:12px">
+          <div class="stat-tile"><div class="stat-label">Skill Tiers</div><div class="stat-value">${skills.length}</div></div>
+          <div class="stat-tile"><div class="stat-label">Assigned Crew</div><div class="stat-value">${assignedTotal}</div></div>
+          <div class="stat-tile"><div class="stat-label">Unassigned Crew</div><div class="stat-value" style="color:${unassignedTotal ? "var(--warn, #d97706)" : "inherit"}">${unassignedTotal}</div></div>
+        </div>
+      </div>
+
+      ${skills.length ? `
+        <div class="grid-2">
+          ${skills.map((sk) => {
+            const cnt = activeCrew.filter((e) => e.skillLevelId === sk.id).length;
+            return `
+              <div class="card" style="margin:0">
+                <div class="row-between" style="margin-bottom:10px">
+                  <div>
+                    <div class="bold" style="font-size:16px">${esc(sk.name)} ${sk.shortCode ? `<span class="pill info">${esc(sk.shortCode)}</span>` : ""}</div>
+                    ${sk.notes ? `<div class="small muted">${esc(sk.notes)}</div>` : ""}
+                  </div>
+                  <span class="pill ${cnt ? "ok" : ""}">${cnt} crew</span>
+                </div>
+                <div class="grid-2" style="margin-bottom:12px">
+                  <div class="stat-tile">
+                    <div class="stat-label">Actual (Direct Payout)</div>
+                    <div class="mono bold" style="font-size:16px">${num(sk.actualDailyRate) > 0 ? `${formatInr(sk.actualDailyRate)}/d` : "Not set"}</div>
+                    <div class="small muted mono">OT: ${num(sk.actualOtHourlyRate) > 0 ? `${formatInr(sk.actualOtHourlyRate)}/hr` : "Auto"}</div>
+                  </div>
+                  <div class="stat-tile">
+                    <div class="stat-label">Compliance (PF/ESIC)</div>
+                    <div class="mono bold" style="font-size:16px">${num(sk.complianceDailyRate) > 0 ? `${formatInr(sk.complianceDailyRate)}/d` : "Not set"}</div>
+                    <div class="small muted mono">OT: ${num(sk.complianceOtHourlyRate) > 0 ? `${formatInr(sk.complianceOtHourlyRate)}/hr` : "Auto"}</div>
+                  </div>
+                </div>
+                <div class="row" style="justify-content:flex-end">
+                  <button type="button" class="btn btn-sm" data-sk-assign="${esc(sk.id)}">Assign Crew</button>
+                  ${cnt > 0 ? `<button type="button" class="btn btn-sm" data-sk-sync="${esc(sk.id)}">Sync ${cnt}</button>` : ""}
+                  <button type="button" class="btn btn-sm" data-sk-edit="${esc(sk.id)}">Edit</button>
+                  <button type="button" class="btn btn-danger btn-sm" data-sk-del="${esc(sk.id)}">Delete</button>
+                </div>
+              </div>`;
+          }).join("")}
+        </div>
+      ` : `
+        <div class="card" style="text-align:center;padding:36px">
+          <div class="bold" style="font-size:16px;margin-bottom:6px">No skill levels yet</div>
+          <div class="small muted" style="margin-bottom:14px">Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets in one click, then set your rates.</div>
+          <button type="button" class="btn btn-primary" id="sk-seed-empty">Load 4 Starter Skill Levels</button>
+        </div>
+      `}
+    `;
+
+    const doSeed = async () => {
+      const existingIds = new Set(getSkills().map((s) => normSkillKey(s.id)));
+      const missing = DEFAULT_SKILL_LEVELS.filter((p) => !existingIds.has(normSkillKey(p.id)));
+      if (!missing.length) { ctx.toast("All 4 starter skill levels already exist.", "ok"); return; }
+      await ctx.batchSave("skill_levels", missing.map((p) => ({
+        id: p.id,
+        data: { name: p.name, shortCode: p.shortCode, actualDailyRate: p.actualDailyRate, actualOtHourlyRate: p.actualOtHourlyRate, complianceDailyRate: p.complianceDailyRate, complianceOtHourlyRate: p.complianceOtHourlyRate, sortOrder: p.sortOrder, notes: p.notes }
+      })));
+      ctx.toast(`Loaded ${missing.length} starter skill level(s)! Edit rates to apply.`, "ok");
+      draw();
+    };
+
+    el.querySelector("#sk-add").onclick = () => openSkillFormModal(null);
+    el.querySelector("#sk-seed").onclick = doSeed;
+    el.querySelector("#sk-seed-empty")?.addEventListener("click", doSeed);
+    el.querySelectorAll("[data-sk-assign]").forEach((b) => b.onclick = () => {
+      const sk = getSkills().find((s) => s.id === b.dataset.skAssign);
+      if (sk) openAssignCrewModal(sk);
+    });
+    el.querySelectorAll("[data-sk-edit]").forEach((b) => b.onclick = () => {
+      const sk = getSkills().find((s) => s.id === b.dataset.skEdit);
+      if (sk) openSkillFormModal(sk);
+    });
+    el.querySelectorAll("[data-sk-sync]").forEach((b) => b.onclick = async () => {
+      const sk = getSkills().find((s) => s.id === b.dataset.skSync);
+      if (!sk) return;
+      const targets = ctx.state.employees.filter((e) => e.skillLevelId === sk.id);
+      if (!targets.length) return;
+      if (!confirm(`Push "${sk.name}" Actual & Compliance rates to ${targets.length} assigned worker(s)?`)) return;
+      await ctx.batchSave("employees", targets.map((e) => {
+        const data = { skillLevelName: sk.name };
+        if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
+        if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
+        if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
+        if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
+        return { id: e.id, data };
+      }));
+      ctx.toast(`Synced "${sk.name}" rates to ${targets.length} worker(s)!`, "ok");
+    });
+    el.querySelectorAll("[data-sk-del]").forEach((b) => b.onclick = async () => {
+      const sk = getSkills().find((s) => s.id === b.dataset.skDel);
+      if (!sk || !confirm(`Delete skill level "${sk.name}"? Assigned workers keep their current rates.`)) return;
+      await ctx.deleteDoc("skill_levels", sk.id);
+      ctx.toast(`Deleted "${sk.name}"`, "ok");
+      draw();
+    });
+  };
+  draw();
+}
+
+export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
+  let mode = initialMode === "rates" ? "actual_rates" : initialMode;
+  const firms = ctx.firms();
+  const fid = ctx.firmId === ALL_FIRMS_ID ? firms[0].id : ctx.firmId;
+  const draw = () => {
+    const crew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && e.firmId === fid && (ctx.site === ALL_SITES || String(e.siteLocation || "").toLowerCase() === ctx.site.toLowerCase()));
+    const skills = ctx.state.skill_levels || [];
+    const isActual = mode === "actual_rates";
+    const isComp = mode === "compliance_rates";
+    const isUploads = mode === "uploads";
+    const title = isActual ? "Actual Rate Uploader (Direct Payout)"
+      : isComp ? "Compliance Rate Uploader (PF / ESIC / Statutory)"
+      : "Mandays & OT Days Upload (Synced to Both Sheets)";
+
+    el.innerHTML = `
+      <div class="card">
+        <div class="row" style="margin-bottom:10px">
+          <button type="button" class="chip ${isActual ? "active" : ""}" data-rm="actual_rates">Actual Rates</button>
+          <button type="button" class="chip ${isComp ? "active" : ""}" data-rm="compliance_rates">Compliance Rates</button>
+          <button type="button" class="chip ${isUploads ? "active" : ""}" data-rm="uploads">Mandays &amp; OT Days</button>
+        </div>
+        <div class="row-between">
+          <div><h3 class="card-title">${title}</h3>
+          <div class="muted small">Scope: ${esc(firms.find((f) => f.id === fid)?.companyName || "")} • ${esc(ctx.site)} • ${esc(monthLabel(ctx.month))} (${crew.length} crew)${!isUploads ? " • Fill Skill Level to auto-fill blank rates, or enter custom rates." : ""}</div></div>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="ru-open-skills">Skill Levels</button>
+            <button type="button" class="btn btn-sm" id="ru-open-all">6-Tab Importer</button>
+            <button type="button" class="btn btn-sm" id="ru-tpl">Download Template (.xlsx)</button>
+            <label class="btn btn-primary btn-sm" style="margin:0;cursor:pointer">Upload Excel / CSV <input id="ru-file" type="file" accept=".xlsx,.xls,.csv" hidden /></label>
+          </div>
+        </div>
+        <div id="ru-preview" style="margin-top:12px" class="muted small">Download the pre-filled template, update Skill Level and/or rates in Excel, and upload back here to sync immediately with mobile.</div>
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Code</th><th>Name</th><th>Site</th><th>Skill Level</th>
+          ${isActual ? `<th class="num">Actual Daily</th><th class="num">Actual OT/h</th>` : isComp ? `<th class="num">Comp Daily</th><th class="num">Comp OT/h</th>` : `<th class="num">Present Days</th><th class="num">OT Days</th>`}
+        </tr></thead>
+        <tbody>${crew.map((e) => {
+          const att = ctx.state.attendance_entries.find((a) => a.monthYear === ctx.month && a.employeeId === e.id);
+          return `<tr>
+            <td class="mono">${esc(e.empCode)}</td>
+            <td class="bold">${esc(e.fullName)}</td>
+            <td>${esc(e.siteLocation)}</td>
+            <td>${e.skillLevelName ? `<span class="pill info">${esc(e.skillLevelName)}</span>` : `<span class="muted small">—</span>`}</td>
+            ${isActual ? `<td class="num">${fmtNum(e.actualDailyRate)}</td><td class="num">${fmtNum(e.actualOtHourlyRate)}</td>`
+              : isComp ? `<td class="num">${fmtNum(e.complianceDailyRate)}</td><td class="num">${fmtNum(e.complianceOtHourlyRate)}</td>`
+              : `<td class="num">${fmtNum(att?.presentDays || 0)}</td><td class="num">${fmtNum(att?.otDays || 0)}</td>`}
+          </tr>`;
+        }).join("")}</tbody>
+      </table></div>`;
+
+    el.querySelectorAll("[data-rm]").forEach((b) => b.onclick = () => { mode = b.dataset.rm; draw(); });
+    el.querySelector("#ru-open-skills").onclick = () => ctx.navigate("skills");
+    el.querySelector("#ru-open-all").onclick = () => ctx.navigate("importer");
+    el.querySelector("#ru-tpl").onclick = () => {
+      if (isActual) {
+        exportXlsx(`Actual_Rates_${ctx.site}.xlsx`, "Actual Rates", [
+          ["Emp Code", "Full Name", "Site", "Skill Level", "Actual Daily Rate", "Actual OT Hourly Rate"],
+          ...crew.map((e) => [e.empCode, e.fullName, e.siteLocation, e.skillLevelName || "", num(e.actualDailyRate), num(e.actualOtHourlyRate)])
+        ]);
+      } else if (isComp) {
+        exportXlsx(`Compliance_Rates_${ctx.site}.xlsx`, "Compliance Rates", [
+          ["Emp Code", "Full Name", "Site", "Skill Level", "Compliance Daily Rate", "Compliance OT Hourly Rate"],
+          ...crew.map((e) => [e.empCode, e.fullName, e.siteLocation, e.skillLevelName || "", num(e.complianceDailyRate), num(e.complianceOtHourlyRate)])
+        ]);
+      } else {
+        const attMap = Object.fromEntries(ctx.state.attendance_entries.filter((a) => a.monthYear === ctx.month).map((a) => [a.employeeId, a]));
+        exportXlsx(`Attendance_${ctx.site}_${ctx.month}.xlsx`, "Attendance", [
+          ["Emp Code", "Full Name", "Site", "Present Days", "OT Days"],
+          ...crew.map((e) => [e.empCode, e.fullName, e.siteLocation, num(attMap[e.id]?.presentDays), num(attMap[e.id]?.otDays)])
+        ]);
+      }
+    };
+
+    el.querySelector("#ru-file").onchange = async (ev) => {
+      const file = ev.target.files?.[0];
+      if (!file) return;
+      let rows = [];
+      try {
+        rows = await readSpreadsheetFile(file);
+      } catch (err) {
+        ctx.toast(`Could not read file: ${err.message}`, "err");
+        return;
+      } finally {
+        ev.target.value = "";
+      }
+      const byCode = Object.fromEntries(crew.filter((e) => e.empCode).map((e) => [e.empCode.trim().toUpperCase(), e]));
+      const byName = Object.fromEntries(crew.map((e) => [e.fullName.trim().toLowerCase(), e]));
+      const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+      const updates = [];
+      let autoFilledCount = 0;
+
+      for (const r of rows) {
+        const code = String(r["Emp Code"] ?? r.EmpCode ?? r.Code ?? r.empCode ?? "").trim().toUpperCase();
+        const name = String(r["Full Name"] ?? r.FullName ?? r.Name ?? r.fullName ?? "").trim().toLowerCase();
+        const emp = byCode[code] || byName[name];
+        if (!emp) continue;
+
+        if (!isUploads) {
+          const patch = {};
+          const rawSkill = String(r["Skill Level"] ?? r.SkillLevel ?? r.Skill ?? r["Skill Tier"] ?? r.Category ?? r.Grade ?? "").trim();
+          const matchedSkill = rawSkill ? findSkillLevel(skills, rawSkill) : null;
+          if (matchedSkill) {
+            patch.skillLevelId = matchedSkill.id;
+            patch.skillLevelName = matchedSkill.name;
+          } else if (rawSkill) {
+            patch.skillLevelName = rawSkill;
+          }
+
+          if (isActual) {
+            const aD = r["Actual Daily Rate"] ?? r.ActualDailyRate ?? r["Daily Rate"] ?? r.DailyRate;
+            const aO = r["Actual OT Hourly Rate"] ?? r.ActualOtHourlyRate ?? r["OT Hourly Rate"] ?? r.OtHourlyRate;
+            if (hasVal(aD)) patch.actualDailyRate = num(aD, emp.actualDailyRate);
+            else if (matchedSkill && num(matchedSkill.actualDailyRate) > 0) { patch.actualDailyRate = num(matchedSkill.actualDailyRate); autoFilledCount++; }
+            if (hasVal(aO)) patch.actualOtHourlyRate = num(aO, emp.actualOtHourlyRate);
+            else if (matchedSkill && num(matchedSkill.actualOtHourlyRate) > 0) patch.actualOtHourlyRate = num(matchedSkill.actualOtHourlyRate);
+          } else {
+            const cD = r["Compliance Daily Rate"] ?? r.ComplianceDailyRate ?? r["Comp Rate"] ?? r["Daily Rate"] ?? r.DailyRate;
+            const cO = r["Compliance OT Hourly Rate"] ?? r.ComplianceOtHourlyRate ?? r["Comp OT Rate"] ?? r["OT Hourly Rate"] ?? r.OtHourlyRate;
+            if (hasVal(cD)) patch.complianceDailyRate = num(cD, emp.complianceDailyRate);
+            else if (matchedSkill && num(matchedSkill.complianceDailyRate) > 0) { patch.complianceDailyRate = num(matchedSkill.complianceDailyRate); autoFilledCount++; }
+            if (hasVal(cO)) patch.complianceOtHourlyRate = num(cO, emp.complianceOtHourlyRate);
+            else if (matchedSkill && num(matchedSkill.complianceOtHourlyRate) > 0) patch.complianceOtHourlyRate = num(matchedSkill.complianceOtHourlyRate);
+          }
+          if (Object.keys(patch).length) updates.push({ id: emp.id, data: patch });
+        } else {
+          const pd = r["Present Days"] ?? r.PresentDays ?? r.Mandays ?? r.Days;
+          const od = r["OT Days"] ?? r.OtDays ?? r.OTDays ?? r.OT;
+          const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: emp.siteLocation, employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
+          let hasAny = false;
+          if (hasVal(pd)) { data.presentDays = Math.min(31, Math.max(0, num(pd))); hasAny = true; }
+          if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * 8 * 100) / 100; hasAny = true; }
+          if (hasAny) updates.push({ id: `${ctx.month}_${emp.id}`, data });
+        }
+      }
+      el.querySelector("#ru-preview").innerHTML = updates.length
+        ? `Matched <b>${updates.length}</b> of ${rows.length} rows${autoFilledCount ? ` (<b>${autoFilledCount}</b> auto-filled from Skill Level)` : ""}. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
+        : `<span style="color:var(--danger)">0 matching workers found in this firm/site.</span>`;
+      const btn = el.querySelector("#ru-apply");
+      if (btn) btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          await ctx.batchSave(!isUploads ? "employees" : "attendance_entries", updates);
+          ctx.toast(`Synced ${updates.length} rows to cloud!`, "ok");
+          draw();
+        } catch (err) {
+          ctx.toast(`Sync failed: ${err.message}`, "err");
+          btn.disabled = false;
+        }
+      };
+    };
+  };
+  draw();
 }
 
 export function renderLifecycle(el, ctx) {

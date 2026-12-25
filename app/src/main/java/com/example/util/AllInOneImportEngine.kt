@@ -7,8 +7,11 @@ import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultSites
+import com.example.data.model.DefaultSkillLevels
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
+import com.example.data.model.SalarySheetType
+import com.example.data.model.SkillLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -17,7 +20,8 @@ import java.util.Locale
 
 enum class ImportTabKind(val sheetTitle: String, val shortLabel: String) {
     EMPLOYEES("Employee Details", "Employees"),
-    RATES("Daily & OT Rates", "Rates"),
+    ACTUAL_RATES("Actual Rates", "Actual Rates"),
+    COMPLIANCE_RATES("Compliance Rates", "Comp. Rates"),
     ATTENDANCE("Mandays & OT", "Mandays & OT"),
     ADVANCES("Advances", "Advances"),
     BANK("Bank Details", "Bank")
@@ -71,7 +75,7 @@ data class AllInOneCommitSummary(
 object AllInOneImportEngine {
 
     private val EMPLOYEE_HEADERS = listOf(
-        "Emp Code", "Full Name", "Designation", "Department", "Site / Company",
+        "Emp Code", "Full Name", "Designation", "Skill Level", "Department", "Site / Company",
         "Status", "DOJ", "DOB", "Gender", "Father / Spouse Name",
         "Blood Group", "Mobile", "Emergency Contact", "Aadhaar", "PAN",
         "UAN", "ESIC IP", "Bank Name", "Account Number", "IFSC",
@@ -80,10 +84,14 @@ object AllInOneImportEngine {
         "PF Applicable", "ESIC Applicable", "PTRC Applicable", "MLWF Applicable", "Notes"
     )
 
-    private val RATE_HEADERS = listOf(
+    private val ACTUAL_RATE_HEADERS = listOf(
         "Emp Code", "Full Name", "Site / Company", "UAN", "ESIC IP",
-        "Actual Daily Rate", "Actual OT Hourly Rate",
-        "Compliance Daily Rate", "Compliance OT Hourly Rate"
+        "Skill Level", "Actual Daily Rate", "Actual OT Hourly Rate"
+    )
+
+    private val COMPLIANCE_RATE_HEADERS = listOf(
+        "Emp Code", "Full Name", "Site / Company", "UAN", "ESIC IP",
+        "Skill Level", "Compliance Daily Rate", "Compliance OT Hourly Rate"
     )
 
     private val ATTENDANCE_HEADERS = listOf(
@@ -127,7 +135,8 @@ object AllInOneImportEngine {
             val sheets = tabsToBuild.map { kind ->
                 when (kind) {
                     ImportTabKind.EMPLOYEES -> buildEmployeesSheet(scopedEmployees, prefilled)
-                    ImportTabKind.RATES -> buildRatesSheet(scopedEmployees, prefilled)
+                    ImportTabKind.ACTUAL_RATES -> buildSingleRateSheet(scopedEmployees, prefilled, SalarySheetType.ACTUAL)
+                    ImportTabKind.COMPLIANCE_RATES -> buildSingleRateSheet(scopedEmployees, prefilled, SalarySheetType.COMPLIANCE)
                     ImportTabKind.ATTENDANCE -> buildAttendanceSheet(scopedEmployees, attByEmpId, prefilled)
                     ImportTabKind.ADVANCES -> buildAdvancesSheet(scopedEmployees, prefilled)
                     ImportTabKind.BANK -> buildBankSheet(scopedEmployees, prefilled)
@@ -138,7 +147,7 @@ object AllInOneImportEngine {
             val safeFirm = firm.shortCode.ifBlank { firm.id }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val safeSite = if (isSpecificSite) "_" + siteLocation.replace(Regex("[^a-zA-Z0-9_-]"), "_") else "_AllSites"
             val modeTag = if (prefilled) "Prefilled" else "Blank"
-            val tabTag = singleTab?.name?.lowercase(Locale.US) ?: "AllInOne_5Tabs"
+            val tabTag = singleTab?.name?.lowercase(Locale.US) ?: "AllInOne_6Tabs"
             val file = File(dir, "CrewBook_${safeFirm}${safeSite}_${monthYear}_${tabTag}_${modeTag}.xlsx")
             XlsxEngine.writeWorkbook(file, sheets)
             file
@@ -154,6 +163,7 @@ object AllInOneImportEngine {
                     SheetRowData(
                         listOf(
                             CellVal.Text(e.empCode), CellVal.Text(e.fullName), CellVal.Text(e.designation),
+                            CellVal.Text(e.skillLevelName),
                             CellVal.Text(e.department), CellVal.Text(e.siteLocation), CellVal.Text(e.employmentStatus),
                             CellVal.Text(e.dateOfJoining), CellVal.Text(e.dateOfBirth), CellVal.Text(e.gender),
                             CellVal.Text(e.fatherOrSpouseName), CellVal.Text(e.bloodGroup), CellVal.Text(e.mobileNumber),
@@ -175,9 +185,15 @@ object AllInOneImportEngine {
         return WorkbookSheet(ImportTabKind.EMPLOYEES.sheetTitle, rows, List(EMPLOYEE_HEADERS.size) { 18.0 })
     }
 
-    private fun buildRatesSheet(employees: List<Employee>, prefilled: Boolean): WorkbookSheet {
+    private fun buildSingleRateSheet(
+        employees: List<Employee>,
+        prefilled: Boolean,
+        sheetType: SalarySheetType
+    ): WorkbookSheet {
+        val headers = if (sheetType == SalarySheetType.ACTUAL) ACTUAL_RATE_HEADERS else COMPLIANCE_RATE_HEADERS
+        val tabTitle = if (sheetType == SalarySheetType.ACTUAL) ImportTabKind.ACTUAL_RATES.sheetTitle else ImportTabKind.COMPLIANCE_RATES.sheetTitle
         val rows = mutableListOf<SheetRowData>()
-        rows.add(SheetRowData(RATE_HEADERS.map { CellVal.Text(it) }, styleIndex = XlsxEngine.STYLE_HEADER))
+        rows.add(SheetRowData(headers.map { CellVal.Text(it) }, styleIndex = XlsxEngine.STYLE_HEADER))
         if (prefilled) {
             employees.forEach { e ->
                 rows.add(
@@ -185,14 +201,14 @@ object AllInOneImportEngine {
                         listOf(
                             CellVal.Text(e.empCode), CellVal.Text(e.fullName), CellVal.Text(e.siteLocation),
                             CellVal.Text(e.uanNumber), CellVal.Text(e.esiNumber),
-                            optNum(e.actualDailyRate), optNum(e.actualOtHourlyRate),
-                            optNum(e.complianceDailyRate), optNum(e.complianceOtHourlyRate)
+                            CellVal.Text(e.skillLevelName),
+                            optNum(e.dailyRateFor(sheetType)), optNum(e.otHourlyRateFor(sheetType))
                         )
                     )
                 )
             }
         }
-        return WorkbookSheet(ImportTabKind.RATES.sheetTitle, rows, List(RATE_HEADERS.size) { 18.0 })
+        return WorkbookSheet(tabTitle, rows, List(headers.size) { 19.0 })
     }
 
     private fun buildAttendanceSheet(
@@ -271,7 +287,8 @@ object AllInOneImportEngine {
         targetSite: String,
         targetMonthYear: String,
         allEmployees: List<Employee>,
-        attendanceRecords: List<AttendanceEntry>
+        attendanceRecords: List<AttendanceEntry>,
+        skillLevels: List<SkillLevel> = emptyList()
     ): Result<ImportWorkbookPlan> = withContext(Dispatchers.IO) {
         runCatching {
             val fileName = XlsxEngine.resolveDisplayName(context, uri)
@@ -326,7 +343,8 @@ object AllInOneImportEngine {
                         targetFirm = targetFirm,
                         targetSite = targetSite,
                         allEmployees = allEmployees,
-                        attMap = attMap
+                        attMap = attMap,
+                        skillLevels = skillLevels
                     )
                     if (preview != null) allPreviewRows.add(preview)
                 }
@@ -368,12 +386,19 @@ object AllInOneImportEngine {
             sn.contains("advance") || sn.contains("kharchi") -> ImportTabKind.ADVANCES
             sn.contains("bank") || sn.contains("neft") -> ImportTabKind.BANK
             sn.contains("manday") || sn.contains("attendance") || sn.contains("ot ") -> ImportTabKind.ATTENDANCE
-            sn.contains("rate") -> ImportTabKind.RATES
+            sn.contains("compliance") && sn.contains("rate") -> ImportTabKind.COMPLIANCE_RATES
+            sn.contains("actual") && sn.contains("rate") -> ImportTabKind.ACTUAL_RATES
+            sn.contains("rate") -> {
+                val hasComp = headers.any { it.contains("compliance") || it.contains("comprate") }
+                val hasAct = headers.any { it.contains("actual") }
+                if (hasComp && !hasAct) ImportTabKind.COMPLIANCE_RATES else ImportTabKind.ACTUAL_RATES
+            }
             sn.contains("employee") || sn.contains("detail") || sn.contains("roster") -> ImportTabKind.EMPLOYEES
             headers.any { it.contains("presentday") || it.contains("manday") || it == "otdays" || it == "othours" } -> ImportTabKind.ATTENDANCE
             headers.any { it.contains("amount") } && headers.any { it.contains("paymentmode") || it == "type" } -> ImportTabKind.ADVANCES
             headers.any { it.contains("ifsc") || it.contains("accountnumber") } && headers.none { it.contains("aadhaar") || it.contains("designation") } -> ImportTabKind.BANK
-            headers.any { it.contains("dailyrate") || it.contains("othourlyrate") } && headers.none { it.contains("aadhaar") || it.contains("dob") || it.contains("doj") } -> ImportTabKind.RATES
+            headers.any { it.contains("compliancedailyrate") || it.contains("complianceothourlyrate") } && headers.none { it.contains("actualdailyrate") || it.contains("aadhaar") } -> ImportTabKind.COMPLIANCE_RATES
+            headers.any { it.contains("dailyrate") || it.contains("othourlyrate") } && headers.none { it.contains("aadhaar") || it.contains("dob") || it.contains("doj") } -> ImportTabKind.ACTUAL_RATES
             else -> ImportTabKind.EMPLOYEES
         }
     }
@@ -450,7 +475,8 @@ object AllInOneImportEngine {
         targetFirm: BusinessProfile,
         targetSite: String,
         allEmployees: List<Employee>,
-        attMap: Map<String, AttendanceEntry>
+        attMap: Map<String, AttendanceEntry>,
+        skillLevels: List<SkillLevel> = emptyList()
     ): ImportPreviewRow? {
         val rawName = pick(row, "fullname", "employeename", "name")
         val rawCode = pick(row, "empcode", "code", "employeecode")
@@ -464,7 +490,7 @@ object AllInOneImportEngine {
             !matched.siteLocation.equals(targetSite, ignoreCase = true)
 
         when (kind) {
-            ImportTabKind.EMPLOYEES, ImportTabKind.RATES, ImportTabKind.BANK -> {
+            ImportTabKind.EMPLOYEES, ImportTabKind.ACTUAL_RATES, ImportTabKind.COMPLIANCE_RATES, ImportTabKind.BANK -> {
                 val diffs = linkedMapOf<String, String>()
                 val nums = linkedMapOf<String, Double>()
                 val texts = linkedMapOf<String, String>()
@@ -528,11 +554,64 @@ object AllInOneImportEngine {
                     addBoolDiff("mlwfApplicable", "MLWF", pick(row, "mlwfapplicable", "mlwf"), matched?.mlwfApplicable ?: true)
                 }
 
-                if (kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.RATES) {
-                    addNumDiff("actualDailyRate", "Act Rate", pick(row, "actualdailyrate", "dailyrate", "rate"), matched?.actualDailyRate ?: 0.0)
-                    addNumDiff("actualOtHourlyRate", "Act OT/hr", pick(row, "actualothourlyrate", "actualotrate", "othourlyrate", "otrate"), matched?.actualOtHourlyRate ?: 0.0)
-                    addNumDiff("complianceDailyRate", "Comp Rate", pick(row, "compliancedailyrate", "comprate"), matched?.complianceDailyRate ?: 0.0)
-                    addNumDiff("complianceOtHourlyRate", "Comp OT/hr", pick(row, "complianceothourlyrate", "complianceotrate"), matched?.complianceOtHourlyRate ?: 0.0)
+                if (kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.ACTUAL_RATES || kind == ImportTabKind.COMPLIANCE_RATES) {
+                    val skillRaw = pick(row, "skilllevel", "skill", "skilltier", "category", "grade")
+                    val matchedSkill = skillRaw.takeIf { it.isNotEmpty() }?.let { rawSk ->
+                        val key = DefaultSkillLevels.normalizeKey(rawSk)
+                        skillLevels.firstOrNull {
+                            DefaultSkillLevels.normalizeKey(it.name) == key ||
+                                (it.shortCode.isNotBlank() && DefaultSkillLevels.normalizeKey(it.shortCode) == key)
+                        }
+                    }
+                    if (matchedSkill != null) {
+                        if (matched == null || matched.skillLevelId != matchedSkill.id || matched.skillLevelName != matchedSkill.name) {
+                            diffs["skillLevelName"] = "Skill: ${matched?.skillLevelName?.ifBlank { "—" } ?: "—"} → ${matchedSkill.name}"
+                            texts["skillLevelId"] = matchedSkill.id
+                            texts["skillLevelName"] = matchedSkill.name
+                        }
+                    } else if (skillRaw.isNotEmpty()) {
+                        diffs["skillLevelName"] = "Skill (unrecognized): $skillRaw"
+                    }
+
+                    val includeActual = kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.ACTUAL_RATES
+                    val includeComp = kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.COMPLIANCE_RATES
+
+                    if (includeActual) {
+                        val rawActDaily = pick(row, "actualdailyrate", "dailyrate", "rate")
+                        val rawActOt = pick(row, "actualothourlyrate", "actualotrate", "othourlyrate", "otrate")
+                        if (rawActDaily.isNotEmpty()) {
+                            addNumDiff("actualDailyRate", "Act Rate", rawActDaily, matched?.actualDailyRate ?: 0.0)
+                        } else if (matchedSkill != null && matchedSkill.actualDailyRate > 0.0) {
+                            addNumDiff("actualDailyRate", "Act Rate (${matchedSkill.name})", matchedSkill.actualDailyRate.toString(), matched?.actualDailyRate ?: 0.0)
+                        }
+                        if (rawActOt.isNotEmpty()) {
+                            addNumDiff("actualOtHourlyRate", "Act OT/hr", rawActOt, matched?.actualOtHourlyRate ?: 0.0)
+                        } else if (matchedSkill != null && matchedSkill.actualOtHourlyRate > 0.0) {
+                            addNumDiff("actualOtHourlyRate", "Act OT/hr (${matchedSkill.name})", matchedSkill.actualOtHourlyRate.toString(), matched?.actualOtHourlyRate ?: 0.0)
+                        }
+                    }
+                    if (includeComp) {
+                        val rawCompDaily = if (kind == ImportTabKind.COMPLIANCE_RATES) {
+                            pick(row, "compliancedailyrate", "comprate", "dailyrate", "rate")
+                        } else {
+                            pick(row, "compliancedailyrate", "comprate")
+                        }
+                        val rawCompOt = if (kind == ImportTabKind.COMPLIANCE_RATES) {
+                            pick(row, "complianceothourlyrate", "complianceotrate", "othourlyrate", "otrate")
+                        } else {
+                            pick(row, "complianceothourlyrate", "complianceotrate")
+                        }
+                        if (rawCompDaily.isNotEmpty()) {
+                            addNumDiff("complianceDailyRate", "Comp Rate", rawCompDaily, matched?.complianceDailyRate ?: 0.0)
+                        } else if (matchedSkill != null && matchedSkill.complianceDailyRate > 0.0) {
+                            addNumDiff("complianceDailyRate", "Comp Rate (${matchedSkill.name})", matchedSkill.complianceDailyRate.toString(), matched?.complianceDailyRate ?: 0.0)
+                        }
+                        if (rawCompOt.isNotEmpty()) {
+                            addNumDiff("complianceOtHourlyRate", "Comp OT/hr", rawCompOt, matched?.complianceOtHourlyRate ?: 0.0)
+                        } else if (matchedSkill != null && matchedSkill.complianceOtHourlyRate > 0.0) {
+                            addNumDiff("complianceOtHourlyRate", "Comp OT/hr (${matchedSkill.name})", matchedSkill.complianceOtHourlyRate.toString(), matched?.complianceOtHourlyRate ?: 0.0)
+                        }
+                    }
                 }
 
                 if (kind == ImportTabKind.EMPLOYEES || kind == ImportTabKind.BANK) {

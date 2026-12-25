@@ -25,7 +25,32 @@ export const normalizeFirmId = (rawId, firmName = "") => {
   return id;
 };
 
+export const DEFAULT_SKILL_LEVELS = [
+  { id: "unskilled", name: "Unskilled", shortCode: "USK", actualDailyRate: 0, actualOtHourlyRate: 0, complianceDailyRate: 0, complianceOtHourlyRate: 0, sortOrder: 1, notes: "Helper / general labour" },
+  { id: "semi_skilled", name: "Semi-Skilled", shortCode: "SSK", actualDailyRate: 0, actualOtHourlyRate: 0, complianceDailyRate: 0, complianceOtHourlyRate: 0, sortOrder: 2, notes: "Assistant technician / loader" },
+  { id: "skilled", name: "Skilled", shortCode: "SK", actualDailyRate: 0, actualOtHourlyRate: 0, complianceDailyRate: 0, complianceOtHourlyRate: 0, sortOrder: 3, notes: "Fitter / welder / electrician" },
+  { id: "highly_skilled", name: "Highly Skilled", shortCode: "HSK", actualDailyRate: 0, actualOtHourlyRate: 0, complianceDailyRate: 0, complianceOtHourlyRate: 0, sortOrder: 4, notes: "Supervisor / senior operator" }
+];
+
+export const normSkillKey = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+export const findSkillLevel = (skillLevels, query) => {
+  const q = normSkillKey(query);
+  if (!q || !Array.isArray(skillLevels)) return null;
+  return skillLevels.find((s) => normSkillKey(s.id) === q || normSkillKey(s.name) === q || (s.shortCode && normSkillKey(s.shortCode) === q)) || null;
+};
+
 export const CHANGELOG = [
+  {
+    versionName: "3.4", versionCode: 22, date: "25 Dec 2026",
+    changes: [
+      "Worker Skill Levels & Rate Cards: Create, edit, and manage custom Skill Levels (with 1-tap presets: Unskilled, Semi-Skilled, Skilled, Highly Skilled), each with separate Actual and Compliance Daily/OT rates plus 1-tap Sync to assigned workers.",
+      "Bulk Multi-Select Skill Assignment: Select multiple workers right inside the Crew list (or from Skill Levels) to assign a Skill Level and apply its Actual and/or Compliance rates in one tap.",
+      "Registration Auto-Fill & Skill-Aware Rate Uploaders: Picking a Skill Level during registration/edit auto-fills Actual & Compliance rates (still manually editable). Both Bulk Rate Uploader and the new 6-tab All-in-One Importer now support Skill Level auto-fill while honoring custom rates.",
+      "Separate Actual & Compliance Salary Sheets and Rate Uploaders: Clear side-by-side Actual Sheet (Direct Payout) and Compliance Sheet (PF/ESIC/Statutory) sharing the exact same synced Mandays & OT with separate Actual Rates & Compliance Rates uploaders and live net payout comparison.",
+      "Cleaner URL Readiness: Made 404/install/bookmark redirects 100% repo-name-agnostic so renaming GitHub repo LABOUR- to crewbook works seamlessly with zero 404s."
+    ]
+  },
   {
     versionName: "3.3", versionCode: 21, date: "25 Dec 2026",
     changes: [

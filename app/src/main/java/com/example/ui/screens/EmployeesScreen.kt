@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -84,6 +85,7 @@ import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SkillLevel
 import com.example.data.model.UiState
 import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmployeeAvatar
@@ -122,6 +124,15 @@ fun EmployeesScreen(
     onImportEcr: () -> Unit,
     onOpenRateSheets: () -> Unit,
     onOpenAllInOneImport: () -> Unit = {},
+    skillLevels: List<SkillLevel> = emptyList(),
+    onOpenSkillLevels: () -> Unit = {},
+    onAssignSkillToEmployees: (
+        employeeIds: List<String>,
+        skill: SkillLevel,
+        applyActualRates: Boolean,
+        applyComplianceRates: Boolean,
+        onDone: () -> Unit
+    ) -> Unit = { _, _, _, _, _ -> },
     onGenerateSlipForEmployee: (String) -> Unit,
     isSaving: Boolean = false,
     onMoveEmployeesToSite: (
@@ -135,6 +146,8 @@ fun EmployeesScreen(
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showMoveDialog by remember { mutableStateOf(false) }
+    var showAssignSkillDialog by remember { mutableStateOf(false) }
+    var selectedSkillFilter by remember { mutableStateOf("ALL") } // ALL, UNASSIGNED, or skillLevel.id
     var shareTargetEmployees by remember { mutableStateOf<List<Employee>?>(null) }
     var shareTargetTitle by remember { mutableStateOf<String?>(null) }
     var sortOrder by remember { mutableStateOf(EmployeeSort.NAME) }
@@ -219,6 +232,34 @@ fun EmployeesScreen(
             }
         }
 
+        if (skillLevels.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = selectedSkillFilter == "ALL",
+                    onClick = { selectedSkillFilter = "ALL" },
+                    label = { Text("All Skills") }
+                )
+                skillLevels.forEach { sk ->
+                    FilterChip(
+                        selected = selectedSkillFilter == sk.id,
+                        onClick = { selectedSkillFilter = if (selectedSkillFilter == sk.id) "ALL" else sk.id },
+                        label = { Text(sk.name, maxLines = 1) }
+                    )
+                }
+                FilterChip(
+                    selected = selectedSkillFilter == "UNASSIGNED",
+                    onClick = { selectedSkillFilter = if (selectedSkillFilter == "UNASSIGNED") "ALL" else "UNASSIGNED" },
+                    label = { Text("No Skill") }
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(6.dp))
 
         when (employeesState) {
@@ -243,7 +284,7 @@ fun EmployeesScreen(
             }
             is UiState.Success -> {
                 val all = employeesState.data
-                val filtered = remember(all, selectedFirmId, selectedSite, searchQuery, activeFilter, sortOrder) {
+                val filtered = remember(all, selectedFirmId, selectedSite, searchQuery, activeFilter, selectedSkillFilter, sortOrder) {
                     val q = searchQuery.trim().lowercase()
                     val matched = all.filter { emp ->
                         val matchesFirm = selectedFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == selectedFirmId
@@ -256,17 +297,23 @@ fun EmployeesScreen(
                             EmployeeFilter.INACTIVE -> emp.statusEnum == EmploymentStatus.INACTIVE
                             EmployeeFilter.KYC_PENDING -> !emp.hasCompleteKyc
                         }
+                        val matchesSkill = when (selectedSkillFilter) {
+                            "ALL" -> true
+                            "UNASSIGNED" -> emp.skillLevelId.isBlank()
+                            else -> emp.skillLevelId == selectedSkillFilter
+                        }
                         val matchesQuery = q.isEmpty() ||
                             emp.fullName.lowercase().contains(q) ||
                             emp.empCode.lowercase().contains(q) ||
                             emp.designation.lowercase().contains(q) ||
+                            emp.skillLevelName.lowercase().contains(q) ||
                             emp.siteLocation.lowercase().contains(q) ||
                             emp.mobileNumber.contains(q) ||
                             emp.aadhaarNumber.contains(q) ||
                             emp.uanNumber.contains(q) ||
                             emp.esiNumber.contains(q) ||
                             emp.panNumber.lowercase().contains(q)
-                        matchesFirm && matchesSite && matchesFilter && matchesQuery
+                        matchesFirm && matchesSite && matchesFilter && matchesSkill && matchesQuery
                     }
                     val sorted = when (sortOrder) {
                         EmployeeSort.NAME -> matched.sortedWith(
@@ -388,6 +435,21 @@ fun EmployeesScreen(
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
                                 }
+                                Button(
+                                    onClick = { showAssignSkillDialog = true },
+                                    enabled = selectedIds.isNotEmpty() && !isSaving,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("assign_skill_selected_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkspacePremium,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Skill", maxLines = 1)
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Button(
                                     onClick = { showMoveDialog = true },
                                     enabled = selectedIds.isNotEmpty() && !isSaving,
@@ -517,6 +579,19 @@ fun EmployeesScreen(
                                     Text("Import", maxLines = 1)
                                 }
                                 TextButton(
+                                    onClick = onOpenSkillLevels,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.testTag("employees_open_skills_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.WorkspacePremium,
+                                        contentDescription = "Skill Levels",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Skills", maxLines = 1)
+                                }
+                                TextButton(
                                     onClick = onOpenRateSheets,
                                     contentPadding = PaddingValues(horizontal = 8.dp)
                                 ) {
@@ -586,6 +661,27 @@ fun EmployeesScreen(
                 val ids = selectedIds.toList()
                 onMoveEmployeesToSite(ids, targetSite, targetFirm) {
                     showMoveDialog = false
+                    selectionMode = false
+                    selectedIds = emptySet()
+                }
+            }
+        )
+    }
+
+    if (showAssignSkillDialog) {
+        AssignSkillBulkDialog(
+            selectedCount = selectedIds.size,
+            skillLevels = skillLevels,
+            isSaving = isSaving,
+            onDismiss = { if (!isSaving) showAssignSkillDialog = false },
+            onOpenManageSkills = {
+                showAssignSkillDialog = false
+                onOpenSkillLevels()
+            },
+            onConfirm = { skill, applyActual, applyComp ->
+                val ids = selectedIds.toList()
+                onAssignSkillToEmployees(ids, skill, applyActual, applyComp) {
+                    showAssignSkillDialog = false
                     selectionMode = false
                     selectedIds = emptySet()
                 }
@@ -702,6 +798,7 @@ private fun EmployeeListCard(
                     else -> ""
                 }
                 val line2 = buildList {
+                    if (employee.skillLevelName.isNotBlank()) add(employee.skillLevelName)
                     if (firmShort.isNotBlank()) add(firmShort)
                     if (employee.siteLocation.isNotBlank()) add(employee.siteLocation)
                     if (rateTag.isNotBlank()) add(rateTag)
@@ -1007,3 +1104,106 @@ private fun MoveEmployeesSiteDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AssignSkillBulkDialog(
+    selectedCount: Int,
+    skillLevels: List<SkillLevel>,
+    isSaving: Boolean,
+    onDismiss: () -> Unit,
+    onOpenManageSkills: () -> Unit,
+    onConfirm: (SkillLevel, Boolean, Boolean) -> Unit
+) {
+    var chosenId by remember(skillLevels) { mutableStateOf(skillLevels.firstOrNull()?.id.orEmpty()) }
+    var applyActual by remember { mutableStateOf(true) }
+    var applyComp by remember { mutableStateOf(true) }
+    val chosen = skillLevels.firstOrNull { it.id == chosenId }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Assign Skill ($selectedCount crew)") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (skillLevels.isEmpty()) {
+                    Text(
+                        text = "No skill levels created yet. Create tiers like Unskilled, Semi-Skilled, or Skilled once with their rates.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(onClick = onOpenManageSkills, modifier = Modifier.fillMaxWidth()) {
+                        Text("Open Skill Levels")
+                    }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        skillLevels.forEach { sk ->
+                            FilterChip(
+                                selected = chosenId == sk.id,
+                                onClick = { chosenId = sk.id },
+                                label = { Text(sk.name, maxLines = 1) }
+                            )
+                        }
+                    }
+                    chosen?.let { sk ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Actual: ${if (sk.actualDailyRate > 0) "${PayrollFormatters.formatInr(sk.actualDailyRate)}/d" else "—"}  •  OT ${if (sk.actualOtHourlyRate > 0) "${PayrollFormatters.formatInr(sk.actualOtHourlyRate, true)}/hr" else "—"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = JetBrainsMono
+                                )
+                                Text(
+                                    text = "Compliance: ${if (sk.complianceDailyRate > 0) "${PayrollFormatters.formatInr(sk.complianceDailyRate)}/d" else "—"}  •  OT ${if (sk.complianceOtHourlyRate > 0) "${PayrollFormatters.formatInr(sk.complianceOtHourlyRate, true)}/hr" else "—"}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = JetBrainsMono
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Checkbox(checked = applyActual, onCheckedChange = { applyActual = it })
+                            Text("Actual Rates", style = MaterialTheme.typography.bodySmall)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Checkbox(checked = applyComp, onCheckedChange = { applyComp = it })
+                            Text("Comp. Rates", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (chosen != null) {
+                Button(
+                    onClick = { onConfirm(chosen, applyActual, applyComp) },
+                    enabled = !isSaving
+                ) {
+                    Text(if (isSaving) "Applying…" else "Apply to $selectedCount")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
+        }
+    )
+}
+

@@ -284,6 +284,20 @@ fun EmployeeDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     EmploymentStatusPill(status = employee.statusEnum)
+                                    if (employee.skillLevelName.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = MaterialTheme.colorScheme.primaryContainer
+                                        ) {
+                                            Text(
+                                                text = employee.skillLevelName,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
                                     if (employee.firmName.isNotBlank()) {
                                         FirmBadge(firmName = employee.firmName)
                                     }

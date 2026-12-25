@@ -221,6 +221,26 @@ fun SalarySheetsScreen(
         )
     }
     val totals = PayrollCalculator.calculateTotals(computedRows)
+    val isCompliance = sheetType == SalarySheetType.COMPLIANCE
+    val otherSheetType = if (isCompliance) SalarySheetType.ACTUAL else SalarySheetType.COMPLIANCE
+    val otherConfig = remember(deductionConfigs, effectiveFirmId, otherSheetType) {
+        val docId = DeductionConfig.docIdFor(effectiveFirmId, otherSheetType)
+        deductionConfigs.firstOrNull { it.id == docId } ?: DeductionConfig.defaultFor(effectiveFirmId, otherSheetType)
+    }
+    val otherTotals = PayrollCalculator.calculateTotals(
+        targetEmployees.map { emp ->
+            PayrollCalculator.calculateRow(
+                employee = emp,
+                attendance = entryFor(emp),
+                config = otherConfig,
+                sheetType = otherSheetType,
+                monthYear = selectedMonth,
+                pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0
+            )
+        }
+    )
+    val actualNetTotal = if (isCompliance) otherTotals.totalNetPay else totals.totalNetPay
+    val complianceNetTotal = if (isCompliance) totals.totalNetPay else otherTotals.totalNetPay
     val mandaysFilledCount = computedRows.count { it.presentDays > 0.0 }
     val otFilledCount = computedRows.count { it.otDays > 0.0 || it.otHours > 0.0 }
     val missingDaysCount = computedRows.count { it.presentDays <= 0.0 }
@@ -244,7 +264,6 @@ fun SalarySheetsScreen(
         if (searchQuery.isBlank()) byFilter else byFilter.filter { matchesEmployeeQuery(it.employee, searchQuery) }
     }
     val siteLabel = if (selectedSite == DefaultSites.ALL_SITES) "All Sites" else selectedSite
-    val isCompliance = sheetType == SalarySheetType.COMPLIANCE
 
     val billingDocId = MonthlyBilling.docIdFor(effectiveFirmId, selectedSite, selectedMonth)
     val savedBilling = remember(monthlyBillings, billingDocId) {
@@ -325,7 +344,7 @@ fun SalarySheetsScreen(
                             }
                         }
 
-                        // Strictly separated Actual vs Compliance toggle
+                        // Strictly separated Actual vs Compliance Salary Sheets (Mandays & OT synced!)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -337,50 +356,101 @@ fun SalarySheetsScreen(
                                 } else {
                                     MaterialTheme.colorScheme.secondaryContainer
                                 }
-                                FilterChip(
-                                    selected = selected,
-                                    onClick = { sheetTypeName = type.name },
-                                    label = { Text(type.label.substringBefore(" Sheet"), maxLines = 1) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = activeContainer
+                                val activeContent = if (type == SalarySheetType.COMPLIANCE) {
+                                    MaterialTheme.colorScheme.onTertiaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (selected) activeContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) activeContent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
                                     ),
                                     modifier = Modifier
                                         .weight(1f)
+                                        .clickable { sheetTypeName = type.name }
                                         .testTag("sheet_type_${type.name.lowercase()}")
-                                )
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (type == SalarySheetType.ACTUAL) "Actual Sheet" else "Compliance Sheet",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) activeContent else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = if (type == SalarySheetType.ACTUAL) "Direct Payout" else "PF / ESIC / Statutory",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (selected) activeContent.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = PayrollFormatters.formatInr(if (type == SalarySheetType.ACTUAL) actualNetTotal else complianceNetTotal),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (selected) activeContent else MaterialTheme.colorScheme.primary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
 
-                        // Quick tools row
+                        Text(
+                            text = "Mandays & OT stay synced across both sheets • Only daily/OT rates & statutory rules differ.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        // Separate Actual vs Compliance Rate Uploaders + Statutory Rules
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             OutlinedButton(
-                                onClick = { onOpenRateSheets(effectiveFirmId, selectedSite, sheetType) },
+                                onClick = { onOpenRateSheets(effectiveFirmId, selectedSite, SalarySheetType.ACTUAL) },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(48.dp)
-                                    .testTag("sheets_open_rates_excel_button")
+                                    .testTag("sheets_open_actual_rates_button")
                             ) {
-                                Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Rates Excel", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("Actual Rates", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { onOpenRateSheets(effectiveFirmId, selectedSite, SalarySheetType.COMPLIANCE) },
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("sheets_open_compliance_rates_button")
+                            ) {
+                                Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Comp. Rates", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                             OutlinedButton(
                                 onClick = { onOpenDeductions(effectiveFirmId, sheetType) },
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(0.9f)
                                     .height(48.dp)
                                     .testTag("sheets_open_statutory_rules_button")
                             ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(15.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Statutory Rules", style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                Text("Rules", style = MaterialTheme.typography.labelMedium, maxLines = 1)
                             }
                         }
 

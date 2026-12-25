@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.4",
+            versionCode = 22,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Worker Skill Levels & Rate Cards: Create, edit, and manage custom Skill Levels (with 1-tap Unskilled, Semi-Skilled, Skilled, Highly Skilled presets), each holding separate Actual and Compliance Daily/OT rates plus 1-tap Sync to assigned workers.",
+                "Multi-Select Bulk Skill Assignment: Select multiple workers right from the Crew list (or inside Skill Levels) to assign a Skill Level and apply its Actual and/or Compliance rates in one tap.",
+                "Auto-Fill on Registration & Skill-Aware Uploaders: Selecting a Skill Level when adding or editing a worker auto-fills Actual & Compliance Daily/OT rates (still editable). Both Bulk Rate Uploaders and the new 6-tab All-in-One Importer support Skill Level auto-fill while honoring custom rates.",
+                "Separate Actual & Compliance Salary Sheets & Rate Uploaders: Two unmistakable sheets — Actual Sheet (Direct Payout) and Compliance Sheet (PF/ESIC/Statutory) — sharing synced Mandays & OT with separate rates, live net payout totals, and dedicated Actual & Compliance rate uploaders.",
+                "Cleaner URL Readiness: Made 404, install, and bookmark redirects 100% repo-name-agnostic so renaming GitHub repo LABOUR- to crewbook works seamlessly with zero 404 errors."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.3",
             versionCode = 21,
             date = "25 Dec 2026",

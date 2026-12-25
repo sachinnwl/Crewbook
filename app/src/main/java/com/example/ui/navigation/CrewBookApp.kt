@@ -99,6 +99,7 @@ import com.example.ui.screens.SalarySlipsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SiteCommandCenterScreen
 import com.example.ui.screens.SiteProfitScreen
+import com.example.ui.screens.SkillLevelsScreen
 import com.example.data.firestore.LifecycleRepository
 import com.example.data.firestore.PcAccessRepository
 import com.example.data.model.ComplianceRecordStatus
@@ -174,6 +175,7 @@ private object Routes {
     const val BONUS_GRATUITY = "bonus_gratuity"
     const val PC_ACCESS = "pc_access"
     const val ALL_IN_ONE_IMPORT = "all_in_one_import"
+    const val SKILL_LEVELS = "skill_levels"
 
     fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
     fun hrLetters(employeeId: String = "") =
@@ -272,6 +274,7 @@ fun CrewBookApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val firms by viewModel.firmsState.collectAsStateWithLifecycle()
+    val skillLevels by viewModel.skillLevelsState.collectAsStateWithLifecycle()
     val deductionConfigs by viewModel.deductionConfigsState.collectAsStateWithLifecycle()
     val attendanceRecords by viewModel.attendanceState.collectAsStateWithLifecycle()
     val monthlyBillings by viewModel.monthlyBillingState.collectAsStateWithLifecycle()
@@ -788,7 +791,12 @@ fun CrewBookApp(
                             onOpenAllInOneImport = { navController.navigate(Routes.ALL_IN_ONE_IMPORT) },
                             onGenerateSlipForEmployee = { empId -> navController.navigate(Routes.slipGenerator(empId)) },
                             isSaving = isSaving,
-                            onMoveEmployeesToSite = viewModel::assignSiteToEmployees
+                            onMoveEmployeesToSite = viewModel::assignSiteToEmployees,
+                            skillLevels = skillLevels,
+                            onOpenSkillLevels = { navController.navigate(Routes.SKILL_LEVELS) },
+                            onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
+                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, onDone)
+                            }
                         )
                     }
 
@@ -941,6 +949,14 @@ fun CrewBookApp(
                             onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
                             onOpenPcAccess = { navController.navigate(Routes.PC_ACCESS) },
                             onOpenAllInOneImport = { navController.navigate(Routes.ALL_IN_ONE_IMPORT) },
+                            onOpenSkillLevels = { navController.navigate(Routes.SKILL_LEVELS) },
+                            onOpenActualRates = {
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL, selectedSite))
+                            },
+                            onOpenComplianceRates = {
+                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE, selectedSite))
+                            },
+                            skillLevelsCount = skillLevels.size,
                             unreturnedPpeCount = unreturnedPpeCount,
                             openHeadcountCount = openHeadcountCount,
                             pendingBankIssuesCount = pendingBankIssuesCount,
@@ -1025,6 +1041,7 @@ fun CrewBookApp(
                             initialSite = siteArg,
                             initialSheetType = typeArg,
                             employees = employeesList,
+                            skillLevels = skillLevels,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onExportTemplate = { firm, sheetType, site ->
@@ -1100,6 +1117,7 @@ fun CrewBookApp(
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = null,
                             existingEmployees = employeesList,
+                            skillLevels = skillLevels,
                             prefillCandidate = candidateForHire,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
@@ -1161,6 +1179,7 @@ fun CrewBookApp(
                             defaultFirmId = defaultFirmIdForCreate,
                             existingEmployee = employee,
                             existingDocs = empDocs,
+                            skillLevels = skillLevels,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
@@ -1649,6 +1668,7 @@ fun CrewBookApp(
                             firms = firms,
                             employees = employeesList,
                             attendanceRecords = attendanceRecords,
+                            skillLevels = skillLevels,
                             initialFirmId = defaultFirmIdForCreate,
                             initialSite = selectedSite,
                             isSaving = isSaving,
@@ -1661,6 +1681,29 @@ fun CrewBookApp(
                                     rows = rows,
                                     onResult = onResult
                                 )
+                            }
+                        )
+                    }
+
+                    composable(Routes.SKILL_LEVELS) {
+                        SkillLevelsScreen(
+                            skillLevels = skillLevels,
+                            employees = employeesList,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onSaveSkill = { skill, syncAssigned, applyActual, applyCompliance, onDone ->
+                                viewModel.saveSkillLevel(
+                                    skill = skill,
+                                    syncAssignedWorkers = syncAssigned,
+                                    applyActualRates = applyActual,
+                                    applyComplianceRates = applyCompliance,
+                                    onDone = onDone
+                                )
+                            },
+                            onDeleteSkill = viewModel::deleteSkillLevel,
+                            onSeedDefaults = viewModel::seedDefaultSkillLevels,
+                            onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
+                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, onDone)
                             }
                         )
                     }

@@ -156,6 +156,53 @@ data class BusinessProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class SkillLevel(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val name: String = "",
+    val shortCode: String = "",
+    val actualDailyRate: Double = 0.0,
+    val actualOtHourlyRate: Double = 0.0,
+    val complianceDailyRate: Double = 0.0,
+    val complianceOtHourlyRate: Double = 0.0,
+    val sortOrder: Int = 0,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun dailyRateFor(sheetType: SalarySheetType): Double =
+        when (sheetType) {
+            SalarySheetType.ACTUAL -> actualDailyRate
+            SalarySheetType.COMPLIANCE -> complianceDailyRate
+        }
+
+    fun otHourlyRateFor(sheetType: SalarySheetType): Double =
+        when (sheetType) {
+            SalarySheetType.ACTUAL -> actualOtHourlyRate
+            SalarySheetType.COMPLIANCE -> complianceOtHourlyRate
+        }
+
+    val badgeLabel: String
+        get() = shortCode.trim().uppercase(Locale.US).ifBlank {
+            name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+                .take(3).joinToString("") { it.first().uppercaseChar().toString() }.ifBlank { "SK" }
+        }
+}
+
+object DefaultSkillLevels {
+    val starters: List<SkillLevel> = listOf(
+        SkillLevel(id = "unskilled", name = "Unskilled", shortCode = "USK", sortOrder = 1, notes = "Helpers & general labour"),
+        SkillLevel(id = "semi_skilled", name = "Semi-Skilled", shortCode = "SSK", sortOrder = 2, notes = "Assistants & operators"),
+        SkillLevel(id = "skilled", name = "Skilled", shortCode = "SK", sortOrder = 3, notes = "Fitter, Welder, Mason, Electrician"),
+        SkillLevel(id = "highly_skilled", name = "Highly Skilled", shortCode = "HSK", sortOrder = 4, notes = "Supervisor, Fabricator, Lead Tech")
+    )
+
+    fun normalizeKey(name: String): String =
+        name.trim().lowercase(Locale.US).replace(Regex("[^a-z0-9]+"), "")
+}
+
+@Keep
+@IgnoreExtraProperties
 data class DeductionConfig(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -359,6 +406,8 @@ data class Employee(
     val esicExitMarked: Boolean = false,
     val esicExitDate: String = "",
     val lastTransferDate: String = "",
+    val skillLevelId: String = "",
+    val skillLevelName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

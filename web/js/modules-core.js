@@ -1,6 +1,6 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, shortInr, todayIso, monthLabel,
-  normalizeIsoDate, formatDisplayDate,
+  normalizeIsoDate, formatDisplayDate, findSkillLevel,
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
   detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, maskAadhaar
@@ -207,47 +207,145 @@ export function renderSiteCommand(el, ctx) {
 export function renderCrew(el, ctx) {
   let search = "";
   let filter = "ACTIVE";
+  let skillFilter = "ALL";
+  const selectedIds = new Set();
+
+  const openBulkSkillModal = (targetIds) => {
+    const skills = [...(ctx.state.skill_levels || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.name || "").localeCompare(String(b.name || "")));
+    if (!skills.length) {
+      ctx.toast("Create a Skill Level first in Skill Levels & Rates.", "warn");
+      ctx.navigate("skills");
+      return;
+    }
+    ctx.openModal(`
+      <div class="row-between" style="margin-bottom:12px">
+        <div>
+          <h3 style="margin:0">Assign Skill Level (${targetIds.length} crew)</h3>
+          <div class="small muted">Apply a skill tier and optionally overwrite daily &amp; OT rates for selected workers</div>
+        </div>
+        <button type="button" class="btn btn-sm" data-close>Close</button>
+      </div>
+      <div class="col" style="gap:10px;margin-bottom:14px">
+        <div class="field">
+          <label>Skill Level</label>
+          <select id="bs-skill" class="input">
+            ${skills.map((s) => `<option value="${esc(s.id)}">${esc(s.name)}${s.shortCode ? ` (${esc(s.shortCode)})` : ""} — Actual ₹${fmtNum(s.actualDailyRate)}/d • Comp ₹${fmtNum(s.complianceDailyRate)}/d</option>`).join("")}
+            <option value="__CLEAR__">— Clear / Unassign Skill Level —</option>
+          </select>
+        </div>
+        <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-actual" checked /> Apply Actual Daily &amp; OT rates from skill</label>
+        <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-comp" checked /> Apply Compliance Daily &amp; OT rates from skill</label>
+      </div>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="button" class="btn btn-primary" id="bs-apply">Apply to ${targetIds.length} Worker(s)</button>
+      </div>
+    `);
+    const applyBtn = document.querySelector("#bs-apply");
+    applyBtn.onclick = async () => {
+      const sid = document.querySelector("#bs-skill").value;
+      const applyA = document.querySelector("#bs-actual").checked;
+      const applyC = document.querySelector("#bs-comp").checked;
+      applyBtn.disabled = true;
+      try {
+        if (sid === "__CLEAR__") {
+          await ctx.batchSave("employees", targetIds.map((id) => ({ id, data: { skillLevelId: "", skillLevelName: "" } })));
+          ctx.toast(`Cleared skill level from ${targetIds.length} worker(s)`, "ok");
+        } else {
+          const sk = skills.find((s) => s.id === sid);
+          if (!sk) return;
+          const items = targetIds.map((id) => {
+            const data = { skillLevelId: sk.id, skillLevelName: sk.name };
+            if (applyA) {
+              if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
+              if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
+            }
+            if (applyC) {
+              if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
+              if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
+            }
+            return { id, data };
+          });
+          await ctx.batchSave("employees", items);
+          ctx.toast(`Assigned "${sk.name}" to ${targetIds.length} worker(s)!`, "ok");
+        }
+        selectedIds.clear();
+        ctx.closeModal();
+        draw();
+      } catch (err) {
+        ctx.toast(`Assign failed: ${err.message}`, "err");
+        applyBtn.disabled = false;
+      }
+    };
+  };
+
   const draw = () => {
+    const skills = [...(ctx.state.skill_levels || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.name || "").localeCompare(String(b.name || "")));
     const list = ctx.state.employees
       .filter((e) => inScope(ctx, e))
       .filter((e) => filter === "ALL" || (filter === "KYC" ? (!e.aadhaarNumber || !e.bankAccountNumber || !e.ifscCode) : e.employmentStatus === filter))
-      .filter((e) => matchesEmployeeQuery(e, search))
+      .filter((e) => {
+        if (skillFilter === "ALL") return true;
+        if (skillFilter === "NONE") return !e.skillLevelId && !e.skillLevelName;
+        return e.skillLevelId === skillFilter || String(e.skillLevelName || "").toLowerCase() === String(skills.find((s) => s.id === skillFilter)?.name || "").toLowerCase();
+      })
+      .filter((e) => matchesEmployeeQuery(e, search) || (search.trim() && String(e.skillLevelName || "").toLowerCase().includes(search.trim().toLowerCase())))
       .sort((a, b) => String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const advBal = advanceBalancesByEmployee(ctx.state.advances);
+    const visibleSelectedCount = list.filter((e) => selectedIds.has(e.id)).length;
+    const allVisibleSelected = list.length > 0 && visibleSelectedCount === list.length;
 
     el.innerHTML = `
       <div class="card">
         <div class="row-between">
           <div class="row">
-            <input id="crew-search" class="input" value="${esc(search)}" placeholder="Search name, code, site, mobile, UAN, ESIC…" style="width:300px" />
+            <input id="crew-search" class="input" value="${esc(search)}" placeholder="Search name, code, skill, site, UAN, ESIC…" style="width:280px" />
+            <select id="crew-skill-filter" class="select-compact" aria-label="Skill Filter">
+              <option value="ALL" ${skillFilter === "ALL" ? "selected" : ""}>All Skills</option>
+              ${skills.map((s) => `<option value="${esc(s.id)}" ${skillFilter === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
+              <option value="NONE" ${skillFilter === "NONE" ? "selected" : ""}>No Skill Assigned</option>
+            </select>
             ${[["ACTIVE", "Active"], ["ON_LEAVE", "On Leave"], ["INACTIVE", "Exited"], ["KYC", "KYC Pending"], ["ALL", "All"]].map(([k, l]) =>
-              `<button class="chip ${filter === k ? "active" : ""}" data-f="${k}">${l}</button>`
+              `<button type="button" class="chip ${filter === k ? "active" : ""}" data-f="${k}">${l}</button>`
             ).join("")}
           </div>
           <div class="row">
+            <button type="button" class="btn btn-sm" id="crew-skills">Skill Levels (${skills.length})</button>
             <button type="button" class="btn btn-sm" id="crew-importer">Bulk Import / Template</button>
             <button type="button" class="btn btn-sm" id="crew-export">Export Excel</button>
             <button type="button" class="btn btn-primary btn-sm" id="crew-add">+ Add Crew</button>
           </div>
         </div>
-        <div class="muted small" style="margin-top:8px">Showing ${list.length} workers</div>
+        <div class="row-between" style="margin-top:8px">
+          <div class="muted small">Showing ${list.length} workers${selectedIds.size ? ` • <strong>${selectedIds.size} selected</strong>` : " • Check workers to bulk-assign Skill Level & rates"}</div>
+          ${selectedIds.size ? `
+            <div class="row">
+              <button type="button" class="btn btn-primary btn-sm" id="crew-assign-skill">Assign Skill &amp; Rates (${selectedIds.size})</button>
+              <button type="button" class="btn btn-sm" id="crew-clear-sel">Clear Selection</button>
+            </div>` : ""}
+        </div>
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Worker</th><th>Code</th><th>Firm / Site</th><th>Status</th><th class="num">Actual/d</th><th class="num">Comp/d</th><th class="num">Adv Bal</th><th>Bank / IFSC</th><th></th></tr></thead>
+          <thead><tr>
+            <th style="width:36px"><input type="checkbox" id="crew-sel-all" ${allVisibleSelected ? "checked" : ""} aria-label="Select all visible workers" /></th>
+            <th>Worker</th><th>Code</th><th>Firm / Site</th><th>Skill</th><th>Status</th><th class="num">Actual/d</th><th class="num">Comp/d</th><th class="num">Adv Bal</th><th>Bank / IFSC</th><th></th>
+          </tr></thead>
           <tbody>
             ${list.map((e) => `
               <tr>
+                <td><input type="checkbox" data-csel="${esc(e.id)}" ${selectedIds.has(e.id) ? "checked" : ""} aria-label="Select ${esc(e.fullName)}" /></td>
                 <td><div class="bold">${esc(e.fullName)}</div><div class="muted small">${esc(e.designation || "Worker")} • ${esc(e.mobileNumber || "—")}</div></td>
                 <td class="mono">${esc(e.empCode || "—")}</td>
                 <td><span class="pill info">${esc(firmShort(ctx.firms().find((f) => f.id === e.firmId)))}</span> ${esc(e.siteLocation || "—")}</td>
+                <td>${e.skillLevelName ? `<span class="pill info">${esc(e.skillLevelName)}</span>` : `<span class="muted small">—</span>`}</td>
                 <td><span class="pill ${e.employmentStatus === "ACTIVE" ? "ok" : e.employmentStatus === "INACTIVE" ? "err" : "warn"}">${esc(e.employmentStatus)}</span></td>
                 <td class="num" style="color:${num(e.actualDailyRate) > 0 ? "inherit" : "var(--danger)"}">${num(e.actualDailyRate) > 0 ? formatInr(e.actualDailyRate) : "Missing"}</td>
                 <td class="num">${num(e.complianceDailyRate) > 0 ? formatInr(e.complianceDailyRate) : "—"}</td>
                 <td class="num">${advBal[e.id] > 0 ? formatInr(advBal[e.id]) : "—"}</td>
                 <td class="mono small">${e.bankAccountNumber ? `••${String(e.bankAccountNumber).slice(-4)}` : "<span style='color:var(--danger)'>Missing</span>"} / ${esc(e.ifscCode || "—")}</td>
-                <td class="num"><button class="btn btn-sm" data-open="${esc(e.id)}">Open</button></td>
-              </tr>`).join("") || `<tr><td colspan="9" class="muted" style="text-align:center;padding:24px">No workers found.</td></tr>`}
+                <td class="num"><button type="button" class="btn btn-sm" data-open="${esc(e.id)}">Open</button></td>
+              </tr>`).join("") || `<tr><td colspan="11" class="muted" style="text-align:center;padding:24px">No workers found.</td></tr>`}
           </tbody>
         </table>
       </div>`;
@@ -259,13 +357,29 @@ export function renderCrew(el, ctx) {
       const s = el.querySelector("#crew-search");
       if (s) { s.focus(); s.setSelectionRange(pos, pos); }
     };
+    el.querySelector("#crew-skill-filter").onchange = (e) => { skillFilter = e.target.value; draw(); };
     el.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
+    el.querySelector("#crew-sel-all").onchange = (e) => {
+      if (e.target.checked) list.forEach((w) => selectedIds.add(w.id));
+      else list.forEach((w) => selectedIds.delete(w.id));
+      draw();
+    };
+    el.querySelectorAll("[data-csel]").forEach((chk) => {
+      chk.onchange = () => {
+        if (chk.checked) selectedIds.add(chk.dataset.csel);
+        else selectedIds.delete(chk.dataset.csel);
+        draw();
+      };
+    });
+    el.querySelector("#crew-assign-skill")?.addEventListener("click", () => openBulkSkillModal([...selectedIds]));
+    el.querySelector("#crew-clear-sel")?.addEventListener("click", () => { selectedIds.clear(); draw(); });
+    el.querySelector("#crew-skills").onclick = () => ctx.navigate("skills");
     el.querySelector("#crew-add").onclick = () => openEmployeeModal(ctx, null);
     el.querySelector("#crew-importer").onclick = () => ctx.navigate("importer");
     el.querySelector("#crew-export").onclick = () => {
       exportXlsx("CrewBook_Roster.xlsx", "Roster", [
-        ["Emp Code", "Name", "Firm", "Site", "Designation", "Department", "Status", "Mobile", "Actual Rate", "Comp Rate", "UAN", "ESIC", "Aadhaar", "PAN", "Bank Name", "Bank Account", "IFSC", "DOB", "DOJ", "Address"],
-        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.designation, e.department, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.aadhaarNumber, e.panNumber, e.bankName, e.bankAccountNumber, e.ifscCode, normalizeIsoDate(e.dateOfBirth || ""), normalizeIsoDate(e.dateOfJoining || ""), e.address])
+        ["Emp Code", "Name", "Firm", "Site", "Skill Level", "Designation", "Department", "Status", "Mobile", "Actual Rate", "Comp Rate", "UAN", "ESIC", "Aadhaar", "PAN", "Bank Name", "Bank Account", "IFSC", "DOB", "DOJ", "Address"],
+        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.skillLevelName || "", e.designation, e.department, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.aadhaarNumber, e.panNumber, e.bankName, e.bankAccountNumber, e.ifscCode, normalizeIsoDate(e.dateOfBirth || ""), normalizeIsoDate(e.dateOfJoining || ""), e.address])
       ]);
       ctx.toast("Roster Excel exported", "ok");
     };
@@ -283,7 +397,7 @@ export function openEmployeeDetail(ctx, empId) {
   const ppeOut = ctx.state.ppe_issues.filter((p) => p.employeeId === empId && p.status === "ISSUED");
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px">
-      <div><h3 style="margin:0">${esc(emp.fullName)}</h3><div class="muted small mono">${esc(emp.empCode)} • ${esc(emp.firmName)} • ${esc(emp.siteLocation)}</div></div>
+      <div><h3 style="margin:0">${esc(emp.fullName)} ${emp.skillLevelName ? `<span class="pill info" style="vertical-align:middle;margin-left:6px">${esc(emp.skillLevelName)}</span>` : ""}</h3><div class="muted small mono">${esc(emp.empCode)} • ${esc(emp.firmName)} • ${esc(emp.siteLocation)}</div></div>
       <div class="row">
         <button type="button" class="btn btn-primary btn-sm" id="det-edit">Edit Worker</button>
         <button type="button" class="btn btn-danger btn-sm" id="det-del">Delete</button>
@@ -392,6 +506,8 @@ export function openEmployeeModal(ctx, existing) {
     employmentStatus: "ACTIVE", gender: "Male", pfApplicable: true, esicApplicable: true,
     ptrcApplicable: true, mlwfApplicable: true, dateOfJoining: todayIso()
   };
+  const skills = [...(ctx.state.skill_levels || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.name || "").localeCompare(String(b.name || "")));
+  const initialSkillId = e.skillLevelId || (e.skillLevelName ? (findSkillLevel(skills, e.skillLevelName)?.id || "") : "");
   const existingDocs = isEdit ? Object.fromEntries(ctx.state.employee_docs.filter((d) => d.employeeId === e.id).map((d) => [d.docType, d.imageBase64])) : {};
   const pendingDocs = {};
 
@@ -415,6 +531,13 @@ export function openEmployeeModal(ctx, existing) {
       <div class="field"><label>Blood Group</label><input name="bloodGroup" class="input" value="${esc(e.bloodGroup || "")}" placeholder="e.g. O+" /></div>
       <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" value="${esc(e.mobileNumber || "")}" /></div>
       <div class="field"><label>Emergency Contact</label><input name="emergencyContact" class="input" value="${esc(e.emergencyContact || "")}" /></div>
+      <div class="field full">
+        <label>Skill Level (selecting auto-fills Actual &amp; Compliance rates — still editable below)</label>
+        <select name="skillLevelId" id="emp-skill-select">
+          <option value="">— No Skill Level / Custom Rates —</option>
+          ${skills.map((s) => `<option value="${esc(s.id)}" ${s.id === initialSkillId ? "selected" : ""}>${esc(s.name)}${s.shortCode ? ` (${esc(s.shortCode)})` : ""} — Actual ₹${fmtNum(s.actualDailyRate)}/d (OT ₹${fmtNum(s.actualOtHourlyRate)}/h) • Comp ₹${fmtNum(s.complianceDailyRate)}/d (OT ₹${fmtNum(s.complianceOtHourlyRate)}/h)</option>`).join("")}
+        </select>
+      </div>
       <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" class="input mono" value="${num(e.actualDailyRate)}" /></div>
       <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" class="input mono" value="${num(e.actualOtHourlyRate)}" /></div>
       <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" class="input mono" value="${num(e.complianceDailyRate)}" /></div>
@@ -451,6 +574,18 @@ export function openEmployeeModal(ctx, existing) {
   `);
 
   const formEl = document.querySelector("#emp-form");
+  const skillSel = document.querySelector("#emp-skill-select");
+  if (skillSel) {
+    skillSel.onchange = () => {
+      const sk = skills.find((s) => s.id === skillSel.value);
+      if (!sk) return;
+      if (num(sk.actualDailyRate) > 0) formEl.elements.actualDailyRate.value = num(sk.actualDailyRate);
+      if (num(sk.actualOtHourlyRate) > 0) formEl.elements.actualOtHourlyRate.value = num(sk.actualOtHourlyRate);
+      if (num(sk.complianceDailyRate) > 0) formEl.elements.complianceDailyRate.value = num(sk.complianceDailyRate);
+      if (num(sk.complianceOtHourlyRate) > 0) formEl.elements.complianceOtHourlyRate.value = num(sk.complianceOtHourlyRate);
+      ctx.toast(`Auto-filled rates from "${sk.name}"`, "ok");
+    };
+  }
   const getFormValues = () => {
     const fd = new FormData(formEl);
     return Object.fromEntries(fd.entries());
@@ -516,8 +651,11 @@ export function openEmployeeModal(ctx, existing) {
     try {
       const fd = new FormData(ev.target);
       const firm = firms.find((f) => f.id === fd.get("firmId"));
+      const pickedSkill = skills.find((s) => s.id === fd.get("skillLevelId"));
       const payload = {
         firmId: fd.get("firmId"), firmName: firm?.companyName || "",
+        skillLevelId: pickedSkill ? pickedSkill.id : "",
+        skillLevelName: pickedSkill ? pickedSkill.name : "",
         empCode: String(fd.get("empCode") || "").trim(),
         fullName: String(fd.get("fullName") || "").trim(),
         designation: String(fd.get("designation") || "").trim(),
@@ -560,8 +698,8 @@ export function openEmployeeModal(ctx, existing) {
   };
 }
 
-export function renderSalarySheets(el, ctx) {
-  let sheetType = "ACTUAL";
+export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
+  let sheetType = initialSheetType === "COMPLIANCE" ? "COMPLIANCE" : "ACTUAL";
   let rowFilter = "ALL";
   let search = "";
   const firms = ctx.firms();
@@ -575,6 +713,8 @@ export function renderSalarySheets(el, ctx) {
       .sort((a, b) => String(a.siteLocation || "").localeCompare(String(b.siteLocation || "")) || String(a.fullName || "").localeCompare(String(b.fullName || "")));
     const savedMap = Object.fromEntries(ctx.state.attendance_entries.filter((a) => a.monthYear === ctx.month).map((a) => [a.employeeId, a]));
     const cfg = ctx.state.deduction_configs.find((c) => c.firmId === effectiveFirmId && c.sheetType === sheetType) || defaultDeductionConfig(effectiveFirmId, sheetType);
+    const cfgActual = ctx.state.deduction_configs.find((c) => c.firmId === effectiveFirmId && c.sheetType === "ACTUAL") || defaultDeductionConfig(effectiveFirmId, "ACTUAL");
+    const cfgComp = ctx.state.deduction_configs.find((c) => c.firmId === effectiveFirmId && c.sheetType === "COMPLIANCE") || defaultDeductionConfig(effectiveFirmId, "COMPLIANCE");
     const advBal = advanceBalancesByEmployee(ctx.state.advances);
     const entryFor = (emp) => drafts[emp.id] || savedMap[emp.id] || {
       id: `${ctx.month}_${emp.id}`, firmId: emp.firmId, firmName: emp.firmName, siteLocation: emp.siteLocation,
@@ -583,6 +723,8 @@ export function renderSalarySheets(el, ctx) {
       complianceAdvance: 0, complianceOtherDeduction: 0, advanceCarryForward: 0
     };
     const rows = crew.map((emp) => calculateRow(emp, entryFor(emp), cfg, sheetType, ctx.month, advBal[emp.id] || 0));
+    const actualNetTotal = crew.reduce((s, emp) => s + calculateRow(emp, entryFor(emp), cfgActual, "ACTUAL", ctx.month, advBal[emp.id] || 0).netPay, 0);
+    const compNetTotal = crew.reduce((s, emp) => s + calculateRow(emp, entryFor(emp), cfgComp, "COMPLIANCE", ctx.month, advBal[emp.id] || 0).netPay, 0);
     const noRateCount = rows.filter((r) => r.dailyRate <= 0).length;
     const missingCount = rows.filter((r) => r.presentDays <= 0).length;
     const otCount = rows.filter((r) => r.otDays > 0 || r.otHours > 0).length;
@@ -599,25 +741,48 @@ export function renderSalarySheets(el, ctx) {
     const totNet = rows.reduce((a, r) => a + r.netPay, 0);
 
     el.innerHTML = `
+      <div class="grid-2" style="margin-bottom:12px">
+        <button type="button" class="card" data-st="ACTUAL" style="text-align:left;cursor:pointer;margin:0;border:2px solid ${sheetType === "ACTUAL" ? "var(--primary)" : "var(--border)"};background:${sheetType === "ACTUAL" ? "var(--primary-soft, var(--surface))" : "var(--surface)"}">
+          <div class="row-between">
+            <div>
+              <div class="bold" style="font-size:15px">Actual Salary Sheet</div>
+              <div class="small muted">Direct Payout • Actual Daily &amp; OT Rates</div>
+            </div>
+            <span class="pill ${sheetType === "ACTUAL" ? "info" : ""}">${sheetType === "ACTUAL" ? "ACTIVE" : "VIEW"}</span>
+          </div>
+          <div class="mono bold" id="sh-net-actual" style="font-size:20px;margin-top:6px;color:var(--primary)">${formatInr(actualNetTotal)}</div>
+        </button>
+        <button type="button" class="card" data-st="COMPLIANCE" style="text-align:left;cursor:pointer;margin:0;border:2px solid ${sheetType === "COMPLIANCE" ? "var(--primary)" : "var(--border)"};background:${sheetType === "COMPLIANCE" ? "var(--primary-soft, var(--surface))" : "var(--surface)"}">
+          <div class="row-between">
+            <div>
+              <div class="bold" style="font-size:15px">Compliance Salary Sheet</div>
+              <div class="small muted">PF / ESIC / Statutory • Compliance Daily &amp; OT Rates</div>
+            </div>
+            <span class="pill ${sheetType === "COMPLIANCE" ? "ok" : ""}">${sheetType === "COMPLIANCE" ? "ACTIVE" : "VIEW"}</span>
+          </div>
+          <div class="mono bold" id="sh-net-comp" style="font-size:20px;margin-top:6px">${formatInr(compNetTotal)}</div>
+        </button>
+      </div>
       <div class="card">
         <div class="row-between">
           <div class="row">
             <span class="pill info">${esc(activeFirm?.companyName || "")}</span>
-            <button class="chip ${sheetType === "ACTUAL" ? "active" : ""}" data-st="ACTUAL">Actual Sheet</button>
-            <button class="chip ${sheetType === "COMPLIANCE" ? "active" : ""}" data-st="COMPLIANCE">Compliance Sheet</button>
+            <span class="small muted">Mandays &amp; OT stay synced across both sheets • Only daily/OT rates &amp; statutory rules differ.</span>
           </div>
           <div class="row">
-            <button class="btn btn-sm" id="sh-export">Export Excel</button>
-            <button class="btn btn-sm" id="sh-print">Print PDF</button>
-            <button class="btn btn-sm" id="sh-save">Save Attendance</button>
-            <button class="btn btn-primary btn-sm" id="sh-slips">Generate ${sheetType === "COMPLIANCE" ? "Compliance" : "Actual"} Slips</button>
+            <button type="button" class="btn btn-sm" id="sh-up-actual">Actual Rates</button>
+            <button type="button" class="btn btn-sm" id="sh-up-comp">Comp. Rates</button>
+            <button type="button" class="btn btn-sm" id="sh-export">Export Excel</button>
+            <button type="button" class="btn btn-sm" id="sh-print">Print PDF</button>
+            <button type="button" class="btn btn-sm" id="sh-save">Save Attendance</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sh-slips">Generate ${sheetType === "COMPLIANCE" ? "Compliance" : "Actual"} Slips</button>
           </div>
         </div>
         <div class="row-between" style="margin-top:10px">
           <div class="row">
             <input id="sh-search" class="input" value="${esc(search)}" placeholder="Search crew in sheet…" style="width:220px" />
             ${[["ALL", `All (${rows.length})`], ["NO_RATE", `No Rate (${noRateCount})`], ["MISSING", `Missing (${missingCount})`], ["OT", `OT (${otCount})`], ["ADV", `Adv (${advCount})`]]
-              .map(([k, l]) => `<button class="chip ${rowFilter === k ? "active" : ""}" data-rf="${k}">${l}</button>`).join("")}
+              .map(([k, l]) => `<button type="button" class="chip ${rowFilter === k ? "active" : ""}" data-rf="${k}">${l}</button>`).join("")}
           </div>
           <div class="mono small bold" id="sh-totals">Gross ${formatInr(totGross)} • Ded ${formatInr(totDed)} • Net <span style="color:var(--primary)">${formatInr(totNet)}</span></div>
         </div>
@@ -646,6 +811,8 @@ export function renderSalarySheets(el, ctx) {
 
     el.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { sheetType = b.dataset.st; draw(); });
     el.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { rowFilter = b.dataset.rf; draw(); });
+    el.querySelector("#sh-up-actual").onclick = () => ctx.navigate("rates_actual");
+    el.querySelector("#sh-up-comp").onclick = () => ctx.navigate("rates_compliance");
     el.querySelector("#sh-search").oninput = (e) => {
       const pos = e.target.selectionStart ?? e.target.value.length;
       search = e.target.value;
@@ -676,6 +843,10 @@ export function renderSalarySheets(el, ctx) {
         const tn = live.reduce((a, x) => a + x.netPay, 0);
         const totEl = el.querySelector("#sh-totals");
         if (totEl) totEl.innerHTML = `Gross ${formatInr(tg)} • Ded ${formatInr(td)} • Net <span style="color:var(--primary)">${formatInr(tn)}</span>`;
+        const aNetEl = el.querySelector("#sh-net-actual");
+        const cNetEl = el.querySelector("#sh-net-comp");
+        if (aNetEl) aNetEl.textContent = formatInr(crew.reduce((s, x) => s + calculateRow(x, entryFor(x), cfgActual, "ACTUAL", ctx.month, advBal[x.id] || 0).netPay, 0));
+        if (cNetEl) cNetEl.textContent = formatInr(crew.reduce((s, x) => s + calculateRow(x, entryFor(x), cfgComp, "COMPLIANCE", ctx.month, advBal[x.id] || 0).netPay, 0));
       };
     });
     const saveAll = async () => {

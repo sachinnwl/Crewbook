@@ -3,16 +3,18 @@
 <head>
   <meta charset="utf-8" />
   <title>Opening CrewBook Desktop…</title>
-  <meta http-equiv="refresh" content="0; url=/LABOUR-/" />
   <script>
     (function () {
-      var p = window.location.pathname || "/";
-      var target = p.indexOf("/LABOUR-") === 0 ? "/LABOUR-/" : "/";
-      window.location.replace(target + (window.location.hash || ""));
+      var parts = (window.location.pathname || "/").split("/").filter(Boolean);
+      // Repo-name-agnostic: works for /LABOUR-/..., /crewbook/..., or custom domains (/)
+      var base = (parts.length > 0 && window.location.hostname.endsWith(".github.io"))
+        ? "/" + parts[0] + "/"
+        : "/";
+      window.location.replace(base + (window.location.hash || ""));
     })();
   </script>
 </head>
 <body style="font-family:system-ui,sans-serif;background:#0b1220;color:#e8edf7;display:grid;place-items:center;min-height:100vh;margin:0">
-  <p>Redirecting to <a href="/LABOUR-/" style="color:#60a5fa">CrewBook Desktop</a>…</p>
+  <p>Redirecting to CrewBook Desktop…</p>
 </body>
 </html>
