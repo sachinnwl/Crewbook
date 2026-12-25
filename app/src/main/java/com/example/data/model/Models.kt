@@ -759,12 +759,98 @@ object PayrollFormatters {
         }
     }
 
+    /**
+     * Converts common date strings (yyyy-MM-dd, dd-MM-yyyy, dd/MM/yyyy, dd.MM.yyyy,
+     * dd-MMM-yyyy, or Excel serial numbers) into canonical ISO yyyy-MM-dd.
+     * Never uses lenient SimpleDateFormat so "13-08-1988" cannot become year 0019 AD.
+     */
+    fun normalizeDateToIso(raw: String): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return ""
+
+        // Excel serial date (e.g. 32368 -> 1988-08-13)
+        if (Regex("^\\d{4,5}(?:\\.0+)?$").matches(clean)) {
+            val serial = clean.toDoubleOrNull()?.toLong()
+            if (serial != null && serial in 1000L..80000L) {
+                val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+                    clear()
+                    set(1899, Calendar.DECEMBER, 30, 0, 0, 0)
+                    add(Calendar.DAY_OF_YEAR, serial.toInt())
+                }
+                val y = cal.get(Calendar.YEAR)
+                if (y in 1900..2100) {
+                    return String.format(
+                        Locale.US,
+                        "%04d-%02d-%02d",
+                        y,
+                        cal.get(Calendar.MONTH) + 1,
+                        cal.get(Calendar.DAY_OF_MONTH)
+                    )
+                }
+            }
+        }
+
+        // yyyy-MM-dd / yyyy/MM/dd / yyyy.MM.dd (also handle ISO timestamps with T...)
+        val ymd = Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?:[T\\s].*)?$").find(clean)
+        if (ymd != null) {
+            val y = ymd.groupValues[1].toIntOrNull() ?: return clean
+            val m = ymd.groupValues[2].toIntOrNull() ?: return clean
+            val d = ymd.groupValues[3].toIntOrNull() ?: return clean
+            if (y in 1900..2100 && m in 1..12 && d in 1..31) {
+                return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
+            }
+        }
+
+        // dd-MM-yyyy / dd/MM/yyyy / dd.MM.yyyy (Indian standard, also supports 2-digit year)
+        val dmy = Regex("^(\\d{1,2})[-/.](\\d{1,2})[-/.](\\d{2,4})$").find(clean)
+        if (dmy != null) {
+            val p1 = dmy.groupValues[1].toIntOrNull() ?: return clean
+            val p2 = dmy.groupValues[2].toIntOrNull() ?: return clean
+            val rawY = dmy.groupValues[3]
+            val y = rawY.toIntOrNull()?.let { yr ->
+                if (rawY.length == 2) (if (yr > 30) 1900 + yr else 2000 + yr) else yr
+            } ?: return clean
+            if (y in 1900..2100) {
+                val (d, m) = if (p1 <= 12 && p2 > 12) p2 to p1 else p1 to p2
+                if (m in 1..12 && d in 1..31) {
+                    return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
+                }
+            }
+        }
+
+        // Text month formats (e.g. "13-Aug-1988", "13 Aug 1988", "Aug 13, 1988")
+        val utc = java.util.TimeZone.getTimeZone("UTC")
+        val outFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = utc }
+        val textPatterns = listOf("dd-MMM-yyyy", "dd MMM yyyy", "dd-MMMM-yyyy", "dd MMMM yyyy", "MMM dd, yyyy", "MMMM dd, yyyy")
+        for (pattern in textPatterns) {
+            try {
+                val parser = SimpleDateFormat(pattern, Locale.US).apply {
+                    isLenient = false
+                    timeZone = utc
+                }
+                val parsed = parser.parse(clean)
+                if (parsed != null) return outFmt.format(parsed)
+            } catch (_: Exception) {
+                // try next pattern
+            }
+        }
+
+        return clean
+    }
+
     fun formatReadableDate(isoDate: String): String {
         if (isoDate.isBlank()) return "Not Set"
+        val normalized = normalizeDateToIso(isoDate)
         return try {
-            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            val date = parser.parse(isoDate) ?: return isoDate
-            SimpleDateFormat("dd MMM yyyy", Locale.US).format(date)
+            val utc = java.util.TimeZone.getTimeZone("UTC")
+            val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                isLenient = false
+                timeZone = utc
+            }
+            val date = parser.parse(normalized) ?: return isoDate
+            SimpleDateFormat("dd MMM yyyy", Locale.US).apply {
+                timeZone = utc
+            }.format(date)
         } catch (_: Exception) {
             isoDate
         }

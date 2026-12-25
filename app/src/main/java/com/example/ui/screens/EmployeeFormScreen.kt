@@ -133,8 +133,8 @@ fun EmployeeFormScreen(
         mutableStateOf(existingEmployee?.siteLocation ?: prefillCandidate?.preferredSite.orEmpty())
     }
     var status by remember(existingEmployee) { mutableStateOf(existingEmployee?.statusEnum ?: EmploymentStatus.ACTIVE) }
-    var dateOfJoining by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfJoining.orEmpty()) }
-    var dateOfBirth by remember(existingEmployee) { mutableStateOf(existingEmployee?.dateOfBirth.orEmpty()) }
+    var dateOfJoining by remember(existingEmployee) { mutableStateOf(PayrollFormatters.normalizeDateToIso(existingEmployee?.dateOfJoining.orEmpty())) }
+    var dateOfBirth by remember(existingEmployee) { mutableStateOf(PayrollFormatters.normalizeDateToIso(existingEmployee?.dateOfBirth.orEmpty())) }
     var gender by remember(existingEmployee) { mutableStateOf(existingEmployee?.gender.orEmpty()) }
     var fatherOrSpouseName by remember(existingEmployee) { mutableStateOf(existingEmployee?.fatherOrSpouseName.orEmpty()) }
     var bloodGroup by remember(existingEmployee) { mutableStateOf(existingEmployee?.bloodGroup.orEmpty()) }
@@ -1028,7 +1028,7 @@ fun EmployeeFormScreen(
             onApply = { checked ->
                 checked["fullName"]?.let { fullName = it }
                 checked["fatherOrSpouseName"]?.let { fatherOrSpouseName = it }
-                checked["dateOfBirth"]?.let { dateOfBirth = it }
+                checked["dateOfBirth"]?.let { dateOfBirth = PayrollFormatters.normalizeDateToIso(it) }
                 checked["gender"]?.let { gender = it }
                 checked["aadhaarNumber"]?.let { aadhaarNumber = it.filter { c -> c.isDigit() }.take(12) }
                 checked["panNumber"]?.let { panNumber = it.uppercase().take(10) }

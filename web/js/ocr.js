@@ -48,7 +48,7 @@ const cleanPersonName = (raw) => {
 };
 
 const extractDobIso = (text) => {
-  const full = text.match(/\b(\d{1,2})[\/\-](\d{1,2})[\/\-](19\d{2}|20\d{2})\b/);
+  const full = text.match(/\b(\d{1,2})[\/.\-](\d{1,2})[\/.\-](19\d{2}|20\d{2})\b/);
   if (full) return toIsoDate(full[1], full[2], full[3]);
   const yob = text.match(/(?:YOB|Year\s*of\s*Birth)\s*[:\-]?\s*(19\d{2}|20\d{2})/i);
   if (yob) return `${yob[1]}-01-01`;

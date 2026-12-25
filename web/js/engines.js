@@ -27,6 +27,12 @@ export const normalizeFirmId = (rawId, firmName = "") => {
 
 export const CHANGELOG = [
   {
+    versionName: "3.2", versionCode: 20, date: "25 Dec 2026",
+    changes: [
+      "Fixed Date of Birth & Date of Joining Format Bug: Resolved an issue where Indian dd-MM-yyyy dates (including OCR-scanned Aadhaar/PAN dates and Excel/CSV imports) could be misread as the wrong year (e.g. year 0019). All dates now strictly parse and save in canonical yyyy-MM-dd format and display cleanly as DD MMM YYYY across mobile and desktop."
+    ]
+  },
+  {
     versionName: "3.1", versionCode: 19, date: "25 Dec 2026",
     changes: [
       "Fixed Duplicate Firms: Unified canonical firm IDs (utility_eng & vedant_eng) across Android & PC Web, with automatic one-time migration remapping any legacy records and deleting duplicate firm cards.",
@@ -109,6 +115,56 @@ export const shortInr = (v) => {
 };
 
 export const todayIso = () => new Date().toISOString().slice(0, 10);
+
+export const normalizeIsoDate = (raw) => {
+  const s = String(raw ?? "").trim();
+  if (!s) return "";
+  // Excel serial number (e.g. 32368 -> 1988-08-13)
+  if (/^\d{4,5}(?:\.0+)?$/.test(s)) {
+    const serial = Math.floor(Number(s));
+    if (serial >= 1000 && serial <= 80000) {
+      const dt = new Date(Date.UTC(1899, 11, 30) + serial * 86400000);
+      const y = dt.getUTCFullYear();
+      if (y >= 1900 && y <= 2100) return dt.toISOString().slice(0, 10);
+    }
+  }
+  const ymd = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
+  if (ymd) {
+    const y = Number(ymd[1]), m = Number(ymd[2]), d = Number(ymd[3]);
+    if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
+  if (dmy) {
+    const p1 = Number(dmy[1]), p2 = Number(dmy[2]);
+    const y = dmy[3].length === 2 ? (Number(dmy[3]) > 30 ? 1900 + Number(dmy[3]) : 2000 + Number(dmy[3])) : Number(dmy[3]);
+    const d = p1 <= 12 && p2 > 12 ? p2 : p1;
+    const m = p1 <= 12 && p2 > 12 ? p1 : p2;
+    if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  const months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+  const tm = s.match(/^(\d{1,2})[\s\-/.]([A-Za-z]{3,9})[\s\-/.](\d{4})$/);
+  if (tm) {
+    const m = months[tm[2].slice(0, 3).toLowerCase()];
+    const d = Number(tm[1]), y = Number(tm[3]);
+    if (m && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
+      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    }
+  }
+  return s;
+};
+
+export const formatDisplayDate = (raw) => {
+  const iso = normalizeIsoDate(raw);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return raw || "—";
+  const [y, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+};
+
 export const currentMonthKey = () => {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;

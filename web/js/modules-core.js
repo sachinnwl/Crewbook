@@ -1,5 +1,6 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, shortInr, todayIso, monthLabel,
+  normalizeIsoDate, formatDisplayDate,
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
   detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, maskAadhaar
@@ -291,10 +292,10 @@ export function openEmployeeDetail(ctx, empId) {
     </div>
     <div class="form-grid small" style="margin-bottom:14px">
       <div><strong>Mobile:</strong> ${esc(emp.mobileNumber || "—")} ${emp.emergencyContact ? `• Emg: ${esc(emp.emergencyContact)}` : ""}</div>
-      <div><strong>Gender / DOB:</strong> ${esc(emp.gender || "—")} / ${esc(emp.dateOfBirth || "—")}</div>
+      <div><strong>Gender / DOB:</strong> ${esc(emp.gender || "—")} / ${esc(emp.dateOfBirth ? formatDisplayDate(emp.dateOfBirth) : "—")}</div>
       <div><strong>Father / Spouse:</strong> ${esc(emp.fatherOrSpouseName || "—")}</div>
       <div><strong>Blood Group / Dept:</strong> ${esc(emp.bloodGroup || "—")} / ${esc(emp.department || "—")}</div>
-      <div><strong>DOJ / Exit:</strong> ${esc(emp.dateOfJoining || "—")} / ${esc(emp.dateOfExit || "—")}</div>
+      <div><strong>DOJ / Exit:</strong> ${esc(emp.dateOfJoining ? formatDisplayDate(emp.dateOfJoining) : "—")} / ${esc(emp.dateOfExit ? formatDisplayDate(emp.dateOfExit) : "—")}</div>
       <div><strong>Designation:</strong> ${esc(emp.designation || "—")}</div>
       <div><strong>Aadhaar:</strong> <span class="mono">${esc(maskAadhaar(emp.aadhaarNumber) || "—")}</span></div>
       <div><strong>PAN:</strong> <span class="mono">${esc(emp.panNumber || "—")}</span></div>
@@ -398,8 +399,8 @@ export function openEmployeeModal(ctx, existing) {
       <div class="field"><label>Department</label><input name="department" class="input" value="${esc(e.department || "")}" /></div>
       <div class="field"><label>Status</label><select name="employmentStatus">${["ACTIVE", "ON_LEAVE", "INACTIVE"].map((s) => `<option ${s === e.employmentStatus ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="field"><label>Gender</label><select name="gender">${["Male", "Female", "Other"].map((g) => `<option ${g === e.gender ? "selected" : ""}>${g}</option>`).join("")}</select></div>
-      <div class="field"><label>Date of Joining</label><input name="dateOfJoining" type="date" class="input" value="${esc(e.dateOfJoining || "")}" /></div>
-      <div class="field"><label>Date of Birth</label><input name="dateOfBirth" type="date" class="input" value="${esc(e.dateOfBirth || "")}" /></div>
+      <div class="field"><label>Date of Joining</label><input name="dateOfJoining" type="date" class="input" value="${esc(normalizeIsoDate(e.dateOfJoining || ""))}" /></div>
+      <div class="field"><label>Date of Birth</label><input name="dateOfBirth" type="date" class="input" value="${esc(normalizeIsoDate(e.dateOfBirth || ""))}" /></div>
       <div class="field"><label>Father / Spouse Name</label><input name="fatherOrSpouseName" class="input" value="${esc(e.fatherOrSpouseName || "")}" /></div>
       <div class="field"><label>Blood Group</label><input name="bloodGroup" class="input" value="${esc(e.bloodGroup || "")}" placeholder="e.g. O+" /></div>
       <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" value="${esc(e.mobileNumber || "")}" /></div>

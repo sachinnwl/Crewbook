@@ -488,8 +488,8 @@ class CrewBookRepository(
                 "department" to employee.department.trim().take(80),
                 "siteLocation" to employee.siteLocation.trim().take(120),
                 "employmentStatus" to status,
-                "dateOfJoining" to employee.dateOfJoining.trim().take(20),
-                "dateOfBirth" to employee.dateOfBirth.trim().take(20),
+                "dateOfJoining" to com.example.data.model.PayrollFormatters.normalizeDateToIso(employee.dateOfJoining).take(20),
+                "dateOfBirth" to com.example.data.model.PayrollFormatters.normalizeDateToIso(employee.dateOfBirth).take(20),
                 "gender" to employee.gender.trim().take(20),
                 "mobileNumber" to employee.mobileNumber.trim().take(20),
                 "emergencyContact" to employee.emergencyContact.trim().take(20),
@@ -1942,6 +1942,7 @@ class CrewBookRepository(
                 updates[k] = when (k) {
                     "panNumber", "ifscCode", "bloodGroup" -> v.uppercase(Locale.US)
                     "aadhaarNumber" -> v.filter { it.isDigit() }.take(12)
+                    "dateOfBirth" -> com.example.data.model.PayrollFormatters.normalizeDateToIso(v).take(20)
                     else -> v.take(250)
                 }
             }

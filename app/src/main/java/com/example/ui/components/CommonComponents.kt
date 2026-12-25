@@ -407,11 +407,13 @@ fun DatePickerField(
 
     if (showDialog) {
         val initialMillis = remember(isoDate) {
-            if (isoDate.isBlank()) null
+            val normalized = PayrollFormatters.normalizeDateToIso(isoDate)
+            if (normalized.isBlank()) null
             else try {
                 SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    isLenient = false
                     timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(isoDate)?.time
+                }.parse(normalized)?.time
             } catch (_: Exception) {
                 null
             }

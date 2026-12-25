@@ -515,7 +515,7 @@ fun EmployeeDetailScreen(
                                 value = PayrollFormatters.formatReadableDate(employee.dateOfBirth),
                                 trailingContent = {
                                     if (employee.dateOfBirth.isNotBlank()) {
-                                        IconButton(onClick = { copyToClipboard("DOB", employee.dateOfBirth) }) {
+                                        IconButton(onClick = { copyToClipboard("DOB", PayrollFormatters.formatReadableDate(employee.dateOfBirth)) }) {
                                             Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy DOB", modifier = Modifier.size(18.dp))
                                         }
                                     }

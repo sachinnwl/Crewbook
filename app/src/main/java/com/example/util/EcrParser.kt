@@ -157,8 +157,8 @@ object EcrParser {
                 if (ipIdx in cols.indices) esi = cols[ipIdx].filter { it.isDigit() }.take(20)
                 if (uanIdx in cols.indices) uan = cols[uanIdx].filter { it.isDigit() }.take(12)
                 if (wagesIdx in cols.indices) wages = cols[wagesIdx].replace(",", "").toDoubleOrNull() ?: 0.0
-                if (dobIdx in cols.indices) dob = cols[dobIdx].trim().take(20)
-                if (dojIdx in cols.indices) doj = cols[dojIdx].trim().take(20)
+                if (dobIdx in cols.indices) dob = com.example.data.model.PayrollFormatters.normalizeDateToIso(cols[dobIdx]).take(20)
+                if (dojIdx in cols.indices) doj = com.example.data.model.PayrollFormatters.normalizeDateToIso(cols[dojIdx]).take(20)
                 if (genderIdx in cols.indices) {
                     gender = when (cols[genderIdx].trim().uppercase(Locale.US)) {
                         "M", "MALE" -> "Male"

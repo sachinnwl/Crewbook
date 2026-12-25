@@ -126,7 +126,7 @@ object KycOcrEngine {
         val mo = m.groupValues[2].toIntOrNull() ?: return ""
         val y = m.groupValues[3].toIntOrNull() ?: return ""
         if (mo !in 1..12 || d !in 1..31 || y !in 1920..2026) return ""
-        return String.format(Locale.US, "%02d-%02d-%04d", d, mo, y)
+        return String.format(Locale.US, "%04d-%02d-%02d", y, mo, d)
     }
 
     private fun titleCase(input: String): String =

@@ -1,13 +1,12 @@
 {
-  "versionCode": 19,
-  "versionName": "3.1",
+  "versionCode": 20,
+  "versionName": "3.2",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.1 (Build 19): Central 5-tab All-in-One Data Importer with Firm/Site/Month safety locks and blank-cell skipping, private on-device OCR auto-scan for Aadhaar/PAN/Passbook (new & existing crew), automatic duplicate firm cleanup, and desktop modal/UI glitch fixes.",
+  "releaseNotes": "CrewBook v3.2 (Build 20): Fixed Date of Birth and Date of Joining formatting bugs across Android and Desktop Web — OCR, Excel/CSV, and existing DD-MM-YYYY dates now parse and display accurately in UTC.",
   "changes": [
-    "Central All-in-One Data Importer: Export ONE 5-tab Excel workbook (Employee Details, Daily & OT Rates, Mandays & OT, Advances, Bank Details) or individual tab templates in Pre-filled or Blank mode. Re-select Firm, Site & Month when uploading so wrong data can never overwrite another site, with blank cells strictly skipped.",
-    "Private On-Device OCR Auto-Scan: Attach or scan Aadhaar Card, PAN Card, and Bank Passbook photos locally (ML Kit on Android, Tesseract.js in browser) to auto-extract Name, DOB, Gender, Father/Spouse Name, Aadhaar, PAN, Bank Name, Account No, IFSC & Address inside an editable confirmation pop-up for both new and existing crew.",
-    "Duplicate Firms Auto-Cleanup: Automatically merges legacy Utility & Vedant firm records, remaps all linked employees/attendance/slips/advances, and deletes empty duplicate firm profiles across both mobile and desktop.",
-    "Desktop UI Polish: Fixed modal Close/Cancel buttons across Crew, Advances, Hiring, Lifecycle, PPE, RA Bills, Compliance & Safety windows, prevented search focus loss, added Escape & drag-safe backdrop closing, and aligned the live PC URL."
+    "Date of Birth & Joining Date Format Fix: Fixed a bug where dates stored as DD-MM-YYYY (e.g., from Aadhaar OCR or Excel/CSV imports) were misread as YYYY-MM-DD, producing invalid years like 0019 on Android or blank pickers on desktop.",
+    "Automatic Date Normalization: All DOB, DOJ, Exit, and Advance dates now normalize strictly to ISO YYYY-MM-DD using UTC across saves, OCR scans, ECR/Excel/CSV imports (including Excel serial numbers and DD/MM/YYYY, DD.MM.YYYY, DD-MMM-YYYY), and display cleanly as DD MMM YYYY.",
+    "Consistent Copy & Picker Display: Copying a worker's DOB now copies the readable formatted date, and opening the Edit Employee form always shows the exact saved date on both Android and Web."
   ],
   "publishedAt": "2026-12-25"
 }

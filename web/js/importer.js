@@ -2,7 +2,8 @@
 // Features: Firm + Site + Month safety lock, blank-cell preservation, cross-site warnings, batch Firestore sync
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, todayIso, monthLabel,
-  sitesForFirm, exportWorkbookXlsx, readSpreadsheetWorkbook, firmShort, normalizeFirmId
+  sitesForFirm, exportWorkbookXlsx, readSpreadsheetWorkbook, firmShort, normalizeFirmId,
+  normalizeIsoDate
 } from "./engines.js";
 
 const EMP_HEADERS = [
@@ -55,17 +56,7 @@ const parseNum = (v) => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-const normalizeDate = (v) => {
-  const s = strVal(v);
-  if (!s) return "";
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-  const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
-  if (m) {
-    const yyyy = m[3].length === 2 ? (Number(m[3]) > 30 ? `19${m[3]}` : `20${m[3]}`) : m[3];
-    return `${yyyy}-${String(m[2]).padStart(2, "0")}-${String(m[1]).padStart(2, "0")}`;
-  }
-  return s;
-};
+const normalizeDate = (v) => normalizeIsoDate(strVal(v));
 
 const rowGetter = (rawRow) => {
   const map = {};

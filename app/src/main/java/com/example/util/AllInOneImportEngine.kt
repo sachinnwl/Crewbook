@@ -507,8 +507,10 @@ object AllInOneImportEngine {
                         val normStatus = EmploymentStatus.fromRaw(statusRaw.uppercase(Locale.US)).name
                         addTextDiff("employmentStatus", "Status", normStatus, matched?.employmentStatus.orEmpty())
                     }
-                    addTextDiff("dateOfJoining", "DOJ", pick(row, "doj", "dateofjoining", "joiningdate"), matched?.dateOfJoining.orEmpty())
-                    addTextDiff("dateOfBirth", "DOB", pick(row, "dob", "dateofbirth", "birthdate"), matched?.dateOfBirth.orEmpty())
+                    val dojNorm = com.example.data.model.PayrollFormatters.normalizeDateToIso(pick(row, "doj", "dateofjoining", "joiningdate"))
+                    val dobNorm = com.example.data.model.PayrollFormatters.normalizeDateToIso(pick(row, "dob", "dateofbirth", "birthdate"))
+                    addTextDiff("dateOfJoining", "DOJ", dojNorm, com.example.data.model.PayrollFormatters.normalizeDateToIso(matched?.dateOfJoining.orEmpty()))
+                    addTextDiff("dateOfBirth", "DOB", dobNorm, com.example.data.model.PayrollFormatters.normalizeDateToIso(matched?.dateOfBirth.orEmpty()))
                     addTextDiff("gender", "Gender", pick(row, "gender", "sex"), matched?.gender.orEmpty())
                     addTextDiff("fatherOrSpouseName", "Father/Spouse", pick(row, "fatherspousename", "fathername", "spousename"), matched?.fatherOrSpouseName.orEmpty())
                     addTextDiff("bloodGroup", "Blood", pick(row, "bloodgroup", "blood"), matched?.bloodGroup.orEmpty())
@@ -639,7 +641,7 @@ object AllInOneImportEngine {
                         fieldDiffs = emptyMap(), changesSummary = "", selected = false
                     )
                 }
-                val entryDate = pick(row, "dateyyyymmdd", "date", "entrydate")
+                val entryDate = com.example.data.model.PayrollFormatters.normalizeDateToIso(pick(row, "dateyyyymmdd", "date", "entrydate"))
                 val typeRaw = pick(row, "typeadvancerecovery", "type").uppercase(Locale.US)
                 val advType = if (typeRaw.contains("REC")) AdvanceType.RECOVERY else AdvanceType.ADVANCE
                 val mode = pick(row, "paymentmode", "mode").ifBlank { "Cash" }

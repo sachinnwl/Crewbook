@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.2",
+            versionCode = 20,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Date of Birth & Joining Date Format Fix: Fixed a bug where dates stored as DD-MM-YYYY (e.g., from Aadhaar OCR or Excel/CSV imports) were misread as YYYY-MM-DD, producing invalid years like 0019 on Android or blank pickers on desktop.",
+                "Automatic Date Normalization: All DOB, DOJ, Exit, and Advance dates now normalize strictly to ISO YYYY-MM-DD using UTC across saves, OCR scans, ECR/Excel/CSV imports (including Excel serial numbers and DD/MM/YYYY, DD.MM.YYYY, DD-MMM-YYYY), and display cleanly as DD MMM YYYY.",
+                "Consistent Copy & Picker Display: Copying a worker's DOB now copies the readable formatted date, and opening the Edit Employee form always shows the exact saved date on both Android and Web."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.1",
             versionCode = 19,
             date = "25 Dec 2026",
