@@ -96,10 +96,15 @@ import com.example.ui.components.FirmBadge
 import com.example.ui.components.MonoInfoRow
 import com.example.ui.components.PaymentStatusPill
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.KycOcrReviewDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.EmployeeShareExporter
+import com.example.util.KycOcrEngine
+import com.example.util.KycOcrResult
 import com.example.util.PayrollCalculator
 import com.example.util.PhotoUtils
+import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material3.CircularProgressIndicator
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -121,6 +126,7 @@ fun EmployeeDetailScreen(
     onOpenHrLetters: () -> Unit = {},
     onSaveDoc: (EmployeeDocType, String) -> Unit = { _, _ -> },
     onDeleteDoc: (EmployeeDocType) -> Unit = {},
+    onApplyOcrFields: (Map<String, String>) -> Unit = {},
     onShareSlip: (SalarySlip) -> Unit,
     onPreviewSlip: (SalarySlip) -> Unit
 ) {
@@ -131,6 +137,22 @@ fun EmployeeDetailScreen(
     var activeTab by remember { mutableStateOf(0) } // 0 = Overview, 1 = Pay & Bank, 2 = PF & Docs
     var pendingDocType by remember { mutableStateOf<EmployeeDocType?>(null) }
     var previewDoc by remember { mutableStateOf<EmployeeDoc?>(null) }
+    var scanningDocType by remember { mutableStateOf<EmployeeDocType?>(null) }
+    var pendingOcrResult by remember { mutableStateOf<KycOcrResult?>(null) }
+
+    fun startLocalOcr(docType: EmployeeDocType, base64: String) {
+        if (scanningDocType != null || base64.isBlank()) return
+        scanningDocType = docType
+        scope.launch {
+            val res = KycOcrEngine.scanBase64(docType, base64)
+            scanningDocType = null
+            res.onSuccess { ocr ->
+                pendingOcrResult = ocr
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "OCR scan failed", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val docPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -142,6 +164,7 @@ fun EmployeeDetailScreen(
                 val res = PhotoUtils.encodeUriToDocumentBase64(context, uri)
                 res.onSuccess { encoded ->
                     onSaveDoc(type, encoded)
+                    startLocalOcr(type, encoded)
                 }.onFailure { err ->
                     Toast.makeText(context, err.message ?: "Could not load document photo", Toast.LENGTH_SHORT).show()
                 }
@@ -918,6 +941,22 @@ fun EmployeeDetailScreen(
                                             )
                                         }
                                         if (existing != null) {
+                                            IconButton(
+                                                onClick = { startLocalOcr(docType, existing.imageBase64) },
+                                                enabled = scanningDocType == null,
+                                                modifier = Modifier.testTag("detail_scan_ocr_${docType.name.lowercase()}")
+                                            ) {
+                                                if (scanningDocType == docType) {
+                                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                                } else {
+                                                    Icon(
+                                                        Icons.Rounded.DocumentScanner,
+                                                        contentDescription = "Scan ${docType.label} OCR",
+                                                        tint = MaterialTheme.colorScheme.secondary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
                                             IconButton(onClick = { onDeleteDoc(docType) }) {
                                                 Icon(
                                                     Icons.Rounded.DeleteOutline,
@@ -1056,6 +1095,30 @@ fun EmployeeDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { previewDoc = null }) { Text("Close") }
+            }
+        )
+    }
+
+    pendingOcrResult?.let { ocr ->
+        val emp = employee
+        KycOcrReviewDialog(
+            result = ocr,
+            currentValues = mapOf(
+                "fullName" to emp?.fullName.orEmpty(),
+                "fatherOrSpouseName" to emp?.fatherOrSpouseName.orEmpty(),
+                "dateOfBirth" to emp?.dateOfBirth.orEmpty(),
+                "gender" to emp?.gender.orEmpty(),
+                "aadhaarNumber" to emp?.aadhaarNumber.orEmpty(),
+                "panNumber" to emp?.panNumber.orEmpty(),
+                "bankName" to emp?.bankName.orEmpty(),
+                "bankAccountNumber" to emp?.bankAccountNumber.orEmpty(),
+                "ifscCode" to emp?.ifscCode.orEmpty(),
+                "address" to emp?.address.orEmpty()
+            ),
+            onDismiss = { pendingOcrResult = null },
+            onApply = { checked ->
+                onApplyOcrFields(checked)
+                pendingOcrResult = null
             }
         )
     }

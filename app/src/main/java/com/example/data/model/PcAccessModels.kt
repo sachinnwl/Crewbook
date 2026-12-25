@@ -73,7 +73,7 @@ object PcAccessSecurity {
         val owner = parts[0].trim()
         val repo = parts[1].trim()
         if (owner.isBlank() || repo.isBlank()) return null
-        return "https://${owner.lowercase()}.github.io/$repo/web/"
+        return "https://${owner.lowercase()}.github.io/$repo/"
     }
 
     fun buildAuthorizedDomain(repoInput: String): String? {

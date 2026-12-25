@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.crewbook.mprkvt"
     minSdk = 24
     targetSdk = 37
-    versionCode = 18
-    versionName = "3.0"
+    versionCode = 19
+    versionName = "3.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -113,6 +113,7 @@ dependencies {
   implementation(libs.androidx.credentials)
   implementation(libs.androidx.credentials.play.services)
   implementation(libs.googleid)
+  implementation(libs.mlkit.text.recognition)
   // implementation(libs.firebase.appcheck.recaptcha)
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)

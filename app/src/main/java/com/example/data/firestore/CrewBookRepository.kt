@@ -25,12 +25,15 @@ import com.example.data.model.RequisitionUrgency
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
+import com.example.util.AllInOneCommitSummary
 import com.example.util.AttendanceImportEngine
 import com.example.util.AttendanceImportResult
 import com.example.util.AttendanceUploadMode
 import com.example.util.BankImportResult
 import com.example.util.BankTransferEngine
 import com.example.util.EcrParser
+import com.example.util.ImportPreviewRow
+import com.example.util.ImportTabKind
 import com.example.util.ParsedAttendanceRow
 import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
@@ -87,15 +90,49 @@ class CrewBookRepository(
                     BusinessProfile::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 )
-                val byId = docs.associateBy { it.id }
+                val mergedByCanonical = linkedMapOf<String, BusinessProfile>()
+                docs.forEach { doc ->
+                    if (doc.id == LEGACY_PROFILE_DOC_ID) return@forEach
+                    val canonicalId = canonicalizeFirmId(doc.id, doc.companyName)
+                    val prev = mergedByCanonical[canonicalId]
+                    if (prev == null) {
+                        mergedByCanonical[canonicalId] = doc.copy(id = canonicalId)
+                    } else {
+                        val isCurrentCanonical = doc.id == canonicalId
+                        val winner = if (isCurrentCanonical) doc else prev
+                        val loser = if (isCurrentCanonical) prev else doc
+                        mergedByCanonical[canonicalId] = winner.copy(
+                            id = canonicalId,
+                            companyName = winner.companyName.ifBlank { loser.companyName },
+                            shortCode = winner.shortCode.ifBlank { loser.shortCode },
+                            ownerName = winner.ownerName.ifBlank { loser.ownerName },
+                            phone = winner.phone.ifBlank { loser.phone },
+                            email = winner.email.ifBlank { loser.email },
+                            address = winner.address.ifBlank { loser.address },
+                            gstNumber = winner.gstNumber.ifBlank { loser.gstNumber },
+                            panNumber = winner.panNumber.ifBlank { loser.panNumber },
+                            sitesCsv = DefaultSites.toCsv(
+                                DefaultSites.parseCsv(winner.sitesCsv) + DefaultSites.parseCsv(loser.sitesCsv)
+                            ),
+                            defaultSlipFooter = winner.defaultSlipFooter.ifBlank { loser.defaultSlipFooter }
+                        )
+                    }
+                }
                 val orderedDefaults = DefaultFirms.list.map { defaultFirm ->
-                    byId[defaultFirm.id] ?: defaultFirm.copy(userId = userId)
+                    mergedByCanonical[defaultFirm.id]?.let { existing ->
+                        existing.copy(
+                            id = defaultFirm.id,
+                            companyName = existing.companyName.ifBlank { defaultFirm.companyName },
+                            shortCode = existing.shortCode.ifBlank { defaultFirm.shortCode },
+                            sitesCsv = DefaultSites.toCsv(
+                                DefaultSites.parseCsv(defaultFirm.sitesCsv) + DefaultSites.parseCsv(existing.sitesCsv)
+                            )
+                        )
+                    } ?: defaultFirm.copy(userId = userId)
                 }
-                val extras = docs.filter { doc ->
-                    doc.id != DefaultFirms.UTILITY_ID &&
-                        doc.id != DefaultFirms.VEDANT_ID &&
-                        doc.id != LEGACY_PROFILE_DOC_ID
-                }
+                val extras = mergedByCanonical.values.filter { doc ->
+                    doc.id != DefaultFirms.UTILITY_ID && doc.id != DefaultFirms.VEDANT_ID
+                }.distinctBy { it.companyName.trim().lowercase(Locale.US) }
                 orderedDefaults + extras
             }
             .catch { error ->
@@ -1730,6 +1767,374 @@ class CrewBookRepository(
         }
     }
 
+    /**
+     * One-shot auto-cleanup for duplicate legacy firm IDs (utility_engineering -> utility_eng,
+     * vedant_engineering -> vedant_eng): merges metadata into canonical docs, remaps all
+     * linked firm-scoped documents, and deletes duplicate profile records.
+     */
+    suspend fun cleanupLegacyDuplicateFirms(userId: String): Result<Int> {
+        val path = "users/$userId/profile"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val userRef = db.collection("users").document(uid)
+            val profileCol = userRef.collection("profile")
+            val profileSnap = profileCol.get().await()
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            var remappedCount = 0
+
+            val legacyDocs = profileSnap.documents.filter { doc ->
+                val rawId = doc.id
+                if (rawId == DefaultFirms.UTILITY_ID || rawId == DefaultFirms.VEDANT_ID) return@filter false
+                val name = doc.getString("companyName").orEmpty()
+                val canonical = canonicalizeFirmId(rawId, name)
+                canonical != rawId && (canonical == DefaultFirms.UTILITY_ID || canonical == DefaultFirms.VEDANT_ID)
+            }
+
+            if (legacyDocs.isEmpty()) {
+                return Result.success(0)
+            }
+
+            val canonicalMap = profileSnap.documents
+                .filter { it.id == DefaultFirms.UTILITY_ID || it.id == DefaultFirms.VEDANT_ID }
+                .associateBy { it.id }
+                .toMutableMap()
+
+            legacyDocs.forEach { legacy ->
+                val name = legacy.getString("companyName").orEmpty()
+                val targetId = canonicalizeFirmId(legacy.id, name)
+                val targetDoc = canonicalMap[targetId]
+                val targetRef = profileCol.document(targetId)
+                val defaultFirm = DefaultFirms.list.first { it.id == targetId }
+
+                val mergedSites = DefaultSites.toCsv(
+                    DefaultSites.parseCsv(defaultFirm.sitesCsv) +
+                        DefaultSites.parseCsv(targetDoc?.getString("sitesCsv").orEmpty()) +
+                        DefaultSites.parseCsv(legacy.getString("sitesCsv").orEmpty())
+                )
+                val mergePayload = mapOf(
+                    "userId" to uid,
+                    "companyName" to (targetDoc?.getString("companyName")?.takeIf { it.isNotBlank() }
+                        ?: name.ifBlank { defaultFirm.companyName }),
+                    "shortCode" to (targetDoc?.getString("shortCode")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("shortCode")?.takeIf { it.isNotBlank() } ?: defaultFirm.shortCode),
+                    "ownerName" to (targetDoc?.getString("ownerName")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("ownerName").orEmpty()),
+                    "phone" to (targetDoc?.getString("phone")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("phone").orEmpty()),
+                    "email" to (targetDoc?.getString("email")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("email").orEmpty()),
+                    "address" to (targetDoc?.getString("address")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("address").orEmpty()),
+                    "gstNumber" to (targetDoc?.getString("gstNumber")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("gstNumber").orEmpty()),
+                    "panNumber" to (targetDoc?.getString("panNumber")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("panNumber").orEmpty()),
+                    "sitesCsv" to mergedSites,
+                    "defaultSlipFooter" to (targetDoc?.getString("defaultSlipFooter")?.takeIf { it.isNotBlank() }
+                        ?: legacy.getString("defaultSlipFooter")?.takeIf { it.isNotBlank() }
+                        ?: defaultFirm.defaultSlipFooter),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                ops.add { b -> b.set(targetRef, mergePayload, com.google.firebase.firestore.SetOptions.merge()) }
+                ops.add { b -> b.delete(legacy.reference) }
+                remappedCount++
+            }
+
+            // Remap firmId across all firm-scoped collections
+            FIRM_SCOPED_COLLECTIONS.forEach { colName ->
+                val snap = userRef.collection(colName).get().await()
+                snap.documents.forEach { doc ->
+                    val rawFirm = doc.getString("firmId").orEmpty()
+                    val canonical = LEGACY_FIRM_ID_MAP[rawFirm] ?: return@forEach
+                    if (canonical != rawFirm) {
+                        val defaultName = DefaultFirms.list.firstOrNull { it.id == canonical }?.companyName.orEmpty()
+                        val updates = mutableMapOf<String, Any>(
+                            "firmId" to canonical,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        if (doc.contains("firmName") && defaultName.isNotEmpty()) {
+                            updates["firmName"] = defaultName
+                        }
+                        ops.add { b -> b.update(doc.reference, updates) }
+                        remappedCount++
+                    }
+                }
+            }
+
+            // Remap worker_transfers (fromFirmId / toFirmId)
+            val transfersSnap = userRef.collection("worker_transfers").get().await()
+            transfersSnap.documents.forEach { doc ->
+                val fromOld = doc.getString("fromFirmId").orEmpty()
+                val toOld = doc.getString("toFirmId").orEmpty()
+                val fromNew = LEGACY_FIRM_ID_MAP[fromOld] ?: fromOld
+                val toNew = LEGACY_FIRM_ID_MAP[toOld] ?: toOld
+                if (fromNew != fromOld || toNew != toOld) {
+                    ops.add { b ->
+                        b.update(
+                            doc.reference,
+                            mapOf(
+                                "fromFirmId" to fromNew,
+                                "toFirmId" to toNew,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    remappedCount++
+                }
+            }
+
+            // Remap deduction_configs doc IDs if legacy ID exists
+            val dedCol = userRef.collection("deduction_configs")
+            val dedSnap = dedCol.get().await()
+            val dedIds = dedSnap.documents.map { it.id }.toSet()
+            dedSnap.documents.forEach { doc ->
+                val rawFirm = doc.getString("firmId").orEmpty()
+                val canonical = LEGACY_FIRM_ID_MAP[rawFirm] ?: return@forEach
+                if (canonical != rawFirm) {
+                    val sheetType = doc.getString("sheetType").orEmpty().ifBlank { SalarySheetType.COMPLIANCE.name }
+                    val newId = "${canonical}_$sheetType"
+                    if (!dedIds.contains(newId)) {
+                        val copyData = doc.data?.toMutableMap() ?: mutableMapOf()
+                        copyData["firmId"] = canonical
+                        copyData["updatedAt"] = FieldValue.serverTimestamp()
+                        ops.add { b -> b.set(dedCol.document(newId), copyData) }
+                    }
+                    ops.add { b -> b.delete(doc.reference) }
+                    remappedCount++
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+            Result.success(remappedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Partial update for applying checked OCR fields onto an existing employee without touching other fields.
+     */
+    suspend fun updateEmployeeFields(
+        userId: String,
+        employeeId: String,
+        fields: Map<String, String>
+    ): Result<Unit> {
+        val path = "users/$userId/employees/$employeeId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val updates = mutableMapOf<String, Any>()
+            val allowed = setOf(
+                "fullName", "fatherOrSpouseName", "dateOfBirth", "gender",
+                "aadhaarNumber", "panNumber", "bankName", "bankAccountNumber",
+                "ifscCode", "address", "mobileNumber", "emergencyContact", "bloodGroup"
+            )
+            fields.forEach { (k, raw) ->
+                if (k !in allowed) return@forEach
+                val v = raw.trim()
+                if (v.isEmpty()) return@forEach
+                updates[k] = when (k) {
+                    "panNumber", "ifscCode", "bloodGroup" -> v.uppercase(Locale.US)
+                    "aadhaarNumber" -> v.filter { it.isDigit() }.take(12)
+                    else -> v.take(250)
+                }
+            }
+            if (updates.isEmpty()) return Result.success(Unit)
+            updates["updatedAt"] = FieldValue.serverTimestamp()
+            db.collection("users").document(uid)
+                .collection("employees").document(employeeId)
+                .update(updates)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Applies selected rows from the central 5-tab All-in-One Importer in Firestore batches.
+     * Blank cells are never present in row maps, so existing non-empty fields stay protected.
+     */
+    suspend fun applyAllInOneImport(
+        userId: String,
+        targetFirm: BusinessProfile,
+        targetSite: String,
+        targetMonthYear: String,
+        rows: List<ImportPreviewRow>
+    ): Result<AllInOneCommitSummary> {
+        val path = "users/$userId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val userRef = db.collection("users").document(uid)
+            val empCol = userRef.collection("employees")
+            val attCol = userRef.collection("attendance_entries")
+            val advCol = userRef.collection("advances")
+
+            val attIds = rows
+                .filter { it.tabKind == ImportTabKind.ATTENDANCE && it.matchedEmployee != null }
+                .map { AttendanceEntry.docIdFor(targetMonthYear, it.matchedEmployee!!.id) }
+                .toSet()
+            val existingAttIds = if (attIds.isNotEmpty()) {
+                attCol.get().await().documents.map { it.id }.toSet()
+            } else emptySet()
+
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            var createdEmp = 0
+            var updatedEmp = 0
+            var updatedAtt = 0
+            var addedAdv = 0
+            val defaultSite = if (targetSite != DefaultSites.ALL_SITES) targetSite else ""
+
+            rows.forEach { row ->
+                when (row.tabKind) {
+                    ImportTabKind.EMPLOYEES, ImportTabKind.RATES, ImportTabKind.BANK -> {
+                        val existing = row.matchedEmployee
+                        val payload = mutableMapOf<String, Any>()
+                        row.rawText.forEach { (k, v) ->
+                            val clean = v.trim()
+                            if (clean.isEmpty()) return@forEach
+                            when (k) {
+                                "pfApplicable", "esicApplicable", "ptrcApplicable", "mlwfApplicable" ->
+                                    payload[k] = clean.equals("true", ignoreCase = true)
+                                else -> payload[k] = clean.take(250)
+                            }
+                        }
+                        row.rawNumeric.forEach { (k, v) ->
+                            payload[k] = v.coerceAtLeast(0.0)
+                        }
+                        if (existing != null) {
+                            if (payload.isNotEmpty()) {
+                                payload["updatedAt"] = FieldValue.serverTimestamp()
+                                ops.add { b -> b.update(empCol.document(existing.id), payload) }
+                                updatedEmp++
+                            }
+                        } else if (row.tabKind == ImportTabKind.EMPLOYEES) {
+                            val newName = (payload["fullName"] as? String).orEmpty().ifBlank { row.displayName }
+                            if (newName.isNotBlank()) {
+                                payload["userId"] = uid
+                                payload["firmId"] = targetFirm.id
+                                payload["firmName"] = targetFirm.companyName
+                                payload["fullName"] = newName
+                                payload.putIfAbsent("siteLocation", defaultSite)
+                                payload.putIfAbsent("employmentStatus", EmploymentStatus.ACTIVE.name)
+                                payload["createdAt"] = FieldValue.serverTimestamp()
+                                payload["updatedAt"] = FieldValue.serverTimestamp()
+                                val ref = empCol.document()
+                                ops.add { b -> b.set(ref, payload) }
+                                createdEmp++
+                            }
+                        }
+                    }
+
+                    ImportTabKind.ATTENDANCE -> {
+                        val emp = row.matchedEmployee ?: return@forEach
+                        val docId = AttendanceEntry.docIdFor(targetMonthYear, emp.id)
+                        val ref = attCol.document(docId)
+                        if (existingAttIds.contains(docId)) {
+                            val updates = mutableMapOf<String, Any>(
+                                "firmId" to emp.firmId,
+                                "firmName" to emp.firmName,
+                                "siteLocation" to emp.siteLocation,
+                                "employeeName" to emp.fullName,
+                                "empCode" to emp.empCode,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            row.rawNumeric.forEach { (k, v) -> updates[k] = v.coerceAtLeast(0.0) }
+                            row.rawText["remarks"]?.takeIf { it.isNotBlank() }?.let { updates["remarks"] = it.take(250) }
+                            ops.add { b -> b.update(ref, updates) }
+                            updatedAtt++
+                        } else {
+                            val createMap = mutableMapOf<String, Any>(
+                                "userId" to uid,
+                                "firmId" to emp.firmId,
+                                "firmName" to emp.firmName,
+                                "siteLocation" to emp.siteLocation,
+                                "employeeId" to emp.id,
+                                "employeeName" to emp.fullName,
+                                "empCode" to emp.empCode,
+                                "monthYear" to targetMonthYear,
+                                "totalWorkingDays" to (row.rawNumeric["totalWorkingDays"] ?: 26.0),
+                                "presentDays" to (row.rawNumeric["presentDays"] ?: 0.0),
+                                "otDays" to (row.rawNumeric["otDays"] ?: 0.0),
+                                "otHours" to (row.rawNumeric["otHours"] ?: 0.0),
+                                "pieceUnits" to (row.rawNumeric["pieceUnits"] ?: 0.0),
+                                "pieceRate" to (row.rawNumeric["pieceRate"] ?: 0.0),
+                                "actualAdvance" to 0.0,
+                                "actualOtherDeduction" to 0.0,
+                                "complianceAdvance" to 0.0,
+                                "complianceOtherDeduction" to 0.0,
+                                "advanceCarryForward" to 0.0,
+                                "remarks" to row.rawText["remarks"].orEmpty(),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                            ops.add { b -> b.set(ref, createMap) }
+                            updatedAtt++
+                        }
+                    }
+
+                    ImportTabKind.ADVANCES -> {
+                        val emp = row.matchedEmployee ?: return@forEach
+                        val amount = row.rawNumeric["amount"] ?: return@forEach
+                        if (amount <= 0.0) return@forEach
+                        val advDate = row.rawText["entryDate"].orEmpty()
+                            .ifBlank { java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }
+                        val advType = row.rawText["type"].orEmpty().ifBlank { AdvanceType.ADVANCE.name }
+                        val payMode = row.rawText["paymentMode"].orEmpty().ifBlank { "Cash" }
+                        val ref = advCol.document()
+                        val createMap = mapOf(
+                            "userId" to uid,
+                            "employeeId" to emp.id,
+                            "employeeName" to emp.fullName,
+                            "firmId" to emp.firmId,
+                            "siteLocation" to emp.siteLocation,
+                            "monthYear" to targetMonthYear,
+                            "entryDate" to advDate,
+                            "type" to advType,
+                            "amount" to amount,
+                            "paymentMode" to payMode,
+                            "sourceSlipId" to "",
+                            "note" to row.rawText["note"].orEmpty(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                        ops.add { b -> b.set(ref, createMap) }
+                        addedAdv++
+                    }
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+
+            Result.success(
+                AllInOneCommitSummary(
+                    createdEmployees = createdEmp,
+                    updatedEmployees = updatedEmp,
+                    updatedAttendance = updatedAtt,
+                    addedAdvances = addedAdv
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     private fun logIfActiveFirestoreError(
         error: Throwable,
         operationType: OperationType,
@@ -1748,5 +2153,29 @@ class CrewBookRepository(
 
     companion object {
         const val LEGACY_PROFILE_DOC_ID = "business"
+
+        val LEGACY_FIRM_ID_MAP: Map<String, String> = mapOf(
+            "utility_engineering" to DefaultFirms.UTILITY_ID,
+            "vedant_engineering" to DefaultFirms.VEDANT_ID,
+            "utility" to DefaultFirms.UTILITY_ID,
+            "vedant" to DefaultFirms.VEDANT_ID
+        )
+
+        private val FIRM_SCOPED_COLLECTIONS = listOf(
+            "employees", "attendance_entries", "salary_slips", "advances",
+            "site_expenses", "ppe_issues", "job_requisitions", "candidates",
+            "monthly_billing", "client_ra_bills", "compliance_records",
+            "site_incidents", "exit_settlements"
+        )
+
+        fun canonicalizeFirmId(rawId: String, companyName: String = ""): String {
+            LEGACY_FIRM_ID_MAP[rawId]?.let { return it }
+            val norm = companyName.trim().lowercase(Locale.US)
+            return when {
+                norm.contains("utility engineering") -> DefaultFirms.UTILITY_ID
+                norm.contains("vedant engineering") -> DefaultFirms.VEDANT_ID
+                else -> rawId
+            }
+        }
     }
 }

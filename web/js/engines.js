@@ -1,13 +1,40 @@
 // Pure JS mirror of CrewBook's Android calculation, intelligence, export & formatting engines
 
 export const DEFAULT_FIRMS = [
-  { id: "utility_engineering", companyName: "Utility Engineering Services", shortCode: "UES", sitesCsv: "Everest, Birlanu" },
-  { id: "vedant_engineering", companyName: "Vedant Engineering Services", shortCode: "VES", sitesCsv: "Everest, Birlanu" }
+  { id: "utility_eng", companyName: "Utility Engineering Services", shortCode: "UES", sitesCsv: "Everest, Birlanu" },
+  { id: "vedant_eng", companyName: "Vedant Engineering Services", shortCode: "VES", sitesCsv: "" }
 ];
-export const ALL_FIRMS_ID = "ALL_FIRMS";
+export const ALL_FIRMS_ID = "ALL";
 export const ALL_SITES = "All Sites";
 
+export const LEGACY_FIRM_MAP = {
+  utility_engineering: "utility_eng",
+  vedant_engineering: "vedant_eng"
+};
+
+export const normalizeFirmId = (rawId, firmName = "") => {
+  const id = String(rawId || "").trim();
+  if (!id) {
+    const n = String(firmName || "").toLowerCase();
+    if (n.includes("utility")) return "utility_eng";
+    if (n.includes("vedant")) return "vedant_eng";
+    return id;
+  }
+  if (LEGACY_FIRM_MAP[id]) return LEGACY_FIRM_MAP[id];
+  if (id === "ALL_FIRMS") return ALL_FIRMS_ID;
+  return id;
+};
+
 export const CHANGELOG = [
+  {
+    versionName: "3.1", versionCode: 19, date: "25 Dec 2026",
+    changes: [
+      "Fixed Duplicate Firms: Unified canonical firm IDs (utility_eng & vedant_eng) across Android & PC Web, with automatic one-time migration remapping any legacy records and deleting duplicate firm cards.",
+      "Fixed Modal Close/Cancel & UI Glitches: All Close/Cancel buttons, drag-safe backdrop clicks, and Escape key now reliably close every modal; added missing fields in Edit Worker and preserved search focus across tables.",
+      "All-in-One Data Importer: Export one unified 5-tab Excel workbook (Employee Details, Daily & OT Rates, Mandays & OT, Advances, Bank Details) or single-tab templates, re-select Firm + Site + Month safely on upload, skip blank cells, and batch-sync everything at once.",
+      "Private On-Device OCR Auto-Scan: Scan Aadhaar, PAN, and Bank Passbook photos locally (ML Kit on Android, Tesseract.js in PC browser) with an editable confirmation pop-up for both new registrations and existing crew."
+    ]
+  },
   {
     versionName: "3.0", versionCode: 18, date: "25 Dec 2026",
     changes: [
@@ -458,6 +485,20 @@ export function exportXlsx(filename, sheetName, rowsAoa) {
   window.XLSX.writeFile(wb, filename);
 }
 
+export function exportWorkbookXlsx(filename, sheets) {
+  if (!window.XLSX) {
+    if (sheets.length) exportCsv(filename.replace(/\.xlsx$/i, ".csv"), sheets[0].rows);
+    return;
+  }
+  const wb = window.XLSX.utils.book_new();
+  for (const s of sheets) {
+    const ws = window.XLSX.utils.aoa_to_sheet(s.rows);
+    if (s.widths && s.widths.length) ws["!cols"] = s.widths.map((wch) => ({ wch }));
+    window.XLSX.utils.book_append_sheet(wb, ws, String(s.name || "Sheet").slice(0, 31));
+  }
+  window.XLSX.writeFile(wb, filename);
+}
+
 export function exportCsv(filename, rowsAoa) {
   const csv = rowsAoa.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
@@ -468,21 +509,15 @@ export function exportCsv(filename, rowsAoa) {
   URL.revokeObjectURL(a.href);
 }
 
-export async function readSpreadsheetFile(file) {
-  const buf = await file.arrayBuffer();
-  if (window.XLSX && !file.name.toLowerCase().endsWith(".csv")) {
-    const wb = window.XLSX.read(buf, { type: "array" });
-    const first = wb.Sheets[wb.SheetNames[0]];
-    return window.XLSX.utils.sheet_to_json(first, { defval: "" });
-  }
-  const text = new TextDecoder().decode(buf);
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  if (!lines.length) return [];
+const parseCsvText = (text) => {
+  const lines = String(text || "").split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return { headers: [], rows: [] };
   const parseLine = (line) => {
     const out = []; let cur = ""; let q = false;
     for (let i = 0; i < line.length; i++) {
       const ch = line[i];
-      if (ch === '"') q = !q;
+      if (ch === '"' && line[i + 1] === '"' && q) { cur += '"'; i++; }
+      else if (ch === '"') q = !q;
       else if (ch === "," && !q) { out.push(cur.trim()); cur = ""; }
       else cur += ch;
     }
@@ -490,12 +525,36 @@ export async function readSpreadsheetFile(file) {
     return out;
   };
   const headers = parseLine(lines[0]);
-  return lines.slice(1).map((line) => {
+  const rows = lines.slice(1).map((line) => {
     const vals = parseLine(line);
     const obj = {};
     headers.forEach((h, i) => { obj[h] = vals[i] ?? ""; });
     return obj;
   });
+  return { headers, rows };
+};
+
+export async function readSpreadsheetWorkbook(file) {
+  const buf = await file.arrayBuffer();
+  const isCsv = file.name.toLowerCase().endsWith(".csv");
+  if (window.XLSX && !isCsv) {
+    const wb = window.XLSX.read(buf, { type: "array", raw: false, dateNF: "yyyy-mm-dd" });
+    return wb.SheetNames.map((name) => {
+      const ws = wb.Sheets[name];
+      const aoa = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: "" });
+      const headers = (aoa[0] || []).map((h) => String(h ?? "").trim());
+      const rows = window.XLSX.utils.sheet_to_json(ws, { defval: "", raw: false });
+      return { name, headers, rows };
+    });
+  }
+  const text = new TextDecoder().decode(buf);
+  const parsed = parseCsvText(text);
+  return [{ name: file.name.replace(/\.[^.]+$/, ""), headers: parsed.headers, rows: parsed.rows }];
+}
+
+export async function readSpreadsheetFile(file) {
+  const sheets = await readSpreadsheetWorkbook(file);
+  return sheets[0]?.rows || [];
 }
 
 export async function compressImageToBase64(file, maxWidth = 900, quality = 0.72) {

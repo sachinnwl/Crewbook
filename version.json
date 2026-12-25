@@ -1,12 +1,13 @@
 {
-  "versionCode": 18,
-  "versionName": "3.0",
+  "versionCode": 19,
+  "versionName": "3.1",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.0 (Build 18): Owner-locked Desktop Web Companion with live Android Approve/Deny popup, matching 4-digit verification code, rotating SHA-256 6-digit pairing code, PC & Desktop Access hub in More with remote Revoke, auto-publishing GitHub Pages workflow, and double-click Windows/Mac launchers.",
+  "releaseNotes": "CrewBook v3.1 (Build 19): Central 5-tab All-in-One Data Importer with Firm/Site/Month safety locks and blank-cell skipping, private on-device OCR auto-scan for Aadhaar/PAN/Passbook (new & existing crew), automatic duplicate firm cleanup, and desktop modal/UI glitch fixes.",
   "changes": [
-    "Owner-Locked PC Access Security: Desktop Web Companion is locked strictly to sachin.nwl@gmail.com and requires either a live Approve/Deny pop-up on your phone (with matching 4-digit code) or a rotating SHA-256 6-digit pairing code.",
-    "PC & Desktop Access Hub (More): Master Allow PC Access toggle, large 6-digit pairing code with live countdown, active/pending PC sessions with one-tap Approve/Revoke, and automatic PC URL with Copy & Share buttons.",
-    "Zero-Command Launch & Auto-Publishing: Added a GitHub Actions workflow to auto-publish web/ to GitHub Pages plus double-click Windows & Mac launchers, and aligned RA Bills, Compliance & Safety Incident dropdown values on desktop."
+    "Central All-in-One Data Importer: Export ONE 5-tab Excel workbook (Employee Details, Daily & OT Rates, Mandays & OT, Advances, Bank Details) or individual tab templates in Pre-filled or Blank mode. Re-select Firm, Site & Month when uploading so wrong data can never overwrite another site, with blank cells strictly skipped.",
+    "Private On-Device OCR Auto-Scan: Attach or scan Aadhaar Card, PAN Card, and Bank Passbook photos locally (ML Kit on Android, Tesseract.js in browser) to auto-extract Name, DOB, Gender, Father/Spouse Name, Aadhaar, PAN, Bank Name, Account No, IFSC & Address inside an editable confirmation pop-up for both new and existing crew.",
+    "Duplicate Firms Auto-Cleanup: Automatically merges legacy Utility & Vedant firm records, remaps all linked employees/attendance/slips/advances, and deletes empty duplicate firm profiles across both mobile and desktop.",
+    "Desktop UI Polish: Fixed modal Close/Cancel buttons across Crew, Advances, Hiring, Lifecycle, PPE, RA Bills, Compliance & Safety windows, prevented search focus loss, added Escape & drag-safe backdrop closing, and aligned the live PC URL."
   ],
   "publishedAt": "2026-12-25"
 }

@@ -121,6 +121,7 @@ fun EmployeesScreen(
     onAddEmployee: () -> Unit,
     onImportEcr: () -> Unit,
     onOpenRateSheets: () -> Unit,
+    onOpenAllInOneImport: () -> Unit = {},
     onGenerateSlipForEmployee: (String) -> Unit,
     isSaving: Boolean = false,
     onMoveEmployeesToSite: (
@@ -501,6 +502,19 @@ fun EmployeesScreen(
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Share", maxLines = 1)
+                                }
+                                TextButton(
+                                    onClick = onOpenAllInOneImport,
+                                    contentPadding = PaddingValues(horizontal = 8.dp),
+                                    modifier = Modifier.testTag("employees_open_importer_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.UploadFile,
+                                        contentDescription = "All-in-One Import",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Import", maxLines = 1)
                                 }
                                 TextButton(
                                     onClick = onOpenRateSheets,

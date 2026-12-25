@@ -4,6 +4,7 @@ import {
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
   detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, maskAadhaar
 } from "./engines.js";
+import { runLocalOcrScan, openOcrReviewModal } from "./ocr.js";
 
 function inScope(ctx, item) {
   const fOk = ctx.firmId === ALL_FIRMS_ID || item.firmId === ctx.firmId;
@@ -224,8 +225,9 @@ export function renderCrew(el, ctx) {
             ).join("")}
           </div>
           <div class="row">
-            <button class="btn btn-sm" id="crew-export">Export Excel</button>
-            <button class="btn btn-primary btn-sm" id="crew-add">+ Add Crew</button>
+            <button type="button" class="btn btn-sm" id="crew-importer">Bulk Import / Template</button>
+            <button type="button" class="btn btn-sm" id="crew-export">Export Excel</button>
+            <button type="button" class="btn btn-primary btn-sm" id="crew-add">+ Add Crew</button>
           </div>
         </div>
         <div class="muted small" style="margin-top:8px">Showing ${list.length} workers</div>
@@ -253,10 +255,11 @@ export function renderCrew(el, ctx) {
     el.querySelector("#crew-search").oninput = (e) => { search = e.target.value; draw(); el.querySelector("#crew-search").focus(); const s = el.querySelector("#crew-search"); s.setSelectionRange(search.length, search.length); };
     el.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
     el.querySelector("#crew-add").onclick = () => openEmployeeModal(ctx, null);
+    el.querySelector("#crew-importer").onclick = () => ctx.navigate("importer");
     el.querySelector("#crew-export").onclick = () => {
       exportXlsx("CrewBook_Roster.xlsx", "Roster", [
-        ["Emp Code", "Name", "Firm", "Site", "Designation", "Status", "Mobile", "Actual Rate", "Comp Rate", "UAN", "ESIC", "Bank Account", "IFSC", "DOJ"],
-        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.designation, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.bankAccountNumber, e.ifscCode, e.dateOfJoining])
+        ["Emp Code", "Name", "Firm", "Site", "Designation", "Department", "Status", "Mobile", "Actual Rate", "Comp Rate", "UAN", "ESIC", "Aadhaar", "PAN", "Bank Name", "Bank Account", "IFSC", "DOB", "DOJ", "Address"],
+        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.designation, e.department, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.aadhaarNumber, e.panNumber, e.bankName, e.bankAccountNumber, e.ifscCode, e.dateOfBirth, e.dateOfJoining, e.address])
       ]);
       ctx.toast("Roster Excel exported", "ok");
     };
@@ -276,9 +279,9 @@ export function openEmployeeDetail(ctx, empId) {
     <div class="row-between" style="margin-bottom:12px">
       <div><h3 style="margin:0">${esc(emp.fullName)}</h3><div class="muted small mono">${esc(emp.empCode)} • ${esc(emp.firmName)} • ${esc(emp.siteLocation)}</div></div>
       <div class="row">
-        <button class="btn btn-primary btn-sm" id="det-edit">Edit Worker</button>
-        <button class="btn btn-danger btn-sm" id="det-del">Delete</button>
-        <button class="btn btn-sm" data-close>Close</button>
+        <button type="button" class="btn btn-primary btn-sm" id="det-edit">Edit Worker</button>
+        <button type="button" class="btn btn-danger btn-sm" id="det-del">Delete</button>
+        <button type="button" class="btn btn-sm" data-close>Close</button>
       </div>
     </div>
     <div class="grid-3" style="margin-bottom:12px">
@@ -287,8 +290,10 @@ export function openEmployeeDetail(ctx, empId) {
       <div class="stat-tile"><div class="stat-label">Advance Balance</div><div class="stat-value">${formatInr(advBal)}</div></div>
     </div>
     <div class="form-grid small" style="margin-bottom:14px">
-      <div><strong>Mobile:</strong> ${esc(emp.mobileNumber || "—")}</div>
+      <div><strong>Mobile:</strong> ${esc(emp.mobileNumber || "—")} ${emp.emergencyContact ? `• Emg: ${esc(emp.emergencyContact)}` : ""}</div>
       <div><strong>Gender / DOB:</strong> ${esc(emp.gender || "—")} / ${esc(emp.dateOfBirth || "—")}</div>
+      <div><strong>Father / Spouse:</strong> ${esc(emp.fatherOrSpouseName || "—")}</div>
+      <div><strong>Blood Group / Dept:</strong> ${esc(emp.bloodGroup || "—")} / ${esc(emp.department || "—")}</div>
       <div><strong>DOJ / Exit:</strong> ${esc(emp.dateOfJoining || "—")} / ${esc(emp.dateOfExit || "—")}</div>
       <div><strong>Designation:</strong> ${esc(emp.designation || "—")}</div>
       <div><strong>Aadhaar:</strong> <span class="mono">${esc(maskAadhaar(emp.aadhaarNumber) || "—")}</span></div>
@@ -296,19 +301,68 @@ export function openEmployeeDetail(ctx, empId) {
       <div><strong>UAN:</strong> <span class="mono">${esc(emp.uanNumber || "—")}</span> ${emp.epfoExitMarked ? `<span class="pill ok">Exit Marked</span>` : ""}</div>
       <div><strong>ESIC IP:</strong> <span class="mono">${esc(emp.esiNumber || "—")}</span> ${emp.esicExitMarked ? `<span class="pill ok">Exit Marked</span>` : ""}</div>
       <div class="field full"><strong>Bank:</strong> <span class="mono">${esc(emp.bankName || "")} ${esc(emp.bankAccountNumber || "—")} (${esc(emp.ifscCode || "—")})</span></div>
+      <div class="field full"><strong>Address:</strong> ${esc(emp.address || "—")}</div>
       <div class="field full"><strong>Unreturned PPE:</strong> ${ppeOut.length ? ppeOut.map((p) => `${esc(p.itemLabel || p.category)} (x${p.quantity})`).join(", ") : "None"}</div>
     </div>
-    <h4 style="margin:0 0 8px">Document Vault</h4>
+    <div class="row-between" style="margin-bottom:8px">
+      <h4 style="margin:0">Document Vault (Private Local OCR)</h4>
+      <span id="det-ocr-status" class="small muted"></span>
+    </div>
     <div class="doc-grid">
       ${["AADHAAR", "PAN", "PASSBOOK"].map((t) => {
         const d = docsByType[t];
         return `<div class="doc-slot">
           <div class="bold small">${t}</div>
           ${d?.imageBase64 ? `<img src="data:image/jpeg;base64,${d.imageBase64}" alt="${t}" />` : `<div class="muted small" style="padding:18px 0">Not uploaded</div>`}
+          <div class="row" style="justify-content:center;gap:6px">
+            <label class="btn btn-sm" style="margin:0;cursor:pointer">${d?.imageBase64 ? "Replace" : "Upload"}<input type="file" accept="image/*" data-det-up="${t}" hidden /></label>
+            ${d?.imageBase64 ? `<button type="button" class="btn btn-primary btn-sm" data-det-scan="${t}">Scan OCR</button>` : ""}
+          </div>
         </div>`;
       }).join("")}
     </div>
   `);
+  const runDetailScan = async (docType, b64) => {
+    const statusEl = document.querySelector("#det-ocr-status");
+    try {
+      if (statusEl) statusEl.textContent = `Scanning ${docType} locally…`;
+      const { rawText, extracted } = await runLocalOcrScan(b64, docType, (pct) => {
+        if (statusEl) statusEl.textContent = `Scanning ${docType}: ${pct}%`;
+      });
+      if (statusEl) statusEl.textContent = "";
+      openOcrReviewModal(ctx, {
+        docType, rawText, extracted, currentValues: emp,
+        title: `Update ${emp.fullName}'s profile from ${docType}`,
+        onApply: async (selected) => {
+          await ctx.saveDoc("employees", emp.id, selected);
+          ctx.toast(`Updated ${Object.keys(selected).length} field(s) from ${docType}!`, "ok");
+          openEmployeeDetail(ctx, emp.id);
+        }
+      });
+    } catch (err) {
+      if (statusEl) statusEl.textContent = "";
+      ctx.toast(err.message || "OCR scan failed", "err");
+    }
+  };
+  document.querySelectorAll("[data-det-scan]").forEach((btn) => {
+    btn.onclick = () => {
+      const t = btn.dataset.detScan;
+      const b64 = docsByType[t]?.imageBase64;
+      if (b64) runDetailScan(t, b64);
+    };
+  });
+  document.querySelectorAll("[data-det-up]").forEach((inp) => {
+    inp.onchange = async () => {
+      const file = inp.files?.[0];
+      if (!file) return;
+      const t = inp.dataset.detUp;
+      const b64 = await compressImageToBase64(file, 900, 0.76);
+      await ctx.saveDoc("employee_docs", `${emp.id}_${t}`, { employeeId: emp.id, docType: t, imageBase64: b64, note: "" });
+      ctx.toast(`${t} uploaded to vault!`, "ok");
+      openEmployeeDetail(ctx, emp.id);
+      runDetailScan(t, b64);
+    };
+  });
   document.querySelector("#det-edit").onclick = () => openEmployeeModal(ctx, emp);
   document.querySelector("#det-del").onclick = async () => {
     if (!confirm(`Delete ${emp.fullName}?`)) return;
@@ -333,7 +387,7 @@ export function openEmployeeModal(ctx, existing) {
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px">
       <h3 style="margin:0">${isEdit ? "Edit Worker" : "Add New Worker"}</h3>
-      <button class="btn btn-sm" data-close>Close</button>
+      <button type="button" class="btn btn-sm" data-close>Close</button>
     </div>
     <form id="emp-form" class="form-grid">
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" required value="${esc(e.fullName || "")}" /></div>
@@ -341,11 +395,15 @@ export function openEmployeeModal(ctx, existing) {
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === e.firmId ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Contract Site</label><input name="siteLocation" class="input" value="${esc(e.siteLocation || "")}" placeholder="e.g. Everest, Birlanu" /></div>
       <div class="field"><label>Designation</label><input name="designation" class="input" value="${esc(e.designation || "")}" /></div>
+      <div class="field"><label>Department</label><input name="department" class="input" value="${esc(e.department || "")}" /></div>
       <div class="field"><label>Status</label><select name="employmentStatus">${["ACTIVE", "ON_LEAVE", "INACTIVE"].map((s) => `<option ${s === e.employmentStatus ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-      <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" value="${esc(e.mobileNumber || "")}" /></div>
       <div class="field"><label>Gender</label><select name="gender">${["Male", "Female", "Other"].map((g) => `<option ${g === e.gender ? "selected" : ""}>${g}</option>`).join("")}</select></div>
       <div class="field"><label>Date of Joining</label><input name="dateOfJoining" type="date" class="input" value="${esc(e.dateOfJoining || "")}" /></div>
       <div class="field"><label>Date of Birth</label><input name="dateOfBirth" type="date" class="input" value="${esc(e.dateOfBirth || "")}" /></div>
+      <div class="field"><label>Father / Spouse Name</label><input name="fatherOrSpouseName" class="input" value="${esc(e.fatherOrSpouseName || "")}" /></div>
+      <div class="field"><label>Blood Group</label><input name="bloodGroup" class="input" value="${esc(e.bloodGroup || "")}" placeholder="e.g. O+" /></div>
+      <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" value="${esc(e.mobileNumber || "")}" /></div>
+      <div class="field"><label>Emergency Contact</label><input name="emergencyContact" class="input" value="${esc(e.emergencyContact || "")}" /></div>
       <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" class="input mono" value="${num(e.actualDailyRate)}" /></div>
       <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" class="input mono" value="${num(e.actualOtHourlyRate)}" /></div>
       <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" class="input mono" value="${num(e.complianceDailyRate)}" /></div>
@@ -358,14 +416,19 @@ export function openEmployeeModal(ctx, existing) {
       <div class="field"><label>Bank Account No.</label><input name="bankAccountNumber" class="input mono" value="${esc(e.bankAccountNumber || "")}" /></div>
       <div class="field"><label>IFSC Code</label><input name="ifscCode" class="input mono" value="${esc(e.ifscCode || "")}" /></div>
       <div class="field"><label>Notes</label><input name="notes" class="input" value="${esc(e.notes || "")}" /></div>
+      <div class="field full"><label>Address</label><input name="address" class="input" value="${esc(e.address || "")}" /></div>
       <div class="field full">
-        <label>Identity &amp; Bank Documents (Optional — auto-saved to Vault)</label>
-        <div class="doc-grid">
+        <div class="row-between">
+          <label>Identity &amp; Bank Documents (auto-scans locally with OCR)</label>
+          <span id="form-ocr-status" class="small muted"></span>
+        </div>
+        <div class="doc-grid" style="margin-top:6px">
           ${["AADHAAR", "PAN", "PASSBOOK"].map((t) => `
             <div class="doc-slot" id="slot-${t}">
               <div class="bold small">${t}</div>
               ${existingDocs[t] ? `<img src="data:image/jpeg;base64,${existingDocs[t]}" alt="${t}" />` : `<div class="muted small">No file</div>`}
               <input type="file" accept="image/*" data-doc-type="${t}" class="small" style="max-width:100%" />
+              <button type="button" class="btn btn-sm" data-form-scan="${t}" ${existingDocs[t] ? "" : "disabled"}>Scan OCR</button>
             </div>`).join("")}
         </div>
       </div>
@@ -376,20 +439,66 @@ export function openEmployeeModal(ctx, existing) {
     </form>
   `);
 
+  const formEl = document.querySelector("#emp-form");
+  const getFormValues = () => {
+    const fd = new FormData(formEl);
+    return Object.fromEntries(fd.entries());
+  };
+  const runFormScan = async (docType, b64) => {
+    const statusEl = document.querySelector("#form-ocr-status");
+    try {
+      if (statusEl) statusEl.textContent = `Scanning ${docType} locally…`;
+      const { rawText, extracted } = await runLocalOcrScan(b64, docType, (pct) => {
+        if (statusEl) statusEl.textContent = `Scanning ${docType}: ${pct}%`;
+      });
+      if (statusEl) statusEl.textContent = "";
+      openOcrReviewModal(ctx, {
+        docType, rawText, extracted, currentValues: getFormValues(),
+        title: `Check extracted fields before filling the form`,
+        onApply: (selected) => {
+          for (const [k, v] of Object.entries(selected)) {
+            const input = formEl.elements[k];
+            if (input) input.value = v;
+          }
+          ctx.toast(`Filled ${Object.keys(selected).length} field(s) from ${docType}`, "ok");
+        }
+      });
+    } catch (err) {
+      if (statusEl) statusEl.textContent = "";
+      ctx.toast(err.message || "OCR scan failed", "err");
+    }
+  };
+
   document.querySelectorAll("[data-doc-type]").forEach((inp) => {
     inp.onchange = async () => {
       const file = inp.files?.[0];
       if (!file) return;
-      const b64 = await compressImageToBase64(file, 850, 0.72);
-      pendingDocs[inp.dataset.docType] = b64;
-      const slot = document.querySelector(`#slot-${inp.dataset.docType}`);
+      const t = inp.dataset.docType;
+      const b64 = await compressImageToBase64(file, 900, 0.76);
+      pendingDocs[t] = b64;
+      const slot = document.querySelector(`#slot-${t}`);
       const prev = slot.querySelector("img");
       if (prev) prev.src = `data:image/jpeg;base64,${b64}`;
-      else slot.insertAdjacentHTML("afterbegin", `<img src="data:image/jpeg;base64,${b64}" alt="" />`);
+      else {
+        const placeholder = slot.querySelector(".muted.small");
+        if (placeholder) placeholder.remove();
+        slot.querySelector(".bold.small")?.insertAdjacentHTML("afterend", `<img src="data:image/jpeg;base64,${b64}" alt="${t}" />`);
+      }
+      const scanBtn = slot.querySelector(`[data-form-scan="${t}"]`);
+      if (scanBtn) scanBtn.disabled = false;
+      runFormScan(t, b64);
     };
   });
 
-  document.querySelector("#emp-form").onsubmit = async (ev) => {
+  document.querySelectorAll("[data-form-scan]").forEach((btn) => {
+    btn.onclick = () => {
+      const t = btn.dataset.formScan;
+      const b64 = pendingDocs[t] || existingDocs[t];
+      if (b64) runFormScan(t, b64);
+    };
+  });
+
+  formEl.onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     const firm = firms.find((f) => f.id === fd.get("firmId"));
@@ -398,9 +507,14 @@ export function openEmployeeModal(ctx, existing) {
       empCode: String(fd.get("empCode") || "").trim(),
       fullName: String(fd.get("fullName") || "").trim(),
       designation: String(fd.get("designation") || "").trim(),
+      department: String(fd.get("department") || "").trim(),
       siteLocation: String(fd.get("siteLocation") || "").trim(),
       employmentStatus: fd.get("employmentStatus"),
       mobileNumber: String(fd.get("mobileNumber") || "").trim(),
+      emergencyContact: String(fd.get("emergencyContact") || "").trim(),
+      fatherOrSpouseName: String(fd.get("fatherOrSpouseName") || "").trim(),
+      bloodGroup: String(fd.get("bloodGroup") || "").trim(),
+      address: String(fd.get("address") || "").trim(),
       gender: fd.get("gender"),
       dateOfJoining: fd.get("dateOfJoining") || "",
       dateOfBirth: fd.get("dateOfBirth") || "",

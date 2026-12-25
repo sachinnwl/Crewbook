@@ -60,7 +60,7 @@ export function renderAdvances(el, ctx) {
     el.querySelector("#adv-add").onclick = () => {
       const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
       ctx.openModal(`
-        <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Log Advance / Recovery</h3><button class="btn btn-sm" data-close>Close</button></div>
+        <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Log Advance / Recovery</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
         <form id="adv-form" class="form-grid">
           <div class="field full">
             <label>Search &amp; Select Worker *</label>
@@ -103,7 +103,7 @@ export function renderAdvances(el, ctx) {
       const drawBulk = () => {
         const vis = workers.filter((w) => matchesEmployeeQuery(w, q));
         ctx.openModal(`
-          <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Fast Bulk Advance Payout</h3><button class="btn btn-sm" data-close>Close</button></div>
+          <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Fast Bulk Advance Payout</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
           <div class="row" style="margin-bottom:10px">
             <input id="bk-q" class="input" value="${esc(q)}" placeholder="Search workers…" style="flex:1" />
             <input id="bk-amt" type="number" class="input mono" placeholder="Amount ₹" style="width:130px" value="1000" />
@@ -192,8 +192,9 @@ export function renderRatesAndUploads(el, ctx, mode = "rates") {
         <div><h3 class="card-title">${mode === "rates" ? "Daily & OT Rate Sheets (Excel Sync)" : "Mandays & OT Days Upload (Excel / CSV)"}</h3>
         <div class="muted small">Scope: ${esc(firms.find((f) => f.id === fid)?.companyName || "")} • ${esc(ctx.site)} • ${esc(monthLabel(ctx.month))} (${crew.length} crew)</div></div>
         <div class="row">
-          <button class="btn btn-sm" id="ru-tpl">Download Template (.xlsx)</button>
-          <label class="btn btn-primary btn-sm" style="margin:0">Upload Excel / CSV <input id="ru-file" type="file" accept=".xlsx,.xls,.csv" hidden /></label>
+          <button type="button" class="btn btn-sm" id="ru-open-all">All-in-One Importer</button>
+          <button type="button" class="btn btn-sm" id="ru-tpl">Download Template (.xlsx)</button>
+          <label class="btn btn-primary btn-sm" style="margin:0;cursor:pointer">Upload Excel / CSV <input id="ru-file" type="file" accept=".xlsx,.xls,.csv" hidden /></label>
         </div>
       </div>
       <div id="ru-preview" style="margin-top:12px" class="muted small">Download the pre-filled template, update values in Excel, and upload back here to sync immediately with mobile.</div>
@@ -212,27 +213,39 @@ export function renderRatesAndUploads(el, ctx, mode = "rates") {
     }
   };
 
+  el.querySelector("#ru-open-all").onclick = () => ctx.navigate("importer");
   el.querySelector("#ru-file").onchange = async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
     const rows = await readSpreadsheetFile(file);
     const byCode = Object.fromEntries(crew.filter((e) => e.empCode).map((e) => [e.empCode.trim().toUpperCase(), e]));
     const byName = Object.fromEntries(crew.map((e) => [e.fullName.trim().toLowerCase(), e]));
+    const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
     const updates = [];
     for (const r of rows) {
-      const code = String(r.EmpCode || r.Code || r.empCode || "").trim().toUpperCase();
-      const name = String(r.FullName || r.Name || r.fullName || "").trim().toLowerCase();
+      const code = String(r.EmpCode || r.Code || r.empCode || r["Emp Code"] || "").trim().toUpperCase();
+      const name = String(r.FullName || r.Name || r.fullName || r["Full Name"] || "").trim().toLowerCase();
       const emp = byCode[code] || byName[name];
       if (!emp) continue;
       if (mode === "rates") {
-        updates.push({ id: emp.id, data: { actualDailyRate: num(r.ActualDailyRate, emp.actualDailyRate), actualOtHourlyRate: num(r.ActualOtHourlyRate, emp.actualOtHourlyRate), complianceDailyRate: num(r.ComplianceDailyRate, emp.complianceDailyRate), complianceOtHourlyRate: num(r.ComplianceOtHourlyRate, emp.complianceOtHourlyRate) } });
+        const patch = {};
+        const aD = r.ActualDailyRate ?? r["Actual Daily Rate"];
+        const aO = r.ActualOtHourlyRate ?? r["Actual OT Hourly Rate"];
+        const cD = r.ComplianceDailyRate ?? r["Compliance Daily Rate"];
+        const cO = r.ComplianceOtHourlyRate ?? r["Compliance OT Hourly Rate"];
+        if (hasVal(aD)) patch.actualDailyRate = num(aD, emp.actualDailyRate);
+        if (hasVal(aO)) patch.actualOtHourlyRate = num(aO, emp.actualOtHourlyRate);
+        if (hasVal(cD)) patch.complianceDailyRate = num(cD, emp.complianceDailyRate);
+        if (hasVal(cO)) patch.complianceOtHourlyRate = num(cO, emp.complianceOtHourlyRate);
+        if (Object.keys(patch).length) updates.push({ id: emp.id, data: patch });
       } else {
-        const pd = r.PresentDays ?? r.Mandays ?? r.Days;
-        const od = r.OtDays ?? r.OTDays ?? r.OT;
+        const pd = r.PresentDays ?? r.Mandays ?? r.Days ?? r["Present Days"];
+        const od = r.OtDays ?? r.OTDays ?? r.OT ?? r["OT Days"];
         const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: emp.siteLocation, employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
-        if (pd !== undefined && pd !== "") data.presentDays = Math.min(31, Math.max(0, num(pd)));
-        if (od !== undefined && od !== "") { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * 8 * 100) / 100; }
-        updates.push({ id: `${ctx.month}_${emp.id}`, data });
+        let hasAny = false;
+        if (hasVal(pd)) { data.presentDays = Math.min(31, Math.max(0, num(pd))); hasAny = true; }
+        if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * 8 * 100) / 100; hasAny = true; }
+        if (hasAny) updates.push({ id: `${ctx.month}_${emp.id}`, data });
       }
     }
     el.querySelector("#ru-preview").innerHTML = updates.length
@@ -289,7 +302,7 @@ export function renderLifecycle(el, ctx) {
     });
     el.querySelector("#lc-transfer").onclick = () => {
       const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
-      ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Transfer Worker</h3><button class="btn btn-sm" data-close>Close</button></div>
+      ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Transfer Worker</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
         <form id="tr-form" class="form-grid">
           <div class="field full"><label>Worker *</label><input id="tr-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="tr-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
           <div class="field"><label>To Site *</label><input name="toSite" class="input" required /></div>
@@ -310,7 +323,7 @@ export function renderLifecycle(el, ctx) {
     el.querySelector("#lc-fnf").onclick = () => {
       const workers = [...ctx.state.employees].sort((a, b) => a.fullName.localeCompare(b.fullName));
       const balances = advanceBalancesByEmployee(ctx.state.advances);
-      ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">New F&amp;F Settlement</h3><button class="btn btn-sm" data-close>Close</button></div>
+      ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">New F&amp;F Settlement</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
         <form id="fnf-form" class="form-grid">
           <div class="field full"><label>Worker *</label><input id="fnf-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="fnf-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
           <div class="field"><label>Exit Date</label><input name="dateOfExit" type="date" class="input" value="${todayIso()}" /></div>
@@ -356,7 +369,7 @@ export function renderPpeLog(el, ctx) {
   el.querySelectorAll("[data-ret]").forEach((b) => b.onclick = async () => { await ctx.saveDoc("ppe_issues", b.dataset.ret, { status: "RETURNED", returnDate: todayIso() }); ctx.toast("Marked returned!", "ok"); });
   el.querySelector("#ppe-add").onclick = () => {
     const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
-    ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Issue PPE / Uniform</h3><button class="btn btn-sm" data-close>Close</button></div>
+    ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Issue PPE / Uniform</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
       <form id="ppe-form" class="form-grid">
         <div class="field full"><label>Worker *</label><input id="ppe-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="ppe-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
         <div class="field"><label>Category</label><select name="category"><option>Helmet</option><option>Safety Shoes</option><option>Jacket</option><option>Gloves</option><option>Uniform</option><option>ID Badge</option><option>Tool</option><option>Other</option></select></div>
@@ -391,13 +404,13 @@ export function renderHiringBoard(el, ctx) {
     </div>`;
   el.querySelector("#hr-add-req").onclick = () => {
     const f = ctx.firms()[0];
-    ctx.openModal(`<h3 style="margin-top:0">Add Manpower Requisition</h3><form id="req-f" class="form-grid">
+    ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Manpower Requisition</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="req-f" class="form-grid">
       <div class="field"><label>Role / Trade *</label><input name="roleTrade" class="input" required /></div>
       <div class="field"><label>Site</label><input name="siteLocation" class="input" value="${esc(ctx.site === ALL_SITES ? "" : ctx.site)}" /></div>
       <div class="field"><label>Headcount Needed</label><input name="headcountNeeded" type="number" min="1" class="input" value="1" /></div>
       <div class="field"><label>Daily Rate Budget (₹)</label><input name="dailyRateBudget" type="number" class="input" value="600" /></div>
       <div class="field"><label>Urgency</label><select name="urgency"><option>NORMAL</option><option>URGENT</option></select></div>
-      <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Save</button></div></form>`);
+      <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
     document.querySelector("#req-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       await ctx.saveDoc("job_requisitions", `req_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, siteLocation: fd.get("siteLocation") || "", roleTrade: fd.get("roleTrade"), headcountNeeded: Math.max(1, num(fd.get("headcountNeeded"), 1)), headcountFilled: 0, dailyRateBudget: num(fd.get("dailyRateBudget")), urgency: fd.get("urgency"), targetDate: "", status: "OPEN", note: "" });
@@ -406,12 +419,12 @@ export function renderHiringBoard(el, ctx) {
   };
   el.querySelector("#hr-add-cand").onclick = () => {
     const f = ctx.firms()[0];
-    ctx.openModal(`<h3 style="margin-top:0">Add Candidate</h3><form id="cn-f" class="form-grid">
+    ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Candidate</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="cn-f" class="form-grid">
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" required /></div>
       <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" /></div>
       <div class="field"><label>Skill / Trade</label><input name="skillTrade" class="input" /></div>
       <div class="field"><label>Preferred Site</label><input name="preferredSite" class="input" /></div>
-      <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Save</button></div></form>`);
+      <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
     document.querySelector("#cn-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: fd.get("preferredSite") || "", expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });

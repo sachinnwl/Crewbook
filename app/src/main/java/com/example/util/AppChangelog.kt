@@ -10,6 +10,17 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.1",
+            versionCode = 19,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Central All-in-One Data Importer: Export ONE 5-tab Excel workbook (Employee Details, Daily & OT Rates, Mandays & OT, Advances, Bank Details) or individual tab templates in Pre-filled or Blank mode. Re-select Firm, Site & Month when uploading so wrong data can never overwrite another site, with blank cells strictly skipped.",
+                "Private On-Device OCR Auto-Scan: Attach or scan Aadhaar Card, PAN Card, and Bank Passbook photos locally (ML Kit on Android, Tesseract.js in browser) to auto-extract Name, DOB, Gender, Father/Spouse Name, Aadhaar, PAN, Bank Name, Account No, IFSC & Address inside an editable confirmation pop-up for both new and existing crew.",
+                "Duplicate Firms Auto-Cleanup: Automatically merges legacy Utility & Vedant firm records, remaps all linked employees/attendance/slips/advances, and deletes empty duplicate firm profiles across both mobile and desktop.",
+                "Desktop UI Polish: Fixed modal Close/Cancel buttons across Crew, Advances, Hiring, Lifecycle, PPE, RA Bills, Compliance & Safety windows, prevented search focus loss, added Escape & drag-safe backdrop closing, and aligned the live PC URL."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.0",
             versionCode = 18,
             date = "25 Dec 2026",

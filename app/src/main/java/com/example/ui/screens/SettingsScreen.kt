@@ -94,6 +94,7 @@ fun SettingsScreen(
     onOpenBonusGratuity: () -> Unit = {},
     onOpenSiteIncidents: () -> Unit = {},
     onOpenPcAccess: () -> Unit = {},
+    onOpenAllInOneImport: () -> Unit = {},
     unreturnedPpeCount: Int = 0,
     openHeadcountCount: Int = 0,
     pendingBankIssuesCount: Int = 0,
@@ -295,6 +296,15 @@ fun SettingsScreen(
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
                     )
+                    ManagerToolRow(
+                        icon = Icons.Rounded.TableChart,
+                        title = "All-in-One Data Importer",
+                        subtitle = "One 5-tab Excel template for Employees, Rates, Mandays, OT, Advances & Bank",
+                        badgeText = "NEW",
+                        testTag = "settings_all_in_one_importer_row",
+                        onClick = onOpenAllInOneImport
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
                     ManagerToolRow(
                         icon = Icons.Rounded.AccountBalance,
                         title = "Bank NEFT Payout",

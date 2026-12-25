@@ -117,7 +117,12 @@ export function renderRaBills(el, ctx) {
     </div>
   `;
 
-  el.querySelector("#ra-search").oninput = (e) => { raState.search = e.target.value; renderRaBills(el, ctx); };
+  el.querySelector("#ra-search").oninput = (e) => {
+    raState.search = e.target.value;
+    renderRaBills(el, ctx);
+    const s = el.querySelector("#ra-search");
+    if (s) { s.focus(); s.setSelectionRange(raState.search.length, raState.search.length); }
+  };
   el.querySelectorAll("[data-raf]").forEach((btn) => { btn.onclick = () => { raState.filter = btn.dataset.raf; renderRaBills(el, ctx); }; });
   el.querySelector("#ra-add").onclick = () => openRaBillModal(ctx, null, () => renderRaBills(el, ctx));
   el.querySelector("#ra-export").onclick = () => {
@@ -165,7 +170,7 @@ function openRaBillModal(ctx, existing, onDone) {
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px">
       <h3 style="margin:0">${existing ? "Edit" : "New"} Client RA Bill</h3>
-      <button class="btn btn-sm" id="m-close">Close</button>
+      <button type="button" class="btn btn-sm" id="m-close" data-close>Close</button>
     </div>
     <div class="row" style="margin-bottom:12px">
       <button class="btn btn-sm" id="ra-prefill">Auto-Fill from ${esc(monthLabel(ctx.month))} Salary Sheet</button>
@@ -279,7 +284,7 @@ function openRaPaymentModal(ctx, bill, onDone) {
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px">
       <h3 style="margin:0">Log Payment — ${esc(bill.billNumber)}</h3>
-      <button class="btn btn-sm" id="m-close">Close</button>
+      <button type="button" class="btn btn-sm" id="m-close" data-close>Close</button>
     </div>
     <p class="small muted">Net Receivable: <strong class="mono">${formatInr(bill.netReceivable)}</strong> • Pending: <strong class="mono">${formatInr(remaining)}</strong></p>
     <form id="rapay-form" class="form-grid">
@@ -739,7 +744,7 @@ function openComplianceModal(ctx, existing) {
   const firms = ctx.firms();
   const fid = existing?.firmId || (ctx.firmId !== ALL_FIRMS_ID ? ctx.firmId : firms[0].id);
   ctx.openModal(`
-    <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Add"} Compliance Record</h3><button class="btn btn-sm" id="m-close">Close</button></div>
+    <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Add"} Compliance Record</h3><button type="button" class="btn btn-sm" id="m-close" data-close>Close</button></div>
     <form id="comp-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" /></div>
@@ -829,7 +834,7 @@ function openIncidentModal(ctx, existing) {
   const firms = ctx.firms();
   const fid = existing?.firmId || (ctx.firmId !== ALL_FIRMS_ID ? ctx.firmId : firms[0].id);
   ctx.openModal(`
-    <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Log"} Safety Incident</h3><button class="btn btn-sm" id="m-close">Close</button></div>
+    <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Log"} Safety Incident</h3><button type="button" class="btn btn-sm" id="m-close" data-close>Close</button></div>
     <form id="inc-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" required /></div>
@@ -924,7 +929,12 @@ export function renderBonusGratuity(el, ctx) {
     </div>
   `;
 
-  el.querySelector("#bg-search").oninput = (e) => { bgState.search = e.target.value; renderBonusGratuity(el, ctx); };
+  el.querySelector("#bg-search").oninput = (e) => {
+    bgState.search = e.target.value;
+    renderBonusGratuity(el, ctx);
+    const s = el.querySelector("#bg-search");
+    if (s) { s.focus(); s.setSelectionRange(bgState.search.length, bgState.search.length); }
+  };
   el.querySelector("#bg-pct").onchange = (e) => { bgState.bonusPct = Math.max(8.33, Math.min(20, num(e.target.value, 8.33))); renderBonusGratuity(el, ctx); };
   el.querySelector("#bg-fte").onchange = (e) => { bgState.fte1Yr = e.target.checked; renderBonusGratuity(el, ctx); };
   el.querySelector("#bg-export").onclick = () => {

@@ -29,11 +29,13 @@ import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
 import com.example.data.model.UiState
+import com.example.util.AllInOneCommitSummary
 import com.example.util.AttendanceImportEngine
 import com.example.util.AttendanceUploadMode
 import com.example.util.BankExportFormat
 import com.example.util.BankPayoutRow
 import com.example.util.BankTransferEngine
+import com.example.util.ImportPreviewRow
 import com.example.util.ParsedAttendanceRow
 import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
@@ -146,6 +148,14 @@ class CrewBookViewModel(
     init {
         viewModelScope.launch {
             repository.ensureDefaultFirmsSeeded(currentUserId)
+            val cleaned = repository.cleanupLegacyDuplicateFirms(currentUserId)
+            cleaned.onSuccess { count ->
+                if (count > 0) {
+                    _events.emit(
+                        CrewBookEvent.ShowMessage("Cleaned up duplicate firms ($count records merged)")
+                    )
+                }
+            }
         }
     }
 
@@ -1305,6 +1315,58 @@ class CrewBookViewModel(
                 },
                 onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "${mode.shortLabel} import failed")) }
             )
+        }
+    }
+
+    fun applyOcrFieldsToEmployee(
+        employeeId: String,
+        fields: Map<String, String>,
+        onDone: () -> Unit = {}
+    ) {
+        if (fields.isEmpty()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.updateEmployeeFields(currentUserId, employeeId, fields)
+            _isSaving.value = false
+            res.fold(
+                onSuccess = {
+                    _events.emit(
+                        CrewBookEvent.ShowMessage("Updated ${fields.size} scanned field${if (fields.size == 1) "" else "s"} from OCR")
+                    )
+                    onDone()
+                },
+                onFailure = {
+                    _events.emit(CrewBookEvent.ShowError(it.message ?: "Could not save scanned details"))
+                }
+            )
+        }
+    }
+
+    fun applyAllInOneImport(
+        targetFirm: BusinessProfile,
+        targetSite: String,
+        targetMonthYear: String,
+        rows: List<ImportPreviewRow>,
+        onResult: (Result<AllInOneCommitSummary>) -> Unit
+    ) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val res = repository.applyAllInOneImport(
+                userId = currentUserId,
+                targetFirm = targetFirm,
+                targetSite = targetSite,
+                targetMonthYear = targetMonthYear,
+                rows = rows
+            )
+            _isSaving.value = false
+            res.onSuccess { summary ->
+                val total = summary.createdEmployees + summary.updatedEmployees +
+                    summary.updatedAttendance + summary.addedAdvances
+                _events.emit(CrewBookEvent.ShowMessage("All-in-One Import synced $total record(s)"))
+            }.onFailure { err ->
+                _events.emit(CrewBookEvent.ShowError(err.message ?: "All-in-One Import failed"))
+            }
+            onResult(res)
         }
     }
 

@@ -30,6 +30,7 @@ import androidx.compose.material.icons.rounded.AddAPhoto
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
@@ -75,6 +76,9 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmployeeAvatar
+import com.example.ui.components.KycOcrReviewDialog
+import com.example.util.KycOcrEngine
+import com.example.util.KycOcrResult
 import com.example.util.ParsedEcrEntry
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
@@ -188,9 +192,25 @@ fun EmployeeFormScreen(
     var pendingDocUploads by remember(existingEmployee?.id) { mutableStateOf<Map<EmployeeDocType, String>>(emptyMap()) }
     var deletedDocTypes by remember(existingEmployee?.id) { mutableStateOf<Set<EmployeeDocType>>(emptySet()) }
     var activeDocSlot by remember { mutableStateOf<EmployeeDocType?>(null) }
+    var scanningDocType by remember { mutableStateOf<EmployeeDocType?>(null) }
+    var pendingOcrResult by remember { mutableStateOf<KycOcrResult?>(null) }
 
     val existingDocsMap = remember(existingDocs) {
         existingDocs.associateBy { it.docTypeEnum }
+    }
+
+    fun startLocalOcr(docType: EmployeeDocType, base64: String) {
+        if (scanningDocType != null || base64.isBlank()) return
+        scanningDocType = docType
+        scope.launch {
+            val res = KycOcrEngine.scanBase64(docType, base64)
+            scanningDocType = null
+            res.onSuccess { ocr ->
+                pendingOcrResult = ocr
+            }.onFailure { err ->
+                validationError = err.message ?: "Could not scan ${docType.label}"
+            }
+        }
     }
 
     // Zero-permission Android Photo Picker (Play Policy compliant)
@@ -219,6 +239,7 @@ fun EmployeeFormScreen(
                 res.onSuccess { encoded ->
                     pendingDocUploads = pendingDocUploads + (slot to encoded)
                     deletedDocTypes = deletedDocTypes - slot
+                    startLocalOcr(slot, encoded)
                 }.onFailure { err ->
                     validationError = err.message ?: "Could not attach ${slot.label}"
                 }
@@ -836,6 +857,22 @@ fun EmployeeFormScreen(
                                 }
                                 if (activeBase64 != null) {
                                     IconButton(
+                                        onClick = { startLocalOcr(docType, activeBase64) },
+                                        enabled = scanningDocType == null,
+                                        modifier = Modifier.testTag("form_scan_ocr_${docType.name.lowercase()}")
+                                    ) {
+                                        if (scanningDocType == docType) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        } else {
+                                            Icon(
+                                                Icons.Rounded.DocumentScanner,
+                                                contentDescription = "Scan ${docType.label} OCR",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                    IconButton(
                                         onClick = {
                                             pendingDocUploads = pendingDocUploads - docType
                                             if (existingDocsMap.containsKey(docType)) {
@@ -970,6 +1007,38 @@ fun EmployeeFormScreen(
                 }
             }
         }
+    }
+
+    pendingOcrResult?.let { ocr ->
+        KycOcrReviewDialog(
+            result = ocr,
+            currentValues = mapOf(
+                "fullName" to fullName,
+                "fatherOrSpouseName" to fatherOrSpouseName,
+                "dateOfBirth" to dateOfBirth,
+                "gender" to gender,
+                "aadhaarNumber" to aadhaarNumber,
+                "panNumber" to panNumber,
+                "bankName" to bankName,
+                "bankAccountNumber" to bankAccountNumber,
+                "ifscCode" to ifscCode,
+                "address" to address
+            ),
+            onDismiss = { pendingOcrResult = null },
+            onApply = { checked ->
+                checked["fullName"]?.let { fullName = it }
+                checked["fatherOrSpouseName"]?.let { fatherOrSpouseName = it }
+                checked["dateOfBirth"]?.let { dateOfBirth = it }
+                checked["gender"]?.let { gender = it }
+                checked["aadhaarNumber"]?.let { aadhaarNumber = it.filter { c -> c.isDigit() }.take(12) }
+                checked["panNumber"]?.let { panNumber = it.uppercase().take(10) }
+                checked["bankName"]?.let { bankName = it }
+                checked["bankAccountNumber"]?.let { bankAccountNumber = it }
+                checked["ifscCode"]?.let { ifscCode = it.uppercase().take(11) }
+                checked["address"]?.let { address = it }
+                pendingOcrResult = null
+            }
+        )
     }
 
     if (showDeleteDialog && onDelete != null) {

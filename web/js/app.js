@@ -5,7 +5,7 @@ import {
   createOrRequestPcSession, approvePcSessionByCode, revokePcSession
 } from "./firebase-sync.js";
 import {
-  DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG,
+  DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG, LEGACY_FIRM_MAP, normalizeFirmId,
   currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts
 } from "./engines.js";
 import {
@@ -21,6 +21,7 @@ import {
   renderClraRegisters, renderComplianceVault, renderIncidents,
   renderBonusGratuity, renderSettings
 } from "./modules-admin.js";
+import { renderAllInOneImporter } from "./importer.js";
 
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
 let user = null;
@@ -41,10 +42,28 @@ const applyTheme = (mode) => {
   if (btn) btn.textContent = `Theme: ${mode[0].toUpperCase() + mode.slice(1)}`;
 };
 
+const richnessScore = (p) =>
+  ["companyName", "shortCode", "ownerName", "phone", "email", "address", "gstNumber", "panNumber", "sitesCsv", "defaultSlipFooter"]
+    .filter((k) => String(p?.[k] || "").trim().length > 0).length;
+
 const getFirms = () => {
   const byId = new Map(DEFAULT_FIRMS.map((f) => [f.id, { ...f }]));
-  for (const p of state.profile) {
-    byId.set(p.id, { ...(byId.get(p.id) || {}), ...p });
+  const nameToCanonical = new Map(DEFAULT_FIRMS.map((f) => [f.companyName.trim().toLowerCase(), f.id]));
+  for (const raw of state.profile) {
+    const cid = normalizeFirmId(raw.id, raw.companyName);
+    const normName = String(raw.companyName || "").trim().toLowerCase();
+    const key = byId.has(cid) ? cid : (nameToCanonical.get(normName) || cid);
+    const prev = byId.get(key) || {};
+    const merged = { ...prev };
+    for (const [k, v] of Object.entries(raw)) {
+      if (k === "id") continue;
+      if (v !== undefined && v !== null && String(v).trim() !== "") merged[k] = v;
+      else if (merged[k] === undefined) merged[k] = v;
+    }
+    // Prefer canonical ID always
+    merged.id = key;
+    if (normName && !nameToCanonical.has(normName)) nameToCanonical.set(normName, key);
+    if (richnessScore(raw) > 0 || !byId.has(key)) byId.set(key, merged);
   }
   return [...byId.values()];
 };
@@ -72,14 +91,40 @@ const toast = (msg, kind = "") => {
   setTimeout(() => div.remove(), 3400);
 };
 
+let modalDownOnBackdrop = false;
+const closeModal = () => {
+  const root = document.querySelector("#modal-root");
+  if (!root || root.classList.contains("hidden")) return;
+  root.classList.add("hidden");
+  document.querySelector("#modal-panel").innerHTML = "";
+  scheduleRefresh();
+};
 const openModal = (html) => {
   const root = document.querySelector("#modal-root");
   const panel = document.querySelector("#modal-panel");
   panel.innerHTML = html;
+  // Guarantee every Close/Cancel trigger works and never accidentally submits a parent form
+  panel.querySelectorAll("[data-close], #m-close, #aw-close, #cl-close").forEach((btn) => {
+    if (btn.tagName === "BUTTON" && !btn.getAttribute("type")) btn.setAttribute("type", "button");
+    btn.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeModal();
+    });
+  });
   root.classList.remove("hidden");
-  root.onclick = (e) => { if (e.target === root) closeModal(); };
+  root.onmousedown = (e) => { modalDownOnBackdrop = e.target === root; };
+  root.onclick = (e) => { if (modalDownOnBackdrop && e.target === root) closeModal(); };
 };
-const closeModal = () => document.querySelector("#modal-root").classList.add("hidden");
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (document.querySelector("#ocr-overlay")) return;
+  const root = document.querySelector("#modal-root");
+  if (root && !root.classList.contains("hidden")) {
+    e.preventDefault();
+    closeModal();
+  }
+});
 
 const printHtml = (html) => {
   const root = document.querySelector("#print-root");
@@ -145,10 +190,22 @@ const openChangelogModal = () => {
   document.querySelector("#cl-close").onclick = closeModal;
 };
 
+const normalizePayloadFirm = (col, data) => {
+  if (!data || typeof data !== "object") return data;
+  const out = { ...data };
+  if (col !== "profile" && out.firmId) out.firmId = normalizeFirmId(out.firmId, out.firmName);
+  if (col === "worker_transfers") {
+    if (out.fromFirmId) out.fromFirmId = normalizeFirmId(out.fromFirmId);
+    if (out.toFirmId) out.toFirmId = normalizeFirmId(out.toFirmId);
+  }
+  return out;
+};
+
 const saveDoc = async (col, id, data) => {
   if (!user) throw new Error("Not signed in");
-  const isExisting = state[col].some((d) => d.id === id);
-  return upsertDoc(user.uid, col, id, data, isExisting);
+  const targetId = col === "profile" ? normalizeFirmId(id, data?.companyName) : id;
+  const isExisting = state[col].some((d) => d.id === targetId);
+  return upsertDoc(user.uid, col, targetId, normalizePayloadFirm(col, data), isExisting);
 };
 const deleteDoc = async (col, id) => {
   if (!user) throw new Error("Not signed in");
@@ -157,8 +214,87 @@ const deleteDoc = async (col, id) => {
 const batchSave = async (col, items) => {
   if (!user) throw new Error("Not signed in");
   const existingSet = new Set(state[col].map((d) => d.id));
-  return batchUpsertDocs(user.uid, col, items, existingSet);
+  const normalized = items.map((it) => ({
+    id: col === "profile" ? normalizeFirmId(it.id, it.data?.companyName) : it.id,
+    data: normalizePayloadFirm(col, it.data)
+  }));
+  return batchUpsertDocs(user.uid, col, normalized, existingSet);
 };
+
+// One-time-per-session automatic migration to merge legacy firm IDs & remove duplicate docs
+let migrationRan = false;
+const FIRM_SCOPED_COLS = [
+  "employees", "attendance_entries", "salary_slips", "advances", "site_expenses",
+  "ppe_issues", "job_requisitions", "candidates", "monthly_billing", "client_ra_bills",
+  "compliance_records", "site_incidents", "exit_settlements"
+];
+async function runLegacyFirmMigration() {
+  if (migrationRan || !user) return;
+  migrationRan = true;
+  let cleanedProfiles = 0;
+  let remappedDocs = 0;
+  try {
+    // 1. Merge & delete legacy profile docs (utility_engineering -> utility_eng, vedant_engineering -> vedant_eng)
+    for (const [legacyId, canonicalId] of Object.entries(LEGACY_FIRM_MAP)) {
+      const legacyDoc = state.profile.find((p) => p.id === legacyId);
+      if (!legacyDoc) continue;
+      const canonDoc = state.profile.find((p) => p.id === canonicalId) || DEFAULT_FIRMS.find((f) => f.id === canonicalId) || {};
+      const merged = {};
+      for (const k of ["companyName", "shortCode", "ownerName", "phone", "email", "address", "gstNumber", "panNumber", "sitesCsv", "defaultSlipFooter"]) {
+        const cv = String(canonDoc[k] || "").trim();
+        const lv = String(legacyDoc[k] || "").trim();
+        merged[k] = cv || lv;
+      }
+      await upsertDoc(user.uid, "profile", canonicalId, merged, state.profile.some((p) => p.id === canonicalId));
+      await removeDoc(user.uid, "profile", legacyId);
+      cleanedProfiles++;
+    }
+    // 2. Remap any documents across firm-scoped collections pointing to legacy firm IDs
+    for (const col of FIRM_SCOPED_COLS) {
+      const toFix = state[col].filter((d) => LEGACY_FIRM_MAP[d.firmId]);
+      if (toFix.length) {
+        const existingSet = new Set(state[col].map((d) => d.id));
+        await batchUpsertDocs(user.uid, col, toFix.map((d) => ({
+          id: d.id,
+          data: { firmId: LEGACY_FIRM_MAP[d.firmId] }
+        })), existingSet);
+        remappedDocs += toFix.length;
+      }
+    }
+    // 3. Remap deduction_configs (id = {firmId}_{sheetType})
+    const legacyCfgs = state.deduction_configs.filter((c) => LEGACY_FIRM_MAP[c.firmId] || Object.keys(LEGACY_FIRM_MAP).some((lid) => c.id.startsWith(`${lid}_`)));
+    for (const c of legacyCfgs) {
+      const newFid = LEGACY_FIRM_MAP[c.firmId] || normalizeFirmId(c.firmId);
+      const newId = `${newFid}_${c.sheetType || "ACTUAL"}`;
+      if (!state.deduction_configs.some((x) => x.id === newId)) {
+        const { id: _old, userId: _u, createdAt: _ca, updatedAt: _ua, ...rest } = c;
+        await upsertDoc(user.uid, "deduction_configs", newId, { ...rest, firmId: newFid }, false);
+      }
+      if (c.id !== newId) {
+        await removeDoc(user.uid, "deduction_configs", c.id);
+        remappedDocs++;
+      }
+    }
+    // 4. Remap worker_transfers fromFirmId / toFirmId
+    const legacyTransfers = state.worker_transfers.filter((t) => LEGACY_FIRM_MAP[t.fromFirmId] || LEGACY_FIRM_MAP[t.toFirmId]);
+    if (legacyTransfers.length) {
+      const existingSet = new Set(state.worker_transfers.map((d) => d.id));
+      await batchUpsertDocs(user.uid, "worker_transfers", legacyTransfers.map((t) => ({
+        id: t.id,
+        data: {
+          fromFirmId: LEGACY_FIRM_MAP[t.fromFirmId] || t.fromFirmId,
+          toFirmId: LEGACY_FIRM_MAP[t.toFirmId] || t.toFirmId
+        }
+      })), existingSet);
+      remappedDocs += legacyTransfers.length;
+    }
+    if (cleanedProfiles > 0 || remappedDocs > 0) {
+      toast(`Cleaned ${cleanedProfiles} duplicate firm(s) & remapped ${remappedDocs} record(s)`, "ok");
+    }
+  } catch (err) {
+    console.error("Legacy firm migration warning:", err);
+  }
+}
 
 const ctx = {
   state,
@@ -202,6 +338,7 @@ const ROUTE_META = {
   bank: { title: "Bank NEFT Payout", render: (el) => renderBankPayout(el, ctx) },
   rates: { title: "Daily & OT Rate Sync", render: (el) => renderRatesAndUploads(el, ctx, "rates") },
   uploads: { title: "Mandays & OT Upload", render: (el) => renderRatesAndUploads(el, ctx, "uploads") },
+  importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
   ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
   profit: { title: "Site Expenses & Profit", render: (el) => renderSiteProfit(el, ctx) },
   rules: { title: "Statutory Rules (2026)", render: (el) => renderDeductionRules(el, ctx) },
@@ -252,6 +389,7 @@ function renderSidebar() {
       items: [
         ["advances", "Advances & Bulk Pay", "", ""],
         ["bank", "Bank NEFT Payout", "", ""],
+        ["importer", "All-in-One Importer", "NEW", ""],
         ["rates", "Rate Sync (Excel)", "", ""],
         ["uploads", "Mandays & OT Upload", "", ""]
       ]
@@ -401,6 +539,7 @@ const clearInMemoryState = () => {
 const stopDataSync = () => {
   if (unsubAll) { unsubAll(); unsubAll = null; }
   dataSyncActive = false;
+  migrationRan = false;
   clearInMemoryState();
 };
 
@@ -422,7 +561,10 @@ const startDataSync = () => {
     (colName, docs) => {
       state[colName] = docs;
       loadedCols.add(colName);
-      if (loadedCols.size >= COLLECTIONS.length) syncStatus = "online";
+      if (loadedCols.size >= COLLECTIONS.length) {
+        syncStatus = "online";
+        runLegacyFirmMigration();
+      }
       updateSyncPill();
       scheduleRefresh();
     },

@@ -109,6 +109,7 @@ import com.example.data.model.PcSession
 import com.example.data.model.PcSessionStatus
 import com.example.data.model.RaBillStatus
 import com.example.data.model.SettlementStatus
+import com.example.ui.screens.AllInOneImportScreen
 import com.example.ui.screens.BonusGratuityScreen
 import com.example.ui.screens.ClraRegistersScreen
 import com.example.ui.screens.ComplianceVaultScreen
@@ -172,6 +173,7 @@ private object Routes {
     const val HR_LETTERS = "hr_letters?employeeId={employeeId}"
     const val BONUS_GRATUITY = "bonus_gratuity"
     const val PC_ACCESS = "pc_access"
+    const val ALL_IN_ONE_IMPORT = "all_in_one_import"
 
     fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
     fun hrLetters(employeeId: String = "") =
@@ -783,6 +785,7 @@ fun CrewBookApp(
                             onOpenRateSheets = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
                             },
+                            onOpenAllInOneImport = { navController.navigate(Routes.ALL_IN_ONE_IMPORT) },
                             onGenerateSlipForEmployee = { empId -> navController.navigate(Routes.slipGenerator(empId)) },
                             isSaving = isSaving,
                             onMoveEmployeesToSite = viewModel::assignSiteToEmployees
@@ -937,6 +940,7 @@ fun CrewBookApp(
                             onOpenBonusGratuity = { navController.navigate(Routes.BONUS_GRATUITY) },
                             onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
                             onOpenPcAccess = { navController.navigate(Routes.PC_ACCESS) },
+                            onOpenAllInOneImport = { navController.navigate(Routes.ALL_IN_ONE_IMPORT) },
                             unreturnedPpeCount = unreturnedPpeCount,
                             openHeadcountCount = openHeadcountCount,
                             pendingBankIssuesCount = pendingBankIssuesCount,
@@ -1083,6 +1087,7 @@ fun CrewBookApp(
                             onOpenHrLetters = { navController.navigate(Routes.hrLetters(empId)) },
                             onSaveDoc = { docType, b64 -> viewModel.saveEmployeeDoc(empId, docType, b64) },
                             onDeleteDoc = { docType -> viewModel.deleteEmployeeDoc(empId, docType) },
+                            onApplyOcrFields = { fields -> viewModel.applyOcrFieldsToEmployee(empId, fields) },
                             onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
                             onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) }
                         )
@@ -1637,6 +1642,27 @@ fun CrewBookApp(
                                 onCopyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                             )
                         }
+                    }
+
+                    composable(Routes.ALL_IN_ONE_IMPORT) {
+                        AllInOneImportScreen(
+                            firms = firms,
+                            employees = employeesList,
+                            attendanceRecords = attendanceRecords,
+                            initialFirmId = defaultFirmIdForCreate,
+                            initialSite = selectedSite,
+                            isSaving = isSaving,
+                            onBack = { navController.popBackStack() },
+                            onCommitRows = { targetFirm, targetSite, targetMonth, rows, onResult ->
+                                viewModel.applyAllInOneImport(
+                                    targetFirm = targetFirm,
+                                    targetSite = targetSite,
+                                    targetMonthYear = targetMonth,
+                                    rows = rows,
+                                    onResult = onResult
+                                )
+                            }
+                        )
                     }
                 }
             }
