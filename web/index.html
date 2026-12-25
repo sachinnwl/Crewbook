@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CrewBook Desktop — Live Synced Manpower &amp; Payroll</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+</head>
+<body>
+  <div id="auth-view" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark">CB</div>
+      <h1>CrewBook Desktop</h1>
+      <p class="muted">Live two-way cloud sync with your CrewBook Android app across Utility Engineering &amp; Vedant Engineering.</p>
+      <button id="btn-google-signin" class="btn btn-primary btn-lg">
+        <span>Sign in with Google</span>
+      </button>
+      <p id="auth-error" class="auth-error hidden"></p>
+      <div class="auth-note">
+        <strong>First time opening on desktop?</strong>
+        Make sure this website domain is added under <em>Firebase Console → Authentication → Settings → Authorized domains</em>.
+      </div>
+    </div>
+  </div>
+
+  <div id="app-shell" class="app-shell hidden">
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark sm">CB</div>
+        <div>
+          <div class="brand-title">CrewBook</div>
+          <div class="brand-sub">v2.9 Desktop Sync</div>
+        </div>
+      </div>
+      <nav id="sidebar-nav" class="sidebar-nav" aria-label="Primary"></nav>
+      <div class="sidebar-footer">
+        <div id="sync-indicator" class="sync-pill"><span class="dot"></span><span>Connecting…</span></div>
+        <button id="btn-theme-cycle" class="btn btn-ghost btn-sm" title="Switch Theme">Theme: System</button>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="btn-mobile-menu" class="icon-btn mobile-only" aria-label="Menu">☰</button>
+          <h2 id="page-title" class="page-title">Home</h2>
+        </div>
+        <div class="topbar-controls">
+          <select id="global-firm" class="select-compact" aria-label="Firm"></select>
+          <select id="global-site" class="select-compact" aria-label="Site"></select>
+          <input id="global-month" type="month" class="select-compact mono" aria-label="Month" />
+          <button id="btn-version-badge" class="badge-btn mono" title="Version &amp; What's New">v2.9</button>
+        </div>
+      </header>
+
+      <main id="page-content" class="page-content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-panel" class="modal-panel"></div>
+  </div>
+
+  <div id="toast-root" class="toast-stack" aria-live="polite"></div>
+  <div id="print-root" class="print-only"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

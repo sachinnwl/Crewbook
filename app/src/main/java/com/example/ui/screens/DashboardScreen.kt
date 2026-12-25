@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -138,11 +141,18 @@ fun DashboardScreen(
     val criticalCount = remember(anomalies) { anomalies.count { it.severity == AnomalySeverity.CRITICAL } }
     val warningCount = remember(anomalies) { anomalies.count { it.severity == AnomalySeverity.WARNING } }
 
-    LazyColumn(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentAlignment = Alignment.TopCenter
     ) {
+        val isWide = maxWidth >= 760.dp
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = if (isWide) 1120.dp else 640.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // 1. Firm Switcher
         item {
             FirmSwitcherBar(
@@ -178,23 +188,47 @@ fun DashboardScreen(
             }
         }
 
-        // 4. Smart Action Inbox
-        item {
-            ActionInboxSection(
-                anomalies = anomalies,
-                expanded = inboxExpanded,
-                onToggleExpanded = { inboxExpanded = !inboxExpanded },
-                onActionClick = onAnomalyClick
-            )
-        }
-
-        // 5. Contract Sites Hub -> opens Site Command Center
-        if (siteHubRows.isNotEmpty()) {
+        // 4 & 5. Smart Action Inbox + Contract Sites Hub (side-by-side on wide screens)
+        if (isWide && siteHubRows.isNotEmpty()) {
             item {
-                ContractSitesHub(
-                    sites = siteHubRows,
-                    onOpenSiteCommand = onOpenSiteCommand
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        ActionInboxSection(
+                            anomalies = anomalies,
+                            expanded = inboxExpanded,
+                            onToggleExpanded = { inboxExpanded = !inboxExpanded },
+                            onActionClick = onAnomalyClick
+                        )
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        ContractSitesHub(
+                            sites = siteHubRows,
+                            onOpenSiteCommand = onOpenSiteCommand
+                        )
+                    }
+                }
+            }
+        } else {
+            item {
+                ActionInboxSection(
+                    anomalies = anomalies,
+                    expanded = inboxExpanded,
+                    onToggleExpanded = { inboxExpanded = !inboxExpanded },
+                    onActionClick = onAnomalyClick
                 )
+            }
+
+            if (siteHubRows.isNotEmpty()) {
+                item {
+                    ContractSitesHub(
+                        sites = siteHubRows,
+                        onOpenSiteCommand = onOpenSiteCommand
+                    )
+                }
             }
         }
 
@@ -459,5 +493,6 @@ fun DashboardScreen(
                 }
             }
         }
+    }
     }
 }

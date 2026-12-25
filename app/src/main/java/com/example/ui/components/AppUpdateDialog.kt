@@ -490,7 +490,7 @@ fun AppUpdateSettingsCard(
     var autoCheck by remember(config.autoCheckOnLaunch) { mutableStateOf(config.autoCheckOnLaunch) }
     var showTokenField by remember { mutableStateOf(config.githubToken.isNotBlank()) }
     var tokenVisible by remember { mutableStateOf(false) }
-    var showChangelog by remember { mutableStateOf(true) }
+    var showChangelog by remember { mutableStateOf(false) }
 
     val isBusy = state is UpdateState.Checking || state is UpdateState.Downloading
     val isRepoValid = AppUpdater.normalizeGitHubRepo(repoInput) != null
@@ -796,18 +796,43 @@ fun AppUpdateSettingsCard(
             }
 
             AnimatedVisibility(visible = showChangelog) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    AppChangelog.history.forEachIndexed { idx, entry ->
-                        ReleaseBlock(
-                            versionName = entry.versionName,
-                            versionCode = entry.versionCode,
-                            date = entry.date,
-                            badge = if (entry.versionCode == AppUpdater.currentVersionCode) "Installed" else null,
-                            changes = entry.changes
-                        )
-                        if (idx < AppChangelog.history.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(rememberScrollState())
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("changelog_scroll_box"),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            AppChangelog.history.forEachIndexed { idx, entry ->
+                                ReleaseBlock(
+                                    versionName = entry.versionName,
+                                    versionCode = entry.versionCode,
+                                    date = entry.date,
+                                    badge = if (entry.versionCode == AppUpdater.currentVersionCode) "Installed" else null,
+                                    changes = entry.changes
+                                )
+                                if (idx < AppChangelog.history.lastIndex) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                                }
+                            }
                         }
+                        Text(
+                            text = "Scroll inside to view all ${AppChangelog.history.size} releases",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
                 }
             }

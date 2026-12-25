@@ -1,13 +1,12 @@
 {
-  "versionCode": 16,
-  "versionName": "2.8",
+  "versionCode": 17,
+  "versionName": "2.9",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.8 (Build 16): Attach Aadhaar/PAN/Passbook docs during registration, instant search across every worker picker & multi-worker screen, tap any alert to see exact affected workers with one-tap profile jumps, and a No Rate audit filter chip in Salary Sheets.",
+  "releaseNotes": "CrewBook v2.9 (Build 17): Full Desktop Web Companion (web/) synced two-way with mobile via Google Sign-In & Firestore, wide-screen Android layout polish for tablets/desktops, and a collapsed-by-default compact scrollable What's New changelog in Settings.",
   "changes": [
-    "Registration Document Uploads: Attach Aadhaar Card, PAN Card, and Bank Passbook photos right inside new employee registration or edit using the zero-permission Photo Picker; files save automatically to the worker's Document Vault.",
-    "Instant Search in Every Worker Picker: Added live search (by Name, Emp Code, Site, Designation, Mobile, Firm, UAN, or ESIC IP) to Log Advance, Bulk Advance, Salary Slip Generator, PPE Log, Worker Transfers, F&F Settlements, HR Letters, Bonus & Gratuity, and Salary Sheets.",
-    "Tap Alerts to See Exact Workers: Tapping any Home Action Inbox or Site Command Center warning (missing daily rates, missing mandays, blocked NEFT/IFSC, OT spikes, high advances, duplicate IDs, unpaid slips, unreturned PPE, pending EPFO/ESIC exits, open F&F) now lists exactly which workers are affected with one-tap jump to each profile.",
-    "Missing Rate Sheet Audit Filter: Added a No Rate (X) filter chip directly inside Salary Sheets so you can pinpoint unpriced workers in one tap without scrolling through 50+ rows."
+    "CrewBook Desktop Web Companion: Full browser mirror of every mobile module inside web/ with live two-way Google Sign-In and Firestore sync across laptops and phones.",
+    "Wide-Screen Android Layout: Side-by-side Action Inbox and Contract Sites Hub on tablets/desktops plus comfortable centered max-width layouts for Settings and Site Command Center.",
+    "Compact Scrollable Changelog: What's New in Settings now starts collapsed by default and opens inside a short 220dp scrollable window so lower settings remain immediately reachable."
   ],
   "publishedAt": "2026-12-24"
 }

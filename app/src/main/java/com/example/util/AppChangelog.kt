@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "2.9",
+            versionCode = 17,
+            date = "24 Dec 2026",
+            changes = listOf(
+                "CrewBook Desktop Web Companion: Full browser mirror of every mobile module inside web/ with live two-way Google Sign-In and Firestore sync across laptops and phones.",
+                "Wide-Screen Android Layout: Side-by-side Action Inbox and Contract Sites Hub on tablets/desktops plus comfortable centered max-width layouts for Settings and Site Command Center.",
+                "Compact Scrollable Changelog: What's New in Settings now starts collapsed by default and opens inside a short 220dp scrollable window so lower settings remain immediately reachable."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.8",
             versionCode = 16,
             date = "24 Dec 2026",
