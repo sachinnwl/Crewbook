@@ -102,14 +102,28 @@ object DefaultSites {
         DefaultFirms.VEDANT_ID to emptyList()
     )
 
+    fun canonicalSiteName(raw: String): String {
+        val collapsed = raw.trim().replace(Regex("\\s+"), " ")
+        if (collapsed.isEmpty()) return ""
+        return collapsed.split(" ").joinToString(" ") { word ->
+            if (word.length <= 2 && word.all { it.isLetter() } && word.uppercase(Locale.US) in setOf("II", "IV", "VI", "HQ", "IT", "PC", "AC")) {
+                word.uppercase(Locale.US)
+            } else {
+                word.lowercase(Locale.US).replaceFirstChar { ch ->
+                    if (ch.isLowerCase()) ch.titlecase(Locale.US) else ch.toString()
+                }
+            }
+        }
+    }
+
     fun parseCsv(csv: String): List<String> =
         csv.split(",")
-            .map { it.trim() }
+            .map { canonicalSiteName(it) }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase(Locale.US) }
 
     fun toCsv(sites: List<String>): String =
-        sites.map { it.trim() }
+        sites.map { canonicalSiteName(it) }
             .filter { it.isNotEmpty() }
             .distinctBy { it.lowercase(Locale.US) }
             .joinToString(",")
@@ -118,16 +132,16 @@ object DefaultSites {
     fun sitesForFirm(firm: BusinessProfile?, employees: List<Employee>): List<String> {
         val firmId = firm?.id.orEmpty()
         val combined = mutableListOf<String>()
-        combined.addAll(defaultsByFirm[firmId].orEmpty())
+        combined.addAll(defaultsByFirm[firmId].orEmpty().map { canonicalSiteName(it) })
         if (firm != null) {
             combined.addAll(parseCsv(firm.sitesCsv))
         }
         employees
             .filter { firmId.isBlank() || firmId == DefaultFirms.ALL_FIRMS_ID || it.firmId == firmId }
-            .map { it.siteLocation.trim() }
+            .map { canonicalSiteName(it.siteLocation) }
             .filter { it.isNotEmpty() }
             .forEach { combined.add(it) }
-        return combined.distinctBy { it.lowercase(Locale.US) }
+        return combined.filter { it.isNotEmpty() }.distinctBy { it.lowercase(Locale.US) }.sortedBy { it.lowercase(Locale.US) }
     }
 }
 
@@ -768,9 +782,89 @@ object PayrollFormatters {
         val cleanPrefix = prefix.trim().uppercase(Locale.US).ifEmpty { "CB" }
         val maxNum = existing
             .filter { it.empCode.startsWith(cleanPrefix, ignoreCase = true) }
-            .mapNotNull { emp -> emp.empCode.filter { it.isDigit() }.toIntOrNull() }
+            .mapNotNull { emp -> Regex("(\\d+)$").find(emp.empCode.trim())?.groupValues?.get(1)?.toIntOrNull() }
             .maxOrNull() ?: 0
         return "%s-%03d".format(Locale.US, cleanPrefix, maxNum + 1)
+    }
+
+    /**
+     * Auto-detects a firm's dominant employee code pattern (prefix, separator, zero-padding)
+     * across ALL workers (active + inactive) and returns the next unused incremental code.
+     * Examples: UES-045 -> UES-046, EMP42 -> EMP43, 105 -> 106, fallback -> <shortCode>-001.
+     */
+    fun generateNextEmpCodeForFirm(
+        allEmployees: List<Employee>,
+        firmId: String,
+        firmShortCode: String = "",
+        firmName: String = ""
+    ): String {
+        val cleanFirmId = firmId.trim()
+        val firmEmps = allEmployees.filter { emp ->
+            if (cleanFirmId.isNotBlank() && cleanFirmId != DefaultFirms.ALL_FIRMS_ID) {
+                emp.firmId == cleanFirmId ||
+                    (emp.firmId.isBlank() && firmName.isNotBlank() && emp.firmName.equals(firmName, ignoreCase = true))
+            } else true
+        }
+        val usedCodes = firmEmps.map { it.empCode.trim().uppercase(Locale.US) }.filter { it.isNotEmpty() }.toSet()
+        val codeRegex = Regex("^(.*?)(\\d+)$")
+
+        data class PatternKey(val prefix: String, val padWidth: Int)
+        data class ParsedCode(val key: PatternKey, val number: Int)
+
+        val parsed = firmEmps.mapNotNull { emp ->
+            val raw = emp.empCode.trim()
+            val match = codeRegex.matchEntire(raw) ?: return@mapNotNull null
+            val prefix = match.groupValues[1]
+            val digits = match.groupValues[2]
+            val number = digits.toIntOrNull() ?: return@mapNotNull null
+            val padWidth = if (digits.length > 1 && digits.startsWith("0")) digits.length else digits.length.coerceAtLeast(1)
+            ParsedCode(PatternKey(prefix, padWidth), number)
+        }
+
+        val fallbackPrefix = firmShortCode.trim().uppercase(Locale.US)
+            .ifBlank {
+                when (cleanFirmId) {
+                    DefaultFirms.UTILITY_ID -> "UES"
+                    DefaultFirms.VEDANT_ID -> "VES"
+                    else -> "CB"
+                }
+            }
+
+        if (parsed.isEmpty()) {
+            var num = 1
+            while (usedCodes.contains("%s-%03d".format(Locale.US, fallbackPrefix, num))) num++
+            return "%s-%03d".format(Locale.US, fallbackPrefix, num)
+        }
+
+        // Group by prefix (case-insensitive) to pick dominant numbering series
+        val dominantGroup = parsed.groupBy { it.key.prefix.uppercase(Locale.US) }
+            .maxWithOrNull(compareBy({ it.value.size }, { it.value.maxOf { p -> p.number } }))
+            ?.value
+            ?: parsed
+
+        val samplePrefix = dominantGroup.first().key.prefix
+        val padWidth = dominantGroup
+            .filter { it.number < 10000 }
+            .maxOfOrNull { it.key.padWidth }
+            ?: 3
+        val hasLeadingZeroSeries = dominantGroup.any { it.key.padWidth >= 2 && it.number < Math.pow(10.0, it.key.padWidth.toDouble() - 1).toInt() }
+        val effectivePad = if (hasLeadingZeroSeries) padWidth.coerceIn(2, 6) else dominantGroup.maxOf { it.key.padWidth }.takeIf { it >= 3 } ?: 0
+
+        var nextNum = (dominantGroup.maxOfOrNull { it.number } ?: 0) + 1
+        var candidate = if (effectivePad > 0) {
+            samplePrefix + nextNum.toString().padStart(effectivePad, '0')
+        } else {
+            samplePrefix + nextNum.toString()
+        }
+        while (usedCodes.contains(candidate.uppercase(Locale.US))) {
+            nextNum++
+            candidate = if (effectivePad > 0) {
+                samplePrefix + nextNum.toString().padStart(effectivePad, '0')
+            } else {
+                samplePrefix + nextNum.toString()
+            }
+        }
+        return candidate
     }
 
     fun currentMonthYear(): String {

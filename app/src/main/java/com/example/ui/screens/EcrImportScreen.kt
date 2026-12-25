@@ -60,6 +60,7 @@ import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
+import com.example.ui.components.SiteDropdownField
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.EcrFormat
@@ -263,32 +264,17 @@ fun BulkCsvImporterContent(
                             )
                         }
                     }
-                    if (sitePresets.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            sitePresets.take(6).forEach { site ->
-                                FilterChip(
-                                    selected = targetSiteLocation.equals(site, ignoreCase = true),
-                                    onClick = {
-                                        targetSiteLocation = if (targetSiteLocation.equals(site, ignoreCase = true)) "" else site
-                                    },
-                                    label = { Text(site, maxLines = 1) }
-                                )
-                            }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = targetSiteLocation,
-                        onValueChange = { targetSiteLocation = it },
-                        label = { Text("Default Site (Optional)") },
-                        placeholder = { Text("e.g. Everest, Birlanu") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ecr_site_input")
+                    SiteDropdownField(
+                        label = "Default Site (Optional)",
+                        selectedSite = if (targetSiteLocation.isBlank()) DefaultSites.ALL_SITES else targetSiteLocation,
+                        availableSites = sitePresets,
+                        onSiteSelected = { picked ->
+                            targetSiteLocation = if (picked == DefaultSites.ALL_SITES) "" else DefaultSites.canonicalSiteName(picked)
+                        },
+                        includeAllOption = true,
+                        allOptionLabel = "Keep CSV / Unassigned",
+                        allowAddNew = true,
+                        testTag = "ecr_site_dropdown"
                     )
 
                     Row(

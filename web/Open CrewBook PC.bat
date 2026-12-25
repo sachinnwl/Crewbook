@@ -1,6 +1,6 @@
 @echo off
 title CrewBook Desktop Launcher
-set "URL=https://sachinnwl.github.io/LABOUR-/"
+set "URL=https://sachinnwl.github.io/Crewbook/"
 
 :: Open directly as a clean Chrome app window (no address bar clutter, zero Python required)
 if exist "%ProgramFiles%\Google\Chrome\Application\chrome.exe" (

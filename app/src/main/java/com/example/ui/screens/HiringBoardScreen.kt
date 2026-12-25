@@ -72,11 +72,13 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.CandidateStage
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.JobRequisition
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.RequisitionStatus
 import com.example.data.model.RequisitionUrgency
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.SiteDropdownField
 import com.example.ui.theme.JetBrainsMono
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -635,14 +637,16 @@ private fun RequisitionDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = site,
-                    onValueChange = { site = it.take(120) },
-                    label = { Text("Client Site / Plant") },
-                    placeholder = { Text("e.g. Everest, Birlanu") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                val reqSites = remember(firms, firmId) {
+                    DefaultSites.parseCsv(firms.firstOrNull { it.id == firmId }?.sitesCsv.orEmpty()).ifEmpty { listOf("Everest", "Birlanu") }
+                }
+                SiteDropdownField(
+                    label = "Client Site / Plant",
+                    selectedSite = site,
+                    availableSites = reqSites,
+                    onSiteSelected = { site = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "req_site_dropdown"
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -708,7 +712,7 @@ private fun RequisitionDialog(
                         JobRequisition(
                             id = existing?.id.orEmpty(),
                             firmId = firmId,
-                            siteLocation = site.trim(),
+                            siteLocation = DefaultSites.canonicalSiteName(site),
                             roleTrade = roleTrade.trim(),
                             headcountNeeded = needed.toIntOrNull()?.coerceIn(1, 5000) ?: 1,
                             headcountFilled = filled.toIntOrNull()?.coerceIn(0, 5000) ?: 0,
@@ -798,25 +802,26 @@ private fun CandidateDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = preferredSite,
-                        onValueChange = { preferredSite = it.take(120) },
-                        label = { Text("Preferred Site") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(0.58f)
-                    )
-                    OutlinedTextField(
-                        value = expectedRate,
-                        onValueChange = { expectedRate = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
-                        label = { Text("Rate ₹/day") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(0.42f)
-                    )
+                val candSites = remember(firms, firmId) {
+                    DefaultSites.parseCsv(firms.firstOrNull { it.id == firmId }?.sitesCsv.orEmpty()).ifEmpty { listOf("Everest", "Birlanu") }
                 }
+                SiteDropdownField(
+                    label = "Preferred Site",
+                    selectedSite = preferredSite,
+                    availableSites = candSites,
+                    onSiteSelected = { preferredSite = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "cand_site_dropdown"
+                )
+                OutlinedTextField(
+                    value = expectedRate,
+                    onValueChange = { expectedRate = it.filter { c -> c.isDigit() || c == '.' }.take(8) },
+                    label = { Text("Rate ₹/day") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 if (requisitions.isNotEmpty()) {
                     ExposedDropdownMenuBox(
@@ -891,7 +896,7 @@ private fun CandidateDialog(
                             fullName = fullName.trim(),
                             mobileNumber = mobile.trim(),
                             skillTrade = skill.trim(),
-                            preferredSite = preferredSite.trim(),
+                            preferredSite = DefaultSites.canonicalSiteName(preferredSite),
                             expectedDailyRate = expectedRate.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0,
                             kycReady = kycReady,
                             stage = stage.name,

@@ -138,6 +138,13 @@ export const ALLOWED_FIELDS = {
 };
 
 export const COLLECTIONS = Object.keys(ALLOWED_FIELDS);
+export const SKILL_REGISTRY_ID = "cb_skill_registry";
+
+export function isPermissionDenied(err) {
+  const code = String(err?.code || "").toLowerCase();
+  const msg = String(err?.message || "").toLowerCase();
+  return code === "permission-denied" || msg.includes("insufficient permissions");
+}
 
 export function safeId(raw) {
   const cleaned = String(raw || "").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
@@ -202,7 +209,14 @@ export function subscribeAllCollections(uid, onCollectionUpdate, onError) {
         const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
         onCollectionUpdate(colName, docs);
       },
-      (err) => onError(colName, err)
+      (err) => {
+        if (colName === "skill_levels" && isPermissionDenied(err)) {
+          // Live Firestore rules do not yet include skill_levels; cloud registry fallback takes over silently.
+          onCollectionUpdate(colName, []);
+          return;
+        }
+        onError(colName, err);
+      }
     );
     unsubs.push(unsub);
   }

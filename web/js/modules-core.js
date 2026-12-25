@@ -1,6 +1,6 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, shortInr, todayIso, monthLabel,
-  normalizeIsoDate, formatDisplayDate, findSkillLevel,
+  normalizeIsoDate, formatDisplayDate, findSkillLevel, canonicalSiteName, generateNextEmpCodeForFirm,
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
   detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, maskAadhaar
@@ -506,6 +506,20 @@ export function openEmployeeModal(ctx, existing) {
     employmentStatus: "ACTIVE", gender: "Male", pfApplicable: true, esicApplicable: true,
     ptrcApplicable: true, mlwfApplicable: true, dateOfJoining: todayIso()
   };
+  const initialFirmObj = firms.find((f) => f.id === e.firmId) || firms[0];
+  const initialSuggestedCode = isEdit
+    ? (e.empCode || "")
+    : generateNextEmpCodeForFirm(ctx.state.employees, initialFirmObj?.id, initialFirmObj?.shortCode, initialFirmObj?.companyName);
+  const initialSite = canonicalSiteName(e.siteLocation || "");
+  const buildSiteOptionsHtml = (firmObj, selected) => {
+    const list = sitesForFirm(firmObj, ctx.state.employees);
+    if (selected && !list.some((s) => s.toLowerCase() === selected.toLowerCase())) list.push(selected);
+    list.sort((a, b) => a.localeCompare(b));
+    return `<option value="">— Select Site —</option>` +
+      list.map((s) => `<option value="${esc(s)}" ${selected && s.toLowerCase() === selected.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("") +
+      `<option value="__ADD_NEW__">+ Add New Site…</option>`;
+  };
+  let empCodeEditedManually = isEdit;
   const skills = [...(ctx.state.skill_levels || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0) || String(a.name || "").localeCompare(String(b.name || "")));
   const initialSkillId = e.skillLevelId || (e.skillLevelName ? (findSkillLevel(skills, e.skillLevelName)?.id || "") : "");
   const existingDocs = isEdit ? Object.fromEntries(ctx.state.employee_docs.filter((d) => d.employeeId === e.id).map((d) => [d.docType, d.imageBase64])) : {};
@@ -518,9 +532,9 @@ export function openEmployeeModal(ctx, existing) {
     </div>
     <form id="emp-form" class="form-grid">
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" required value="${esc(e.fullName || "")}" /></div>
-      <div class="field"><label>Emp Code</label><input name="empCode" class="input mono" value="${esc(e.empCode || "")}" /></div>
-      <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === e.firmId ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
-      <div class="field"><label>Contract Site</label><input name="siteLocation" class="input" value="${esc(e.siteLocation || "")}" placeholder="e.g. Everest, Birlanu" /></div>
+      <div class="field"><label>Emp Code <span id="emp-code-hint" class="small muted">${isEdit ? "" : `• Next for ${esc(firmShort(initialFirmObj))}`}</span></label><input name="empCode" class="input mono" value="${esc(initialSuggestedCode)}" /></div>
+      <div class="field"><label>Firm</label><select name="firmId" id="emp-firm-select">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === e.firmId ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
+      <div class="field"><label>Contract Site</label><select name="siteLocation" id="emp-site-select">${buildSiteOptionsHtml(initialFirmObj, initialSite)}</select></div>
       <div class="field"><label>Designation</label><input name="designation" class="input" value="${esc(e.designation || "")}" /></div>
       <div class="field"><label>Department</label><input name="department" class="input" value="${esc(e.department || "")}" /></div>
       <div class="field"><label>Status</label><select name="employmentStatus">${["ACTIVE", "ON_LEAVE", "INACTIVE"].map((s) => `<option ${s === e.employmentStatus ? "selected" : ""}>${s}</option>`).join("")}</select></div>
@@ -574,6 +588,62 @@ export function openEmployeeModal(ctx, existing) {
   `);
 
   const formEl = document.querySelector("#emp-form");
+  const firmSel = document.querySelector("#emp-firm-select");
+  const siteSel = document.querySelector("#emp-site-select");
+  const codeHint = document.querySelector("#emp-code-hint");
+  let lastValidSite = initialSite;
+
+  formEl.elements.empCode.addEventListener("input", () => {
+    empCodeEditedManually = true;
+    if (codeHint) codeHint.textContent = "• Custom code";
+  });
+
+  if (firmSel) {
+    firmSel.onchange = () => {
+      const f = firms.find((x) => x.id === firmSel.value);
+      if (!f) return;
+      if (!empCodeEditedManually) {
+        formEl.elements.empCode.value = generateNextEmpCodeForFirm(ctx.state.employees, f.id, f.shortCode, f.companyName);
+        if (codeHint) codeHint.textContent = `• Next for ${firmShort(f)}`;
+      }
+      if (siteSel) {
+        const cur = siteSel.value === "__ADD_NEW__" ? lastValidSite : siteSel.value;
+        siteSel.innerHTML = buildSiteOptionsHtml(f, cur);
+        lastValidSite = siteSel.value;
+      }
+    };
+  }
+  if (siteSel) {
+    siteSel.onchange = async () => {
+      if (siteSel.value !== "__ADD_NEW__") {
+        lastValidSite = siteSel.value;
+        return;
+      }
+      const raw = prompt("Enter new site name (auto-formatted to Title Case, e.g. Everest):");
+      const clean = canonicalSiteName(raw || "");
+      const f = firms.find((x) => x.id === firmSel?.value) || initialFirmObj;
+      if (!clean) {
+        siteSel.value = lastValidSite;
+        return;
+      }
+      const existingSites = sitesForFirm(f, ctx.state.employees);
+      const match = existingSites.find((s) => s.toLowerCase() === clean.toLowerCase());
+      const finalSite = match || clean;
+      if (!match && f) {
+        const nextCsv = [...new Set([...String(f.sitesCsv || "").split(",").map((s) => canonicalSiteName(s)).filter(Boolean), finalSite])].join(", ");
+        try {
+          await ctx.saveDoc("profile", f.id, { ...f, sitesCsv: nextCsv });
+          f.sitesCsv = nextCsv;
+          ctx.toast(`Added site "${finalSite}" to ${firmShort(f)}`, "ok");
+        } catch (err) {
+          ctx.toast(`Could not save site: ${err.message}`, "err");
+        }
+      }
+      siteSel.innerHTML = buildSiteOptionsHtml(f, finalSite);
+      siteSel.value = finalSite;
+      lastValidSite = finalSite;
+    };
+  }
   const skillSel = document.querySelector("#emp-skill-select");
   if (skillSel) {
     skillSel.onchange = () => {
@@ -660,7 +730,7 @@ export function openEmployeeModal(ctx, existing) {
         fullName: String(fd.get("fullName") || "").trim(),
         designation: String(fd.get("designation") || "").trim(),
         department: String(fd.get("department") || "").trim(),
-        siteLocation: String(fd.get("siteLocation") || "").trim(),
+        siteLocation: canonicalSiteName(fd.get("siteLocation") === "__ADD_NEW__" ? lastValidSite : String(fd.get("siteLocation") || "")),
         employmentStatus: fd.get("employmentStatus"),
         mobileNumber: String(fd.get("mobileNumber") || "").trim(),
         emergencyContact: String(fd.get("emergencyContact") || "").trim(),
@@ -765,9 +835,10 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
       </div>
       <div class="card">
         <div class="row-between">
-          <div class="row">
+          <div class="row" style="flex-wrap:wrap;gap:6px">
             <span class="pill info">${esc(activeFirm?.companyName || "")}</span>
-            <span class="small muted">Mandays &amp; OT stay synced across both sheets • Only daily/OT rates &amp; statutory rules differ.</span>
+            <span class="pill ok">Rates carried forward automatically — enter Mandays &amp; OT Days only</span>
+            <span class="small muted">Mandays &amp; OT sync across both sheets.</span>
           </div>
           <div class="row">
             <button type="button" class="btn btn-sm" id="sh-up-actual">Actual Rates</button>

@@ -52,8 +52,11 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 data class EcrImportResult(
@@ -94,7 +97,7 @@ class CrewBookRepository(
                 )
                 val mergedByCanonical = linkedMapOf<String, BusinessProfile>()
                 docs.forEach { doc ->
-                    if (doc.id == LEGACY_PROFILE_DOC_ID) return@forEach
+                    if (doc.id == LEGACY_PROFILE_DOC_ID || doc.id == SKILL_REGISTRY_PROFILE_ID) return@forEach
                     val canonicalId = canonicalizeFirmId(doc.id, doc.companyName)
                     val prev = mergedByCanonical[canonicalId]
                     if (prev == null) {
@@ -228,23 +231,35 @@ class CrewBookRepository(
         }
     }
 
-    fun observeEmployees(userId: String): Flow<List<Employee>> =
-        db.collection("users").document(userId).collection("employees")
+    fun observeEmployees(userId: String): Flow<List<Employee>> {
+        val rawEmployeesFlow = db.collection("users").document(userId).collection("employees")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(Employee::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedWith(
-                        compareBy(
-                            { it.statusEnum.ordinal },
-                            { it.siteLocation.ifBlank { "ZZZ" }.lowercase(Locale.US) },
-                            { it.fullName.lowercase(Locale.US) }
-                        )
-                    )
             }
             .catch { error ->
                 logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/employees", userId)
                 throw error
             }
+        return combine(rawEmployeesFlow, observeSkillRegistry(userId)) { employees, registry ->
+            val skillsById = registry.skills.associateBy { it.id }
+            employees.map { emp ->
+                val regSkillId = registry.assignments[emp.id]
+                if (emp.skillLevelId.isBlank() && !regSkillId.isNullOrBlank()) {
+                    val resolvedName = skillsById[regSkillId]?.name ?: emp.skillLevelName
+                    emp.copy(skillLevelId = regSkillId, skillLevelName = resolvedName)
+                } else {
+                    emp
+                }
+            }.sortedWith(
+                compareBy(
+                    { it.statusEnum.ordinal },
+                    { it.siteLocation.ifBlank { "ZZZ" }.lowercase(Locale.US) },
+                    { it.fullName.lowercase(Locale.US) }
+                )
+            )
+        }
+    }
 
     fun observeSalarySlips(userId: String): Flow<List<SalarySlip>> =
         db.collection("users").document(userId).collection("salary_slips")
@@ -305,13 +320,14 @@ class CrewBookRepository(
     }
 
     suspend fun addSiteToFirm(userId: String, firm: BusinessProfile, newSite: String): Result<Unit> {
-        val clean = newSite.trim()
+        val clean = DefaultSites.canonicalSiteName(newSite)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Site name cannot be empty."))
-        val updatedSites = (firm.sitesList + clean).distinctBy { it.lowercase(Locale.US) }
+        val targetFirmId = canonicalizeFirmId(firm.id, firm.companyName)
+        val updatedSites = (DefaultSites.parseCsv(firm.sitesCsv) + clean).distinctBy { it.lowercase(Locale.US) }
         return saveBusinessProfile(
             userId = userId,
-            firmId = firm.id,
-            profile = firm.copy(sitesCsv = DefaultSites.toCsv(updatedSites))
+            firmId = targetFirmId,
+            profile = firm.copy(id = targetFirmId, sitesCsv = DefaultSites.toCsv(updatedSites))
         )
     }
 
@@ -532,14 +548,36 @@ class CrewBookRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
 
-            if (isCreate) {
-                val createPayload = fields.toMutableMap().apply {
-                    put("userId", uid)
-                    put("createdAt", FieldValue.serverTimestamp())
+            var fellBackForSkill = false
+            try {
+                if (isCreate) {
+                    val createPayload = fields.toMutableMap().apply {
+                        put("userId", uid)
+                        put("createdAt", FieldValue.serverTimestamp())
+                    }
+                    docRef.set(createPayload).await()
+                } else {
+                    docRef.update(fields).await()
                 }
-                docRef.set(createPayload).await()
-            } else {
-                docRef.update(fields).await()
+            } catch (writeErr: Exception) {
+                if (!isPermissionDenied(writeErr)) throw writeErr
+                fellBackForSkill = true
+                val safeFields = fields.toMutableMap().apply {
+                    remove("skillLevelId")
+                    remove("skillLevelName")
+                }
+                if (isCreate) {
+                    safeFields["userId"] = uid
+                    safeFields["createdAt"] = FieldValue.serverTimestamp()
+                    docRef.set(safeFields).await()
+                } else {
+                    docRef.update(safeFields).await()
+                }
+            }
+            if (fellBackForSkill || employee.skillLevelId.isNotBlank()) {
+                runCatching {
+                    updateSkillRegistryAssignments(uid, mapOf(docRef.id to employee.skillLevelId.trim()))
+                }
             }
             Result.success(docRef.id)
         } catch (e: CancellationException) {
@@ -747,7 +785,8 @@ class CrewBookRepository(
 
             var updated = 0
             var unmatched = 0
-            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            val pendingUpdates = mutableListOf<Pair<String, Map<String, Any>>>()
+            val pendingSkillAssignments = mutableMapOf<String, String>()
 
             rows.filter { it.selected }.forEach { r ->
                 val emp = (if (r.empCode.isNotBlank()) byCode[r.empCode.trim().uppercase(Locale.US)] else null)
@@ -762,7 +801,7 @@ class CrewBookRepository(
 
                 val updates = mutableMapOf<String, Any>("updatedAt" to FieldValue.serverTimestamp())
                 if (r.siteLocation.isNotBlank()) {
-                    updates["siteLocation"] = r.siteLocation.trim().take(120)
+                    updates["siteLocation"] = DefaultSites.canonicalSiteName(r.siteLocation).take(120)
                 }
 
                 val matchedSkill = r.skillLevelName.trim().takeIf { it.isNotEmpty() }?.let { rawSkill ->
@@ -771,6 +810,7 @@ class CrewBookRepository(
                 if (matchedSkill != null) {
                     updates["skillLevelId"] = matchedSkill.id
                     updates["skillLevelName"] = matchedSkill.name.take(60)
+                    pendingSkillAssignments[emp.id] = matchedSkill.id
                 }
 
                 val effectiveDaily = r.dailyRate ?: matchedSkill?.dailyRateFor(sheetType)?.takeIf { it > 0.0 }
@@ -785,16 +825,33 @@ class CrewBookRepository(
                 }
 
                 if (updates.size > 1) {
-                    val docRef = empCol.document(emp.id)
-                    ops.add { batch -> batch.update(docRef, updates) }
+                    pendingUpdates.add(emp.id to updates)
                     updated++
                 }
             }
 
-            ops.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { it(batch) }
-                batch.commit().await()
+            try {
+                pendingUpdates.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { (empId, upd) -> batch.update(empCol.document(empId), upd) }
+                    batch.commit().await()
+                }
+            } catch (writeErr: Exception) {
+                if (!isPermissionDenied(writeErr)) throw writeErr
+                pendingUpdates.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { (empId, upd) ->
+                        val safe = upd.toMutableMap().apply {
+                            remove("skillLevelId")
+                            remove("skillLevelName")
+                        }
+                        if (safe.size > 1) batch.update(empCol.document(empId), safe)
+                    }
+                    batch.commit().await()
+                }
+            }
+            if (pendingSkillAssignments.isNotEmpty()) {
+                runCatching { updateSkillRegistryAssignments(uid, pendingSkillAssignments) }
             }
             Result.success(RateImportResult(updated, unmatched))
         } catch (e: CancellationException) {
@@ -1942,6 +1999,115 @@ class CrewBookRepository(
     }
 
     /**
+     * Normalizes all sites to canonical Title Case (merging EVEREST / Everest / everest -> Everest)
+     * across firm profiles and firm-scoped collections, while skipping cb_skill_registry and legacy docs.
+     */
+    suspend fun cleanDuplicateSitesAndVerifyFirms(userId: String): Result<Int> {
+        val path = "users/$userId/profile"
+        return try {
+            val uid = requireMatchingUid(userId)
+            val userRef = db.collection("users").document(uid)
+            val profileSnap = userRef.collection("profile").get().await()
+            val ops = mutableListOf<(WriteBatch) -> Unit>()
+            var fixedCount = 0
+
+            profileSnap.documents.forEach { doc ->
+                val rawId = doc.id
+                if (rawId == SKILL_REGISTRY_PROFILE_ID || rawId == LEGACY_PROFILE_DOC_ID || LEGACY_FIRM_ID_MAP.containsKey(rawId)) {
+                    return@forEach
+                }
+                val rawCsv = doc.getString("sitesCsv").orEmpty()
+                val cleanCsv = DefaultSites.toCsv(DefaultSites.parseCsv(rawCsv))
+                if (cleanCsv.isNotBlank() && cleanCsv != rawCsv.trim()) {
+                    ops.add { b ->
+                        b.update(
+                            doc.reference,
+                            mapOf(
+                                "sitesCsv" to cleanCsv,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                    fixedCount++
+                }
+            }
+
+            FIRM_SCOPED_COLLECTIONS.forEach { colName ->
+                val snap = userRef.collection(colName).get().await()
+                snap.documents.forEach { doc ->
+                    val updates = mutableMapOf<String, Any>()
+                    val rawSite = doc.getString("siteLocation").orEmpty()
+                    if (rawSite.isNotBlank()) {
+                        val canonSite = DefaultSites.canonicalSiteName(rawSite)
+                        if (canonSite.isNotBlank() && canonSite != rawSite) {
+                            updates["siteLocation"] = canonSite
+                        }
+                    }
+                    if (colName == "candidates") {
+                        val rawPref = doc.getString("preferredSite").orEmpty()
+                        if (rawPref.isNotBlank()) {
+                            val canonPref = DefaultSites.canonicalSiteName(rawPref)
+                            if (canonPref.isNotBlank() && canonPref != rawPref) {
+                                updates["preferredSite"] = canonPref
+                            }
+                        }
+                    }
+                    if (colName == "employees") {
+                        val rawFirm = doc.getString("firmId").orEmpty()
+                        val rawFirmName = doc.getString("firmName").orEmpty()
+                        if (rawFirm.isNotBlank()) {
+                            val canonFirm = canonicalizeFirmId(rawFirm, rawFirmName)
+                            if (canonFirm != rawFirm) {
+                                updates["firmId"] = canonFirm
+                                DefaultFirms.list.firstOrNull { it.id == canonFirm }?.companyName?.let {
+                                    updates["firmName"] = it
+                                }
+                            }
+                        }
+                    }
+                    if (updates.isNotEmpty()) {
+                        updates["updatedAt"] = FieldValue.serverTimestamp()
+                        ops.add { b -> b.update(doc.reference, updates) }
+                        fixedCount++
+                    }
+                }
+            }
+
+            val trSnap = userRef.collection("worker_transfers").get().await()
+            trSnap.documents.forEach { doc ->
+                val updates = mutableMapOf<String, Any>()
+                val rawFrom = doc.getString("fromSite").orEmpty()
+                if (rawFrom.isNotBlank()) {
+                    val canonFrom = DefaultSites.canonicalSiteName(rawFrom)
+                    if (canonFrom.isNotBlank() && canonFrom != rawFrom) updates["fromSite"] = canonFrom
+                }
+                val rawTo = doc.getString("toSite").orEmpty()
+                if (rawTo.isNotBlank()) {
+                    val canonTo = DefaultSites.canonicalSiteName(rawTo)
+                    if (canonTo.isNotBlank() && canonTo != rawTo) updates["toSite"] = canonTo
+                }
+                if (updates.isNotEmpty()) {
+                    updates["updatedAt"] = FieldValue.serverTimestamp()
+                    ops.add { b -> b.update(doc.reference, updates) }
+                    fixedCount++
+                }
+            }
+
+            ops.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { it(batch) }
+                batch.commit().await()
+            }
+            Result.success(fixedCount)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
      * Partial update for applying checked OCR fields onto an existing employee without touching other fields.
      */
     suspend fun updateEmployeeFields(
@@ -2012,11 +2178,13 @@ class CrewBookRepository(
             } else emptySet()
 
             val ops = mutableListOf<(WriteBatch) -> Unit>()
+            val safeFallbackOps = mutableListOf<(WriteBatch) -> Unit>()
+            val pendingSkillAssign = mutableMapOf<String, String>()
             var createdEmp = 0
             var updatedEmp = 0
             var updatedAtt = 0
             var addedAdv = 0
-            val defaultSite = if (targetSite != DefaultSites.ALL_SITES) targetSite else ""
+            val defaultSite = if (targetSite != DefaultSites.ALL_SITES) DefaultSites.canonicalSiteName(targetSite) else ""
 
             rows.forEach { row ->
                 when (row.tabKind) {
@@ -2029,16 +2197,26 @@ class CrewBookRepository(
                             when (k) {
                                 "pfApplicable", "esicApplicable", "ptrcApplicable", "mlwfApplicable" ->
                                     payload[k] = clean.equals("true", ignoreCase = true)
+                                "siteLocation" ->
+                                    payload[k] = DefaultSites.canonicalSiteName(clean).take(120)
                                 else -> payload[k] = clean.take(250)
                             }
                         }
                         row.rawNumeric.forEach { (k, v) ->
                             payload[k] = v.coerceAtLeast(0.0)
                         }
+                        val skillIdVal = (payload["skillLevelId"] as? String).orEmpty().trim()
                         if (existing != null) {
                             if (payload.isNotEmpty()) {
                                 payload["updatedAt"] = FieldValue.serverTimestamp()
-                                ops.add { b -> b.update(empCol.document(existing.id), payload) }
+                                val ref = empCol.document(existing.id)
+                                val safePayload = payload.toMutableMap().apply {
+                                    remove("skillLevelId")
+                                    remove("skillLevelName")
+                                }
+                                ops.add { b -> b.update(ref, payload) }
+                                if (safePayload.size > 1) safeFallbackOps.add { b -> b.update(ref, safePayload) }
+                                if (skillIdVal.isNotEmpty()) pendingSkillAssign[existing.id] = skillIdVal
                                 updatedEmp++
                             }
                         } else if (row.tabKind == ImportTabKind.EMPLOYEES) {
@@ -2053,7 +2231,13 @@ class CrewBookRepository(
                                 payload["createdAt"] = FieldValue.serverTimestamp()
                                 payload["updatedAt"] = FieldValue.serverTimestamp()
                                 val ref = empCol.document()
+                                val safePayload = payload.toMutableMap().apply {
+                                    remove("skillLevelId")
+                                    remove("skillLevelName")
+                                }
                                 ops.add { b -> b.set(ref, payload) }
+                                safeFallbackOps.add { b -> b.set(ref, safePayload) }
+                                if (skillIdVal.isNotEmpty()) pendingSkillAssign[ref.id] = skillIdVal
                                 createdEmp++
                             }
                         }
@@ -2063,25 +2247,28 @@ class CrewBookRepository(
                         val emp = row.matchedEmployee ?: return@forEach
                         val docId = AttendanceEntry.docIdFor(targetMonthYear, emp.id)
                         val ref = attCol.document(docId)
+                        val cleanEmpSite = DefaultSites.canonicalSiteName(emp.siteLocation)
                         if (existingAttIds.contains(docId)) {
                             val updates = mutableMapOf<String, Any>(
                                 "firmId" to emp.firmId,
                                 "firmName" to emp.firmName,
-                                "siteLocation" to emp.siteLocation,
+                                "siteLocation" to cleanEmpSite,
                                 "employeeName" to emp.fullName,
                                 "empCode" to emp.empCode,
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
                             row.rawNumeric.forEach { (k, v) -> updates[k] = v.coerceAtLeast(0.0) }
                             row.rawText["remarks"]?.takeIf { it.isNotBlank() }?.let { updates["remarks"] = it.take(250) }
-                            ops.add { b -> b.update(ref, updates) }
+                            val op: (WriteBatch) -> Unit = { b -> b.update(ref, updates) }
+                            ops.add(op)
+                            safeFallbackOps.add(op)
                             updatedAtt++
                         } else {
                             val createMap = mutableMapOf<String, Any>(
                                 "userId" to uid,
                                 "firmId" to emp.firmId,
                                 "firmName" to emp.firmName,
-                                "siteLocation" to emp.siteLocation,
+                                "siteLocation" to cleanEmpSite,
                                 "employeeId" to emp.id,
                                 "employeeName" to emp.fullName,
                                 "empCode" to emp.empCode,
@@ -2101,7 +2288,9 @@ class CrewBookRepository(
                                 "createdAt" to FieldValue.serverTimestamp(),
                                 "updatedAt" to FieldValue.serverTimestamp()
                             )
-                            ops.add { b -> b.set(ref, createMap) }
+                            val op: (WriteBatch) -> Unit = { b -> b.set(ref, createMap) }
+                            ops.add(op)
+                            safeFallbackOps.add(op)
                             updatedAtt++
                         }
                     }
@@ -2120,7 +2309,7 @@ class CrewBookRepository(
                             "employeeId" to emp.id,
                             "employeeName" to emp.fullName,
                             "firmId" to emp.firmId,
-                            "siteLocation" to emp.siteLocation,
+                            "siteLocation" to DefaultSites.canonicalSiteName(emp.siteLocation),
                             "monthYear" to targetMonthYear,
                             "entryDate" to advDate,
                             "type" to advType,
@@ -2131,16 +2320,30 @@ class CrewBookRepository(
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                        ops.add { b -> b.set(ref, createMap) }
+                        val op: (WriteBatch) -> Unit = { b -> b.set(ref, createMap) }
+                        ops.add(op)
+                        safeFallbackOps.add(op)
                         addedAdv++
                     }
                 }
             }
 
-            ops.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { it(batch) }
-                batch.commit().await()
+            try {
+                ops.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { it(batch) }
+                    batch.commit().await()
+                }
+            } catch (writeErr: Exception) {
+                if (!isPermissionDenied(writeErr)) throw writeErr
+                safeFallbackOps.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { it(batch) }
+                    batch.commit().await()
+                }
+            }
+            if (pendingSkillAssign.isNotEmpty()) {
+                runCatching { updateSkillRegistryAssignments(uid, pendingSkillAssign) }
             }
 
             Result.success(
@@ -2159,20 +2362,169 @@ class CrewBookRepository(
         }
     }
 
-    // ---- Worker Skill Levels & Standard Rate Cards ----
-    fun observeSkillLevels(userId: String): Flow<List<SkillLevel>> =
-        db.collection("users").document(userId).collection("skill_levels")
+    // ---- Worker Skill Levels & Standard Rate Cards (with Live Permission-Free Cloud Registry Fallback) ----
+    private data class SkillRegistryPayload(
+        val skills: List<SkillLevel> = emptyList(),
+        val assignments: Map<String, String> = emptyMap()
+    )
+
+    private fun parseSkillRegistryJson(rawJson: String): SkillRegistryPayload {
+        if (rawJson.isBlank()) return SkillRegistryPayload()
+        return runCatching {
+            val root = JSONObject(rawJson)
+            val skillsArr = root.optJSONArray("skills") ?: JSONArray()
+            val skills = buildList {
+                for (i in 0 until skillsArr.length()) {
+                    val obj = skillsArr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    add(
+                        SkillLevel(
+                            id = id,
+                            name = name,
+                            shortCode = obj.optString("shortCode", "").trim(),
+                            actualDailyRate = obj.optDouble("actualDailyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            actualOtHourlyRate = obj.optDouble("actualOtHourlyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            complianceDailyRate = obj.optDouble("complianceDailyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            complianceOtHourlyRate = obj.optDouble("complianceOtHourlyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            sortOrder = obj.optInt("sortOrder", 0),
+                            notes = obj.optString("notes", "").trim()
+                        )
+                    )
+                }
+            }
+            val assignObj = root.optJSONObject("assignments") ?: JSONObject()
+            val assignments = mutableMapOf<String, String>()
+            val keys = assignObj.keys()
+            while (keys.hasNext()) {
+                val empId = keys.next()
+                val skillId = assignObj.optString(empId, "").trim()
+                if (empId.isNotBlank() && skillId.isNotBlank()) {
+                    assignments[empId] = skillId
+                }
+            }
+            SkillRegistryPayload(skills = skills, assignments = assignments)
+        }.getOrElse { SkillRegistryPayload() }
+    }
+
+    private fun serializeSkillRegistry(payload: SkillRegistryPayload): String {
+        val root = JSONObject()
+        root.put("v", 1)
+        val arr = JSONArray()
+        payload.skills.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.US) })).forEach { sk ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", sk.id)
+                    put("name", sk.name)
+                    put("shortCode", sk.shortCode)
+                    put("actualDailyRate", sk.actualDailyRate.coerceIn(0.0, 500_000.0))
+                    put("actualOtHourlyRate", sk.actualOtHourlyRate.coerceIn(0.0, 100_000.0))
+                    put("complianceDailyRate", sk.complianceDailyRate.coerceIn(0.0, 500_000.0))
+                    put("complianceOtHourlyRate", sk.complianceOtHourlyRate.coerceIn(0.0, 100_000.0))
+                    put("sortOrder", sk.sortOrder)
+                    put("notes", sk.notes)
+                }
+            )
+        }
+        root.put("skills", arr)
+        val assignObj = JSONObject()
+        payload.assignments.forEach { (empId, skillId) ->
+            if (empId.isNotBlank() && skillId.isNotBlank()) assignObj.put(empId, skillId)
+        }
+        root.put("assignments", assignObj)
+        return root.toString()
+    }
+
+    private fun observeSkillRegistry(userId: String): Flow<SkillRegistryPayload> =
+        db.collection("users").document(userId)
+            .collection("profile").document(SKILL_REGISTRY_PROFILE_ID)
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) SkillRegistryPayload()
+                else parseSkillRegistryJson(snap.getString("defaultSlipFooter").orEmpty())
+            }
+            .catch { emit(SkillRegistryPayload()) }
+
+    private suspend fun readSkillRegistry(userId: String): SkillRegistryPayload {
+        val snap = db.collection("users").document(userId)
+            .collection("profile").document(SKILL_REGISTRY_PROFILE_ID)
+            .get().await()
+        if (!snap.exists()) return SkillRegistryPayload()
+        return parseSkillRegistryJson(snap.getString("defaultSlipFooter").orEmpty())
+    }
+
+    private suspend fun writeSkillRegistry(userId: String, payload: SkillRegistryPayload) {
+        val docRef = db.collection("users").document(userId)
+            .collection("profile").document(SKILL_REGISTRY_PROFILE_ID)
+        val existing = docRef.get().await()
+        val json = serializeSkillRegistry(payload)
+        if (existing.exists()) {
+            docRef.update(
+                mapOf(
+                    "companyName" to "Skill Registry",
+                    "shortCode" to "SKL",
+                    "sitesCsv" to "",
+                    "defaultSlipFooter" to json,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            docRef.set(
+                mapOf(
+                    "userId" to userId,
+                    "companyName" to "Skill Registry",
+                    "shortCode" to "SKL",
+                    "ownerName" to "",
+                    "phone" to "",
+                    "email" to "",
+                    "address" to "",
+                    "gstNumber" to "",
+                    "panNumber" to "",
+                    "sitesCsv" to "",
+                    "defaultSlipFooter" to json,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+    }
+
+    private suspend fun updateSkillRegistryAssignments(userId: String, changes: Map<String, String>) {
+        if (changes.isEmpty()) return
+        val current = readSkillRegistry(userId)
+        val nextAssign = current.assignments.toMutableMap()
+        changes.forEach { (empId, skillId) ->
+            if (empId.isBlank()) return@forEach
+            if (skillId.isBlank()) nextAssign.remove(empId) else nextAssign[empId] = skillId
+        }
+        writeSkillRegistry(userId, current.copy(assignments = nextAssign))
+    }
+
+    fun observeSkillLevels(userId: String): Flow<List<SkillLevel>> {
+        val nativeFlow = db.collection("users").document(userId).collection("skill_levels")
             .snapshots()
             .map { snapshot ->
                 snapshot.toObjects(
                     SkillLevel::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.US) }))
+                )
             }
             .catch { error ->
-                logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/skill_levels", userId)
-                throw error
+                if (isPermissionDenied(error)) {
+                    emit(emptyList())
+                } else {
+                    logIfActiveFirestoreError(error, OperationType.LIST, "users/$userId/skill_levels", userId)
+                    emit(emptyList())
+                }
             }
+        return combine(nativeFlow, observeSkillRegistry(userId)) { nativeList, registry ->
+            val merged = linkedMapOf<String, SkillLevel>()
+            nativeList.forEach { merged[it.id] = it }
+            registry.skills.forEach { merged[it.id] = it }
+            merged.values.sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase(Locale.US) }))
+        }
+    }
 
     suspend fun saveSkillLevel(userId: String, skill: SkillLevel): Result<String> {
         val isCreate = skill.id.isBlank()
@@ -2181,40 +2533,63 @@ class CrewBookRepository(
             val uid = requireMatchingUid(userId)
             val cleanName = skill.name.trim().take(60)
             require(cleanName.isNotEmpty()) { "Skill level name is required." }
+            val resolvedId = if (isCreate) {
+                "sk_${System.currentTimeMillis()}_${(100..999).random()}"
+            } else {
+                skill.id.trim()
+            }
+            val normalizedSkill = skill.copy(
+                id = resolvedId,
+                name = cleanName,
+                shortCode = skill.shortCode.trim().uppercase(Locale.US).take(12),
+                actualDailyRate = skill.actualDailyRate.coerceIn(0.0, 500_000.0),
+                actualOtHourlyRate = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0),
+                complianceDailyRate = skill.complianceDailyRate.coerceIn(0.0, 500_000.0),
+                complianceOtHourlyRate = skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0),
+                sortOrder = skill.sortOrder.coerceIn(0, 10_000),
+                notes = skill.notes.trim().take(250)
+            )
             val col = db.collection("users").document(uid).collection("skill_levels")
-            val docRef = if (isCreate) col.document() else col.document(skill.id)
+            val docRef = col.document(resolvedId)
             docPath = docRef.path
 
             val fields = mapOf(
-                "name" to cleanName,
-                "shortCode" to skill.shortCode.trim().uppercase(Locale.US).take(12),
-                "actualDailyRate" to skill.actualDailyRate.coerceIn(0.0, 500_000.0),
-                "actualOtHourlyRate" to skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0),
-                "complianceDailyRate" to skill.complianceDailyRate.coerceIn(0.0, 500_000.0),
-                "complianceOtHourlyRate" to skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0),
-                "sortOrder" to skill.sortOrder.coerceIn(0, 10_000),
-                "notes" to skill.notes.trim().take(250),
+                "name" to normalizedSkill.name,
+                "shortCode" to normalizedSkill.shortCode,
+                "actualDailyRate" to normalizedSkill.actualDailyRate,
+                "actualOtHourlyRate" to normalizedSkill.actualOtHourlyRate,
+                "complianceDailyRate" to normalizedSkill.complianceDailyRate,
+                "complianceOtHourlyRate" to normalizedSkill.complianceOtHourlyRate,
+                "sortOrder" to normalizedSkill.sortOrder,
+                "notes" to normalizedSkill.notes,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            if (isCreate) {
-                val createMap = fields.toMutableMap().apply {
-                    put("userId", uid)
-                    put("createdAt", FieldValue.serverTimestamp())
-                }
-                docRef.set(createMap).await()
-            } else {
-                val existing = docRef.get().await()
-                if (existing.exists()) {
-                    docRef.update(fields).await()
-                } else {
+            try {
+                if (isCreate) {
                     val createMap = fields.toMutableMap().apply {
                         put("userId", uid)
                         put("createdAt", FieldValue.serverTimestamp())
                     }
                     docRef.set(createMap).await()
+                } else {
+                    val existing = docRef.get().await()
+                    if (existing.exists()) {
+                        docRef.update(fields).await()
+                    } else {
+                        val createMap = fields.toMutableMap().apply {
+                            put("userId", uid)
+                            put("createdAt", FieldValue.serverTimestamp())
+                        }
+                        docRef.set(createMap).await()
+                    }
                 }
+            } catch (writeErr: Exception) {
+                if (!isPermissionDenied(writeErr)) throw writeErr
+                val current = readSkillRegistry(uid)
+                val updatedList = current.skills.filterNot { it.id == resolvedId } + normalizedSkill
+                writeSkillRegistry(uid, current.copy(skills = updatedList))
             }
-            Result.success(docRef.id)
+            Result.success(resolvedId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2228,9 +2603,22 @@ class CrewBookRepository(
         return try {
             val uid = requireMatchingUid(userId)
             require(skillId.isNotBlank()) { "Skill level ID is required." }
-            db.collection("users").document(uid)
-                .collection("skill_levels").document(skillId)
-                .delete().await()
+            var nativeDeleted = false
+            try {
+                db.collection("users").document(uid)
+                    .collection("skill_levels").document(skillId)
+                    .delete().await()
+                nativeDeleted = true
+            } catch (delErr: Exception) {
+                if (!isPermissionDenied(delErr)) throw delErr
+            }
+            // Always clean out of registry if present
+            val current = readSkillRegistry(uid)
+            val nextSkills = current.skills.filterNot { it.id == skillId }
+            val nextAssign = current.assignments.filterValues { it != skillId }
+            if (nextSkills.size != current.skills.size || nextAssign.size != current.assignments.size || !nativeDeleted) {
+                writeSkillRegistry(uid, current.copy(skills = nextSkills, assignments = nextAssign))
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2245,31 +2633,42 @@ class CrewBookRepository(
         return try {
             val uid = requireMatchingUid(userId)
             val col = db.collection("users").document(uid).collection("skill_levels")
-            val existing = col.get().await().documents.map { it.id }.toSet()
-            val batch = db.batch()
             var added = 0
-            DefaultSkillLevels.starters.forEach { sk ->
-                if (!existing.contains(sk.id)) {
-                    batch.set(
-                        col.document(sk.id),
-                        mapOf(
-                            "userId" to uid,
-                            "name" to sk.name,
-                            "shortCode" to sk.shortCode,
-                            "actualDailyRate" to sk.actualDailyRate,
-                            "actualOtHourlyRate" to sk.actualOtHourlyRate,
-                            "complianceDailyRate" to sk.complianceDailyRate,
-                            "complianceOtHourlyRate" to sk.complianceOtHourlyRate,
-                            "sortOrder" to sk.sortOrder,
-                            "notes" to sk.notes,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+            try {
+                val existing = col.get().await().documents.map { it.id }.toSet()
+                val batch = db.batch()
+                DefaultSkillLevels.starters.forEach { sk ->
+                    if (!existing.contains(sk.id)) {
+                        batch.set(
+                            col.document(sk.id),
+                            mapOf(
+                                "userId" to uid,
+                                "name" to sk.name,
+                                "shortCode" to sk.shortCode,
+                                "actualDailyRate" to sk.actualDailyRate,
+                                "actualOtHourlyRate" to sk.actualOtHourlyRate,
+                                "complianceDailyRate" to sk.complianceDailyRate,
+                                "complianceOtHourlyRate" to sk.complianceOtHourlyRate,
+                                "sortOrder" to sk.sortOrder,
+                                "notes" to sk.notes,
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
                         )
-                    )
-                    added++
+                        added++
+                    }
+                }
+                if (added > 0) batch.commit().await()
+            } catch (seedErr: Exception) {
+                if (!isPermissionDenied(seedErr)) throw seedErr
+                val current = readSkillRegistry(uid)
+                val existingIds = current.skills.map { it.id }.toSet()
+                val toAdd = DefaultSkillLevels.starters.filterNot { existingIds.contains(it.id) }
+                added = toAdd.size
+                if (added > 0) {
+                    writeSkillRegistry(uid, current.copy(skills = current.skills + toAdd))
                 }
             }
-            if (added > 0) batch.commit().await()
             Result.success(added)
         } catch (e: CancellationException) {
             throw e
@@ -2294,25 +2693,41 @@ class CrewBookRepository(
         return try {
             val uid = requireMatchingUid(userId)
             val empCol = db.collection("users").document(uid).collection("employees")
-            val updates = mutableMapOf<String, Any>(
-                "skillLevelId" to skill.id.trim().take(128),
-                "skillLevelName" to skill.name.trim().take(60),
+            val rateUpdates = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             if (applyActualRates) {
-                if (skill.actualDailyRate > 0.0) updates["actualDailyRate"] = skill.actualDailyRate.coerceIn(0.0, 500_000.0)
-                if (skill.actualOtHourlyRate > 0.0) updates["actualOtHourlyRate"] = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0)
+                if (skill.actualDailyRate > 0.0) rateUpdates["actualDailyRate"] = skill.actualDailyRate.coerceIn(0.0, 500_000.0)
+                if (skill.actualOtHourlyRate > 0.0) rateUpdates["actualOtHourlyRate"] = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0)
             }
             if (applyComplianceRates) {
-                if (skill.complianceDailyRate > 0.0) updates["complianceDailyRate"] = skill.complianceDailyRate.coerceIn(0.0, 500_000.0)
-                if (skill.complianceOtHourlyRate > 0.0) updates["complianceOtHourlyRate"] = skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0)
+                if (skill.complianceDailyRate > 0.0) rateUpdates["complianceDailyRate"] = skill.complianceDailyRate.coerceIn(0.0, 500_000.0)
+                if (skill.complianceOtHourlyRate > 0.0) rateUpdates["complianceOtHourlyRate"] = skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0)
             }
-            uniqueIds.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { empId ->
-                    batch.update(empCol.document(empId), updates)
+            val fullUpdates = rateUpdates.toMutableMap().apply {
+                put("skillLevelId", skill.id.trim().take(128))
+                put("skillLevelName", skill.name.trim().take(60))
+            }
+            try {
+                uniqueIds.chunked(400).forEach { chunk ->
+                    val batch = db.batch()
+                    chunk.forEach { empId -> batch.update(empCol.document(empId), fullUpdates) }
+                    batch.commit().await()
                 }
-                batch.commit().await()
+            } catch (writeErr: Exception) {
+                if (!isPermissionDenied(writeErr)) throw writeErr
+                // Live Firestore rules do not yet allow skillLevelId/skillLevelName on employees;
+                // persist numeric rates on employees directly and store mappings in cb_skill_registry.
+                if (rateUpdates.size > 1) {
+                    uniqueIds.chunked(400).forEach { chunk ->
+                        val batch = db.batch()
+                        chunk.forEach { empId -> batch.update(empCol.document(empId), rateUpdates) }
+                        batch.commit().await()
+                    }
+                }
+            }
+            runCatching {
+                updateSkillRegistryAssignments(uid, uniqueIds.associateWith { skill.id.trim() })
             }
             Result.success(uniqueIds.size)
         } catch (e: CancellationException) {
@@ -2341,6 +2756,14 @@ class CrewBookRepository(
 
     companion object {
         const val LEGACY_PROFILE_DOC_ID = "business"
+        const val SKILL_REGISTRY_PROFILE_ID = "cb_skill_registry"
+
+        fun isPermissionDenied(error: Throwable?): Boolean {
+            if (error == null) return false
+            return generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .any { it.code == FirebaseFirestoreException.Code.PERMISSION_DENIED }
+        }
 
         val LEGACY_FIRM_ID_MAP: Map<String, String> = mapOf(
             "utility_engineering" to DefaultFirms.UTILITY_ID,

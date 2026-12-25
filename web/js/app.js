@@ -1,12 +1,12 @@
 import {
-  COLLECTIONS, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
+  COLLECTIONS, SKILL_REGISTRY_ID, isPermissionDenied, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
   subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs,
   sha256Hex, detectDeviceLabel, subscribePcAccessConfig, subscribePcSession,
   createOrRequestPcSession, approvePcSessionByCode, revokePcSession
 } from "./firebase-sync.js";
 import {
   DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG, LEGACY_FIRM_MAP, normalizeFirmId,
-  currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts, copyText, downloadTextFile
+  canonicalSiteName, currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts, copyText, downloadTextFile
 } from "./engines.js";
 import {
   renderHome, renderSiteCommand, renderCrew, openEmployeeDetail,
@@ -46,10 +46,97 @@ const richnessScore = (p) =>
   ["companyName", "shortCode", "ownerName", "phone", "email", "address", "gstNumber", "panNumber", "sitesCsv", "defaultSlipFooter"]
     .filter((k) => String(p?.[k] || "").trim().length > 0).length;
 
+let rawEmployeesCache = [];
+let rawSkillLevelsCache = [];
+let skillRegistryCache = { skills: [], assignments: {} };
+
+const parseSkillRegistry = (rawJson) => {
+  if (!rawJson) return { skills: [], assignments: {} };
+  try {
+    const parsed = JSON.parse(rawJson);
+    const skills = Array.isArray(parsed?.skills)
+      ? parsed.skills.filter((s) => s && s.id && s.name).map((s) => ({
+          id: String(s.id),
+          name: String(s.name),
+          shortCode: String(s.shortCode || ""),
+          actualDailyRate: Number(s.actualDailyRate) || 0,
+          actualOtHourlyRate: Number(s.actualOtHourlyRate) || 0,
+          complianceDailyRate: Number(s.complianceDailyRate) || 0,
+          complianceOtHourlyRate: Number(s.complianceOtHourlyRate) || 0,
+          sortOrder: Number(s.sortOrder) || 0,
+          notes: String(s.notes || "")
+        }))
+      : [];
+    const assignments = parsed?.assignments && typeof parsed.assignments === "object"
+      ? Object.fromEntries(Object.entries(parsed.assignments).filter(([k, v]) => k && v))
+      : {};
+    return { skills, assignments };
+  } catch {
+    return { skills: [], assignments: {} };
+  }
+};
+
+const rebuildMergedSkillViews = () => {
+  const skillMap = new Map();
+  for (const s of rawSkillLevelsCache) if (s?.id) skillMap.set(s.id, s);
+  for (const s of skillRegistryCache.skills) if (s?.id) skillMap.set(s.id, s);
+  state.skill_levels = [...skillMap.values()].sort(
+    (a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0) || String(a.name || "").localeCompare(String(b.name || ""))
+  );
+  state.employees = rawEmployeesCache.map((emp) => {
+    const regSkillId = skillRegistryCache.assignments[emp.id];
+    if (!emp.skillLevelId && regSkillId) {
+      return {
+        ...emp,
+        skillLevelId: regSkillId,
+        skillLevelName: skillMap.get(regSkillId)?.name || emp.skillLevelName || ""
+      };
+    }
+    return emp;
+  });
+};
+
+const writeSkillRegistry = async (nextPayload) => {
+  if (!user) throw new Error("Not signed in");
+  const isExisting = state.profile.some((p) => p.id === SKILL_REGISTRY_ID);
+  const json = JSON.stringify({
+    v: 1,
+    skills: nextPayload.skills || [],
+    assignments: nextPayload.assignments || {}
+  });
+  await upsertDoc(user.uid, "profile", SKILL_REGISTRY_ID, {
+    companyName: "Skill Registry",
+    shortCode: "SKL",
+    ownerName: "",
+    phone: "",
+    email: "",
+    address: "",
+    gstNumber: "",
+    panNumber: "",
+    sitesCsv: "",
+    defaultSlipFooter: json
+  }, isExisting);
+  skillRegistryCache = { skills: [...(nextPayload.skills || [])], assignments: { ...(nextPayload.assignments || {}) } };
+  rebuildMergedSkillViews();
+};
+
+const updateSkillAssignments = async (changes) => {
+  const entries = Object.entries(changes || {});
+  if (!entries.length) return;
+  const nextAssign = { ...skillRegistryCache.assignments };
+  for (const [empId, skillId] of entries) {
+    if (!empId) continue;
+    if (skillId) nextAssign[empId] = skillId;
+    else delete nextAssign[empId];
+  }
+  await writeSkillRegistry({ skills: skillRegistryCache.skills, assignments: nextAssign });
+};
+
 const getFirms = () => {
   const byId = new Map(DEFAULT_FIRMS.map((f) => [f.id, { ...f }]));
   const nameToCanonical = new Map(DEFAULT_FIRMS.map((f) => [f.companyName.trim().toLowerCase(), f.id]));
   for (const raw of state.profile) {
+    if (!raw || raw.id === SKILL_REGISTRY_ID || raw.id === "business") continue;
     const cid = normalizeFirmId(raw.id, raw.companyName);
     const normName = String(raw.companyName || "").trim().toLowerCase();
     const key = byId.has(cid) ? cid : (nameToCanonical.get(normName) || cid);
@@ -60,8 +147,11 @@ const getFirms = () => {
       if (v !== undefined && v !== null && String(v).trim() !== "") merged[k] = v;
       else if (merged[k] === undefined) merged[k] = v;
     }
-    // Prefer canonical ID always
+    // Always keep canonical ID and normalized Title Case sitesCsv
     merged.id = key;
+    if (merged.sitesCsv) {
+      merged.sitesCsv = [...new Set(String(merged.sitesCsv).split(",").map((s) => canonicalSiteName(s)).filter(Boolean))].join(", ");
+    }
     if (normName && !nameToCanonical.has(normName)) nameToCanonical.set(normName, key);
     if (richnessScore(raw) > 0 || !byId.has(key)) byId.set(key, merged);
   }
@@ -203,21 +293,107 @@ const normalizePayloadFirm = (col, data) => {
 
 const saveDoc = async (col, id, data) => {
   if (!user) throw new Error("Not signed in");
-  const targetId = col === "profile" ? normalizeFirmId(id, data?.companyName) : id;
+  const normalized = normalizePayloadFirm(col, data);
+  const targetId = col === "profile" && id !== SKILL_REGISTRY_ID
+    ? normalizeFirmId(id, normalized?.companyName)
+    : id;
+  if (col === "skill_levels") {
+    const skillObj = { id: targetId, ...normalized };
+    const isExisting = rawSkillLevelsCache.some((d) => d.id === targetId);
+    try {
+      return await upsertDoc(user.uid, col, targetId, normalized, isExisting);
+    } catch (err) {
+      if (!isPermissionDenied(err)) throw err;
+      const nextSkills = [...skillRegistryCache.skills.filter((s) => s.id !== targetId), skillObj];
+      await writeSkillRegistry({ skills: nextSkills, assignments: skillRegistryCache.assignments });
+      return targetId;
+    }
+  }
+  if (col === "employees") {
+    const isExisting = rawEmployeesCache.some((d) => d.id === targetId);
+    const hasSkillKeys = normalized.skillLevelId !== undefined || normalized.skillLevelName !== undefined;
+    try {
+      const savedId = await upsertDoc(user.uid, col, targetId, normalized, isExisting);
+      if (normalized.skillLevelId !== undefined) {
+        await updateSkillAssignments({ [savedId]: String(normalized.skillLevelId || "") }).catch(() => {});
+      }
+      return savedId;
+    } catch (err) {
+      if (!hasSkillKeys || !isPermissionDenied(err)) throw err;
+      const safe = { ...normalized };
+      const skillId = String(safe.skillLevelId || "");
+      delete safe.skillLevelId;
+      delete safe.skillLevelName;
+      const savedId = await upsertDoc(user.uid, col, targetId, safe, isExisting);
+      await updateSkillAssignments({ [savedId]: skillId }).catch(() => {});
+      return savedId;
+    }
+  }
   const isExisting = state[col].some((d) => d.id === targetId);
-  return upsertDoc(user.uid, col, targetId, normalizePayloadFirm(col, data), isExisting);
+  return upsertDoc(user.uid, col, targetId, normalized, isExisting);
 };
 const deleteDoc = async (col, id) => {
   if (!user) throw new Error("Not signed in");
+  if (col === "skill_levels") {
+    let nativeErr = null;
+    try {
+      await removeDoc(user.uid, col, id);
+    } catch (err) {
+      if (!isPermissionDenied(err)) throw err;
+      nativeErr = err;
+    }
+    const nextSkills = skillRegistryCache.skills.filter((s) => s.id !== id);
+    const nextAssign = Object.fromEntries(Object.entries(skillRegistryCache.assignments).filter(([, sid]) => sid !== id));
+    if (nativeErr || nextSkills.length !== skillRegistryCache.skills.length || Object.keys(nextAssign).length !== Object.keys(skillRegistryCache.assignments).length) {
+      await writeSkillRegistry({ skills: nextSkills, assignments: nextAssign });
+    }
+    return;
+  }
   return removeDoc(user.uid, col, id);
 };
 const batchSave = async (col, items) => {
   if (!user) throw new Error("Not signed in");
-  const existingSet = new Set(state[col].map((d) => d.id));
+  if (col === "skill_levels") {
+    const existingSet = new Set(rawSkillLevelsCache.map((d) => d.id));
+    try {
+      return await batchUpsertDocs(user.uid, col, items, existingSet);
+    } catch (err) {
+      if (!isPermissionDenied(err)) throw err;
+      const map = new Map(skillRegistryCache.skills.map((s) => [s.id, s]));
+      for (const it of items) map.set(it.id, { id: it.id, ...it.data });
+      await writeSkillRegistry({ skills: [...map.values()], assignments: skillRegistryCache.assignments });
+      return;
+    }
+  }
+  const existingSet = new Set((col === "employees" ? rawEmployeesCache : state[col]).map((d) => d.id));
   const normalized = items.map((it) => ({
-    id: col === "profile" ? normalizeFirmId(it.id, it.data?.companyName) : it.id,
+    id: col === "profile" && it.id !== SKILL_REGISTRY_ID ? normalizeFirmId(it.id, it.data?.companyName) : it.id,
     data: normalizePayloadFirm(col, it.data)
   }));
+  if (col === "employees") {
+    const assignChanges = {};
+    let hasSkillKeys = false;
+    for (const it of normalized) {
+      if (it.data.skillLevelId !== undefined || it.data.skillLevelName !== undefined) hasSkillKeys = true;
+      if (it.data.skillLevelId !== undefined) assignChanges[it.id] = String(it.data.skillLevelId || "");
+    }
+    try {
+      await batchUpsertDocs(user.uid, col, normalized, existingSet);
+    } catch (err) {
+      if (!hasSkillKeys || !isPermissionDenied(err)) throw err;
+      const safeItems = normalized.map((it) => {
+        const clean = { ...it.data };
+        delete clean.skillLevelId;
+        delete clean.skillLevelName;
+        return { id: it.id, data: clean };
+      }).filter((it) => Object.keys(it.data).length > 0);
+      if (safeItems.length) await batchUpsertDocs(user.uid, col, safeItems, existingSet);
+    }
+    if (Object.keys(assignChanges).length) {
+      await updateSkillAssignments(assignChanges).catch(() => {});
+    }
+    return;
+  }
   return batchUpsertDocs(user.uid, col, normalized, existingSet);
 };
 
@@ -228,6 +404,70 @@ const FIRM_SCOPED_COLS = [
   "ppe_issues", "job_requisitions", "candidates", "monthly_billing", "client_ra_bills",
   "compliance_records", "site_incidents", "exit_settlements"
 ];
+async function cleanSiteTyposAndVerifyFirms(manual = false) {
+  if (!user) return 0;
+  let fixed = 0;
+  try {
+    // 1. Normalize sitesCsv on every real firm profile (never touch SKILL_REGISTRY_ID or legacy "business")
+    const profExisting = new Set(state.profile.map((p) => p.id));
+    for (const p of state.profile) {
+      if (p.id === SKILL_REGISTRY_ID || p.id === "business" || LEGACY_FIRM_MAP[p.id]) continue;
+      const rawCsv = String(p.sitesCsv || "");
+      const items = [...new Set(rawCsv.split(",").map(canonicalSiteName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+      const cleanCsv = items.join(", ");
+      if (cleanCsv && cleanCsv !== rawCsv.trim()) {
+        await upsertDoc(user.uid, "profile", p.id, { sitesCsv: cleanCsv }, profExisting.has(p.id));
+        fixed++;
+      }
+    }
+    // 2. Normalize siteLocation across firm-scoped collections
+    for (const col of FIRM_SCOPED_COLS) {
+      const updates = [];
+      for (const d of state[col] || []) {
+        const patch = {};
+        if (d.siteLocation) {
+          const canon = canonicalSiteName(d.siteLocation);
+          if (canon && canon !== d.siteLocation) patch.siteLocation = canon;
+        }
+        if (col === "candidates" && d.preferredSite) {
+          const canon = canonicalSiteName(d.preferredSite);
+          if (canon && canon !== d.preferredSite) patch.preferredSite = canon;
+        }
+        if (col === "employees" && d.firmId) {
+          const normFirm = normalizeFirmId(d.firmId, d.firmName);
+          if (normFirm && normFirm !== d.firmId) patch.firmId = normFirm;
+        }
+        if (Object.keys(patch).length) updates.push({ id: d.id, data: patch });
+      }
+      if (updates.length) {
+        const existingSet = new Set((col === "employees" ? rawEmployeesCache : state[col]).map((x) => x.id));
+        await batchUpsertDocs(user.uid, col, updates, existingSet);
+        fixed += updates.length;
+      }
+    }
+    // 3. Normalize worker_transfers fromSite / toSite
+    const trUpdates = [];
+    for (const t of state.worker_transfers || []) {
+      const patch = {};
+      if (t.fromSite) { const c = canonicalSiteName(t.fromSite); if (c && c !== t.fromSite) patch.fromSite = c; }
+      if (t.toSite) { const c = canonicalSiteName(t.toSite); if (c && c !== t.toSite) patch.toSite = c; }
+      if (Object.keys(patch).length) trUpdates.push({ id: t.id, data: patch });
+    }
+    if (trUpdates.length) {
+      const existingSet = new Set(state.worker_transfers.map((x) => x.id));
+      await batchUpsertDocs(user.uid, "worker_transfers", trUpdates, existingSet);
+      fixed += trUpdates.length;
+    }
+    if (manual || fixed > 0) {
+      toast(fixed > 0 ? `Cleaned ${fixed} site typo(s) & verified firms!` : "All sites & firms are already clean & verified.", "ok");
+    }
+  } catch (err) {
+    console.error("Site cleanup warning:", err);
+    if (manual) toast(`Cleanup issue: ${err.message || err}`, "err");
+  }
+  return fixed;
+}
+
 async function runLegacyFirmMigration() {
   if (migrationRan || !user) return;
   migrationRan = true;
@@ -291,6 +531,7 @@ async function runLegacyFirmMigration() {
     if (cleanedProfiles > 0 || remappedDocs > 0) {
       toast(`Cleaned ${cleanedProfiles} duplicate firm(s) & remapped ${remappedDocs} record(s)`, "ok");
     }
+    await cleanSiteTyposAndVerifyFirms(false);
   } catch (err) {
     console.error("Legacy firm migration warning:", err);
   }
@@ -316,6 +557,7 @@ const ctx = {
   saveDoc,
   deleteDoc,
   batchSave,
+  cleanSiteTypos: cleanSiteTyposAndVerifyFirms,
   openModal,
   closeModal,
   openAffectedWorkers,
@@ -508,7 +750,7 @@ document.querySelector("#global-site").onchange = (e) => { site = e.target.value
 document.querySelector("#global-month").onchange = (e) => { if (e.target.value) { month = e.target.value; renderSidebar(); renderRoute(); } };
 
 // ---- Install / Bookmark / Desktop Shortcut Helpers ----
-const LIVE_APP_URL = "https://sachinnwl.github.io/LABOUR-/";
+const LIVE_APP_URL = "https://sachinnwl.github.io/Crewbook/";
 let deferredInstallPrompt = null;
 
 if ("serviceWorker" in navigator && window.location.protocol.startsWith("http")) {
@@ -693,7 +935,20 @@ const startDataSync = () => {
   unsubAll = subscribeAllCollections(
     user.uid,
     (colName, docs) => {
-      state[colName] = docs;
+      if (colName === "profile") {
+        state.profile = docs;
+        const regDoc = docs.find((d) => d.id === SKILL_REGISTRY_ID);
+        skillRegistryCache = parseSkillRegistry(regDoc?.defaultSlipFooter || "");
+        rebuildMergedSkillViews();
+      } else if (colName === "employees") {
+        rawEmployeesCache = docs;
+        rebuildMergedSkillViews();
+      } else if (colName === "skill_levels") {
+        rawSkillLevelsCache = docs;
+        rebuildMergedSkillViews();
+      } else {
+        state[colName] = docs;
+      }
       loadedCols.add(colName);
       if (loadedCols.size >= COLLECTIONS.length) {
         syncStatus = "online";

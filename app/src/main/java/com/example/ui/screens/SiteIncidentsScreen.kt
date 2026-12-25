@@ -58,7 +58,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
+import com.example.ui.components.SiteDropdownField
 import com.example.data.model.IncidentCategory
 import com.example.data.model.IncidentClaimStatus
 import com.example.data.model.IncidentSeverity
@@ -273,10 +275,18 @@ private fun IncidentFormDialog(
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = site, onValueChange = { site = it }, label = { Text("Site") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, modifier = Modifier.weight(1f))
+                val incSites = remember(firms, firmId, employees) {
+                    DefaultSites.sitesForFirm(firms.firstOrNull { it.id == firmId }, employees)
                 }
+                SiteDropdownField(
+                    label = "Site",
+                    selectedSite = site,
+                    availableSites = incSites,
+                    onSiteSelected = { site = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "incident_site_dropdown"
+                )
+                OutlinedTextField(value = date, onValueChange = { date = it }, label = { Text("Date") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = workerNames, onValueChange = { workerNames = it }, label = { Text("Worker Name(s)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 ExposedDropdownMenuBox(expanded = claimExp, onExpandedChange = { claimExp = it }) {
                     OutlinedTextField(value = claim.label, onValueChange = {}, readOnly = true, label = { Text("ESIC / WC Claim Status") }, trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(claimExp) }, modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable))
@@ -295,7 +305,7 @@ private fun IncidentFormDialog(
                         SiteIncident(
                             id = existing?.id.orEmpty(),
                             firmId = firmId,
-                            siteLocation = site.trim(),
+                            siteLocation = DefaultSites.canonicalSiteName(site),
                             incidentDate = date.trim(),
                             category = category.name,
                             severity = severity.name,

@@ -65,6 +65,7 @@ import com.example.data.model.SalarySlip
 import com.example.data.model.SiteExpense
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.FirmSwitcherBar
+import com.example.ui.components.SiteDropdownField
 import com.example.ui.components.SiteSwitcherBar
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.PayrollCalculator
@@ -343,6 +344,7 @@ fun SiteProfitScreen(
         AddExpenseDialog(
             firmId = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) DefaultFirms.UTILITY_ID else selectedFirmId,
             siteLocation = if (selectedSite == DefaultSites.ALL_SITES) availableSites.firstOrNull().orEmpty() else selectedSite,
+            availableSites = availableSites,
             monthYear = selectedMonth,
             isSaving = isSaving,
             onDismiss = { showAddDialog = false },
@@ -385,6 +387,7 @@ private fun ProfitLine(label: String, value: String) {
 private fun AddExpenseDialog(
     firmId: String,
     siteLocation: String,
+    availableSites: List<String>,
     monthYear: String,
     isSaving: Boolean,
     onDismiss: () -> Unit,
@@ -423,13 +426,13 @@ private fun AddExpenseDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth().testTag("expense_amount_input")
                 )
-                OutlinedTextField(
-                    value = siteText,
-                    onValueChange = { siteText = it.take(80) },
-                    label = { Text("Site / Company") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                SiteDropdownField(
+                    label = "Site / Company",
+                    selectedSite = siteText,
+                    availableSites = availableSites,
+                    onSiteSelected = { siteText = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "expense_site_dropdown"
                 )
                 DatePickerField(
                     label = "Expense Date",
@@ -462,7 +465,7 @@ private fun AddExpenseDialog(
                     onSave(
                         SiteExpense(
                             firmId = firmId,
-                            siteLocation = siteText.trim(),
+                            siteLocation = DefaultSites.canonicalSiteName(siteText),
                             monthYear = effectiveMonth,
                             expenseDate = expenseDate,
                             category = category,

@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.5",
+            versionCode = 23,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Skill Levels Fixed & Cloud Synced: Eliminated the Firestore permission-denied error when creating, editing, or assigning Skill Levels using a transparent cloud-sync fallback (hidden from firm lists). Editing any Skill Level rate now automatically overwrites Actual & Compliance rates for all mapped workers.",
+                "Smart Per-Firm Incremental Employee Codes: Adding a worker automatically continues each firm's existing numbering series (prefix, separator, and zero-padding across active & inactive workers) and updates live when switching firms.",
+                "Typo-Proof Site Dropdowns & Auto-Cleanup: Replaced free-text site inputs across Android and Desktop with canonical Title Case dropdowns (+ Add New Site), automatically merged duplicate spellings (EVEREST / Everest / everest → Everest), and added a Clean Site Typos & Verify button in Firms & Settings.",
+                "Hardcoded Crewbook Repo & Desktop Links: Pinned sachinnwl/Crewbook (main) and https://sachinnwl.github.io/Crewbook/ across the in-app updater, PC Access Hub, bookmarks, and desktop launchers with a 1-tap Reset to Default option.",
+                "Permanent Rate Carry-Forward & Payroll Math Hardening: Guarded payroll calculations against NaN, Infinity, negative rates, and stale OT hours carryover, and added a Mandays & OT Days-only monthly banner across Salary Sheets."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.4",
             versionCode = 22,
             date = "25 Dec 2026",

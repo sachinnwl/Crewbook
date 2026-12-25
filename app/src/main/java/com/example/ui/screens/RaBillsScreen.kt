@@ -62,9 +62,10 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.ClientRaBill
+import com.example.data.model.DefaultSites
+import com.example.ui.components.SiteDropdownField
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
-import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.RaBillStatus
@@ -408,10 +409,18 @@ private fun RaBillFormDialog(
                         firms.forEach { f -> DropdownMenuItem(text = { Text(f.companyName) }, onClick = { selectedFirm = f; firmExpanded = false }) }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = site, onValueChange = { site = it }, label = { Text("Site") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = monthYear, onValueChange = { monthYear = it }, label = { Text("Month (YYYY-MM)") }, singleLine = true, modifier = Modifier.weight(1f))
+                val raSites = remember(selectedFirm, employees) {
+                    DefaultSites.sitesForFirm(selectedFirm, employees)
                 }
+                SiteDropdownField(
+                    label = "Contract Site",
+                    selectedSite = site,
+                    availableSites = raSites,
+                    onSiteSelected = { site = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "ra_bill_site_dropdown"
+                )
+                OutlinedTextField(value = monthYear, onValueChange = { monthYear = it }, label = { Text("Month (YYYY-MM)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedButton(
                     onClick = {
                         val firmId = selectedFirm?.id ?: return@OutlinedButton
@@ -480,7 +489,7 @@ private fun RaBillFormDialog(
                         ClientRaBill(
                             id = existing?.id.orEmpty(),
                             firmId = firmId,
-                            siteLocation = site.trim(),
+                            siteLocation = DefaultSites.canonicalSiteName(site),
                             monthYear = monthYear.trim(),
                             billNumber = billNumber.trim(),
                             billDate = billDate.trim(),

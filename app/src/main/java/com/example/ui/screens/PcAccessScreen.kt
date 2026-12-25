@@ -417,67 +417,57 @@ fun PcAccessScreen(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        if (pcUrl != null) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = pcUrl,
-                                    fontFamily = FontFamily.Monospace,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(12.dp)
-                                )
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                                OutlinedButton(
-                                    onClick = {
-                                        copyToClipboard(context, "CrewBook PC URL", pcUrl)
-                                        onCopyMessage("PC link copied")
-                                    },
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("pc_copy_url_button")
-                                ) {
-                                    Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Copy Link")
-                                }
-                                Button(
-                                    onClick = {
-                                        val send = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_TEXT, "Open CrewBook Desktop on PC:\n$pcUrl")
-                                        }
-                                        context.startActivity(Intent.createChooser(send, "Share CrewBook PC Link"))
-                                    },
-                                    modifier = Modifier.weight(1f).height(48.dp).testTag("pc_share_url_button")
-                                ) {
-                                    Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Share to PC")
-                                }
-                            }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Text(
-                                text = "Tip: Open this link in Chrome once and click Install / Bookmark (or press Ctrl+D) to pin CrewBook Desktop permanently.",
+                                text = pcUrl,
+                                fontFamily = FontFamily.Monospace,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (authDomain != null) {
-                                Text(
-                                    text = "One-time Firebase step: add $authDomain under Authentication → Settings → Authorized domains.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Configure your GitHub repo in More → In-App Updates to show your automatic live PC link here, or double-click \"Open CrewBook PC\" inside the web/ folder.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(12.dp)
                             )
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(
+                                onClick = {
+                                    copyToClipboard(context, "CrewBook PC URL", pcUrl)
+                                    onCopyMessage("PC link copied")
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("pc_copy_url_button")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Copy Link")
+                            }
+                            Button(
+                                onClick = {
+                                    val send = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, "Open CrewBook Desktop on PC:\n$pcUrl")
+                                    }
+                                    context.startActivity(Intent.createChooser(send, "Share CrewBook PC Link"))
+                                },
+                                modifier = Modifier.weight(1f).height(48.dp).testTag("pc_share_url_button")
+                            ) {
+                                Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share to PC")
+                            }
+                        }
+                        Text(
+                            text = "Tip: Open this link in Chrome once and click Install / Bookmark (or press Ctrl+D) to pin CrewBook Desktop permanently.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "One-time Firebase step: add $authDomain under Authentication → Settings → Authorized domains.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }

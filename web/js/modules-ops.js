@@ -1,9 +1,38 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate,
-  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey,
+  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, canonicalSiteName, sitesForFirm, allSitesList,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
+
+function siteOptionsHtml(sites, selected) {
+  const canonSel = canonicalSiteName(selected || "");
+  const list = [...new Set([...sites.map(canonicalSiteName).filter(Boolean), ...(canonSel ? [canonSel] : [])])].sort((a, b) => a.localeCompare(b));
+  return `${list.map((s) => `<option value="${esc(s)}" ${s.toLowerCase() === canonSel.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__ADD_NEW__">+ Add New Site…</option>`;
+}
+
+function wireSiteAddSelect(selectEl, ctx, firmIdGetter) {
+  if (!selectEl) return;
+  selectEl.addEventListener("change", async () => {
+    if (selectEl.value !== "__ADD_NEW__") return;
+    const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+    const canon = canonicalSiteName(raw || "");
+    if (!canon) { selectEl.selectedIndex = 0; return; }
+    let opt = [...selectEl.options].find((o) => o.value.toLowerCase() === canon.toLowerCase());
+    if (!opt) {
+      opt = document.createElement("option");
+      opt.value = canon; opt.textContent = canon;
+      selectEl.insertBefore(opt, selectEl.querySelector('option[value="__ADD_NEW__"]'));
+    }
+    selectEl.value = canon;
+    const fid = firmIdGetter();
+    const firm = ctx.firms().find((f) => f.id === fid) || ctx.firms()[0];
+    if (firm) {
+      const nextCsv = [...new Set([...String(firm.sitesCsv || "").split(",").map(canonicalSiteName).filter(Boolean), canon])].sort((a, b) => a.localeCompare(b)).join(", ");
+      await ctx.saveDoc("profile", firm.id, { ...firm, sitesCsv: nextCsv }).catch(() => {});
+    }
+  });
+}
 
 function inScope(ctx, item) {
   const fOk = ctx.firmId === ALL_FIRMS_ID || item.firmId === ctx.firmId;
@@ -227,12 +256,8 @@ export function renderSkillLevels(el, ctx) {
         <div class="field"><label>Compliance OT Hourly Rate (₹)</label><input name="complianceOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceOtHourlyRate !== "" ? num(sk.complianceOtHourlyRate) : ""}" /></div>
         <div class="field full"><label>Notes</label><input name="notes" class="input" value="${esc(sk.notes || "")}" placeholder="Optional trades included (e.g. Fitter, Electrician)" /></div>
         ${isEdit && assignedCount > 0 ? `
-          <div class="field full col" style="gap:6px;padding:10px;border-radius:10px;background:var(--surface-2, rgba(0,0,0,0.04))">
-            <label class="row small" style="cursor:pointer"><input type="checkbox" id="sk-sync-all" checked /> Update rates for all <strong>${assignedCount}</strong> assigned worker(s)</label>
-            <div class="row small" style="gap:14px">
-              <label class="row" style="cursor:pointer"><input type="checkbox" id="sk-sync-a" checked /> Actual rates</label>
-              <label class="row" style="cursor:pointer"><input type="checkbox" id="sk-sync-c" checked /> Compliance rates</label>
-            </div>
+          <div class="field full" style="padding:10px 12px;border-radius:10px;background:var(--surface-2, rgba(37,99,235,0.08));border:1px solid var(--border)">
+            <div class="small"><strong>Auto-Sync Rates:</strong> Saving will automatically overwrite Actual &amp; Compliance rates for all <strong>${assignedCount}</strong> assigned worker(s).</div>
           </div>` : ""}
         <div class="field full row" style="justify-content:flex-end">
           <button type="button" class="btn" data-close>Cancel</button>
@@ -262,28 +287,28 @@ export function renderSkillLevels(el, ctx) {
           notes: String(fd.get("notes") || "").trim()
         };
         await ctx.saveDoc("skill_levels", id, payload);
-        const syncChk = document.querySelector("#sk-sync-all");
-        if (isEdit && syncChk?.checked) {
-          const applyA = document.querySelector("#sk-sync-a")?.checked;
-          const applyC = document.querySelector("#sk-sync-c")?.checked;
+        let syncedCount = 0;
+        if (isEdit) {
           const assigned = ctx.state.employees.filter((e) => e.skillLevelId === id);
           if (assigned.length) {
             await ctx.batchSave("employees", assigned.map((e) => {
-              const data = { skillLevelName: name };
-              if (applyA) {
-                if (payload.actualDailyRate > 0) data.actualDailyRate = payload.actualDailyRate;
-                if (payload.actualOtHourlyRate > 0) data.actualOtHourlyRate = payload.actualOtHourlyRate;
-              }
-              if (applyC) {
-                if (payload.complianceDailyRate > 0) data.complianceDailyRate = payload.complianceDailyRate;
-                if (payload.complianceOtHourlyRate > 0) data.complianceOtHourlyRate = payload.complianceOtHourlyRate;
-              }
+              const data = { skillLevelId: id, skillLevelName: name };
+              if (payload.actualDailyRate > 0) data.actualDailyRate = payload.actualDailyRate;
+              if (payload.actualOtHourlyRate > 0) data.actualOtHourlyRate = payload.actualOtHourlyRate;
+              if (payload.complianceDailyRate > 0) data.complianceDailyRate = payload.complianceDailyRate;
+              if (payload.complianceOtHourlyRate > 0) data.complianceOtHourlyRate = payload.complianceOtHourlyRate;
               return { id: e.id, data };
             }));
+            syncedCount = assigned.length;
           }
         }
         ctx.closeModal();
-        ctx.toast(isEdit ? `Updated "${name}"` : `Created skill level "${name}"`, "ok");
+        ctx.toast(
+          isEdit
+            ? `Updated "${name}"${syncedCount ? ` • Overwrote rates for ${syncedCount} worker(s)` : ""}`
+            : `Created skill level "${name}"`,
+          "ok"
+        );
         draw();
       } catch (err) {
         ctx.toast(`Save failed: ${err.message}`, "err");
@@ -689,20 +714,26 @@ export function renderLifecycle(el, ctx) {
     });
     el.querySelector("#lc-transfer").onclick = () => {
       const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
+      const allSites = allSitesList(ctx.firms(), ctx.state.employees);
       ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Transfer Worker</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
         <form id="tr-form" class="form-grid">
           <div class="field full"><label>Worker *</label><input id="tr-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="tr-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
-          <div class="field"><label>To Site *</label><input name="toSite" class="input" required /></div>
+          <div class="field"><label>To Site *</label><select name="toSite" id="tr-site" required>${siteOptionsHtml(allSites, ctx.site === ALL_SITES ? (allSites[0] || "") : ctx.site)}</select></div>
           <div class="field"><label>Date</label><input name="transferDate" type="date" class="input" value="${todayIso()}" /></div>
           <div class="field full"><label>Reason</label><input name="reason" class="input" value="Client Requirement" /></div>
           <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Confirm Transfer</button></div>
         </form>`);
+      wireSiteAddSelect(document.querySelector("#tr-site"), ctx, () => {
+        const w = workers.find((x) => x.id === document.querySelector("#tr-sel")?.value);
+        return w?.firmId || ctx.firms()[0]?.id;
+      });
       document.querySelector("#tr-q").oninput = (ev) => { const f = workers.filter((w) => matchesEmployeeQuery(w, ev.target.value)); document.querySelector("#tr-sel").innerHTML = f.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join(""); };
       document.querySelector("#tr-form").onsubmit = async (ev) => {
         ev.preventDefault(); const fd = new FormData(ev.target);
         const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
-        const toSite = String(fd.get("toSite")).trim(); const dt = fd.get("transferDate") || todayIso();
-        await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: w.siteLocation || "", toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
+        const toSite = canonicalSiteName(fd.get("toSite")); if (!toSite || toSite === "__ADD_NEW__") return;
+        const dt = fd.get("transferDate") || todayIso();
+        await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: canonicalSiteName(w.siteLocation || ""), toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
         await ctx.saveDoc("employees", w.id, { siteLocation: toSite, lastTransferDate: dt });
         ctx.closeModal(); ctx.toast("Worker transferred & synced!", "ok");
       };
@@ -792,31 +823,37 @@ export function renderHiringBoard(el, ctx) {
       </div>
     </div>`;
   el.querySelector("#hr-add-req").onclick = () => {
-    const f = ctx.firms()[0];
+    const f = ctx.firms().find((x) => x.id === ctx.firmId) || ctx.firms()[0];
+    const siteList = sitesForFirm(f, ctx.state.employees);
     ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Manpower Requisition</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="req-f" class="form-grid">
       <div class="field"><label>Role / Trade *</label><input name="roleTrade" class="input" required /></div>
-      <div class="field"><label>Site</label><input name="siteLocation" class="input" value="${esc(ctx.site === ALL_SITES ? "" : ctx.site)}" /></div>
+      <div class="field"><label>Site</label><select name="siteLocation" id="req-site">${siteOptionsHtml(siteList, ctx.site === ALL_SITES ? (siteList[0] || "") : ctx.site)}</select></div>
       <div class="field"><label>Headcount Needed</label><input name="headcountNeeded" type="number" min="1" class="input" value="1" /></div>
       <div class="field"><label>Daily Rate Budget (₹)</label><input name="dailyRateBudget" type="number" class="input" value="600" /></div>
       <div class="field"><label>Urgency</label><select name="urgency"><option>NORMAL</option><option>URGENT</option></select></div>
       <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
+    wireSiteAddSelect(document.querySelector("#req-site"), ctx, () => f.id);
     document.querySelector("#req-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
-      await ctx.saveDoc("job_requisitions", `req_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, siteLocation: fd.get("siteLocation") || "", roleTrade: fd.get("roleTrade"), headcountNeeded: Math.max(1, num(fd.get("headcountNeeded"), 1)), headcountFilled: 0, dailyRateBudget: num(fd.get("dailyRateBudget")), urgency: fd.get("urgency"), targetDate: "", status: "OPEN", note: "" });
+      const rawSite = fd.get("siteLocation") || "";
+      await ctx.saveDoc("job_requisitions", `req_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, siteLocation: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), roleTrade: fd.get("roleTrade"), headcountNeeded: Math.max(1, num(fd.get("headcountNeeded"), 1)), headcountFilled: 0, dailyRateBudget: num(fd.get("dailyRateBudget")), urgency: fd.get("urgency"), targetDate: "", status: "OPEN", note: "" });
       ctx.closeModal(); ctx.toast("Requisition added!", "ok");
     };
   };
   el.querySelector("#hr-add-cand").onclick = () => {
-    const f = ctx.firms()[0];
+    const f = ctx.firms().find((x) => x.id === ctx.firmId) || ctx.firms()[0];
+    const siteList = sitesForFirm(f, ctx.state.employees);
     ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Candidate</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="cn-f" class="form-grid">
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" required /></div>
       <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" /></div>
       <div class="field"><label>Skill / Trade</label><input name="skillTrade" class="input" /></div>
-      <div class="field"><label>Preferred Site</label><input name="preferredSite" class="input" /></div>
+      <div class="field"><label>Preferred Site</label><select name="preferredSite" id="cand-site">${siteOptionsHtml(siteList, ctx.site === ALL_SITES ? (siteList[0] || "") : ctx.site)}</select></div>
       <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
+    wireSiteAddSelect(document.querySelector("#cand-site"), ctx, () => f.id);
     document.querySelector("#cn-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
-      await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: fd.get("preferredSite") || "", expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
+      const rawSite = fd.get("preferredSite") || "";
+      await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
       ctx.closeModal(); ctx.toast("Candidate added!", "ok");
     };
   };

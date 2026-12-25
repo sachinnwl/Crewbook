@@ -42,6 +42,16 @@ export const findSkillLevel = (skillLevels, query) => {
 
 export const CHANGELOG = [
   {
+    versionName: "3.5", versionCode: 23, date: "25 Dec 2026",
+    changes: [
+      "Skill Levels Fixed & Cloud Synced: Eliminated the Firestore permission-denied error when creating, editing, or assigning Skill Levels via a transparent cloud-sync fallback (hidden from firm lists). Editing any Skill Level rate automatically overwrites Actual & Compliance rates for all mapped workers.",
+      "Smart Per-Firm Incremental Employee Codes: Adding a worker auto-detects and continues each firm's existing numbering series (prefix, separator, and zero-padding across active & inactive workers) and updates live when switching firms.",
+      "Typo-Proof Site Dropdowns & Auto-Cleanup: Converted free-text site inputs to canonical Title Case dropdowns (+ Add New Site), automatically merged duplicate spellings (EVEREST / Everest / everest → Everest), and added Clean Site Typos & Verify in Firms & Settings.",
+      "Hardcoded Crewbook Repo & Desktop Links: Pinned sachinnwl/Crewbook (main) and https://sachinnwl.github.io/Crewbook/ across the Android updater, PC Access Hub, bookmarks, and desktop launchers.",
+      "Permanent Rate Carry-Forward & Payroll Math Hardening: Guarded payroll math against NaN, Infinity, negative rates, and stale OT hours carryover, and added a Mandays & OT Days-only banner across Salary Sheets."
+    ]
+  },
+  {
     versionName: "3.4", versionCode: 22, date: "25 Dec 2026",
     changes: [
       "Worker Skill Levels & Rate Cards: Create, edit, and manage custom Skill Levels (with 1-tap presets: Unskilled, Semi-Skilled, Skilled, Highly Skilled), each with separate Actual and Compliance Daily/OT rates plus 1-tap Sync to assigned workers.",
@@ -227,21 +237,85 @@ export const firmShort = (firm) => {
   return (firm.companyName || "FIRM").split(/\s+/).map((w) => w[0]).join("").slice(0, 3).toUpperCase();
 };
 
-export const sitesForFirm = (firm, employees = []) => {
-  const set = new Set();
-  String(firm?.sitesCsv || "").split(",").map((s) => s.trim()).filter(Boolean).forEach((s) => set.add(s));
-  employees.filter((e) => !firm || e.firmId === firm.id).forEach((e) => {
-    const s = String(e.siteLocation || "").trim();
-    if (s) set.add(s);
+const SHORT_UPPER_SITE_WORDS = new Set(["II", "IV", "VI", "HQ", "IT", "PC", "AC"]);
+export const canonicalSiteName = (raw) => {
+  const collapsed = String(raw || "").trim().replace(/\s+/g, " ");
+  if (!collapsed) return "";
+  return collapsed.split(" ").map((word) => {
+    const upper = word.toUpperCase();
+    if (word.length <= 2 && /^[A-Za-z]+$/.test(word) && SHORT_UPPER_SITE_WORDS.has(upper)) return upper;
+    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
+  }).join(" ");
+};
+
+export const generateNextEmpCodeForFirm = (allEmployees, firmId, firmShortCode = "", firmName = "") => {
+  const cleanFirmId = String(firmId || "").trim();
+  const firmEmps = (allEmployees || []).filter((emp) => {
+    if (cleanFirmId && cleanFirmId !== ALL_FIRMS_ID) {
+      return emp.firmId === cleanFirmId ||
+        (!emp.firmId && firmName && String(emp.firmName || "").toLowerCase() === String(firmName).toLowerCase());
+    }
+    return true;
   });
-  return [...set].sort((a, b) => a.localeCompare(b));
+  const used = new Set(firmEmps.map((e) => String(e.empCode || "").trim().toUpperCase()).filter(Boolean));
+  const parsed = [];
+  for (const emp of firmEmps) {
+    const m = String(emp.empCode || "").trim().match(/^(.*?)(\d+)$/);
+    if (!m) continue;
+    const prefix = m[1];
+    const digits = m[2];
+    const number = parseInt(digits, 10);
+    if (!Number.isFinite(number)) continue;
+    parsed.push({ prefix, padWidth: digits.length, number });
+  }
+  const fallbackPrefix = String(firmShortCode || "").trim().toUpperCase() ||
+    (cleanFirmId === "utility_eng" ? "UES" : cleanFirmId === "vedant_eng" ? "VES" : "CB");
+  if (!parsed.length) {
+    let n = 1;
+    while (used.has(`${fallbackPrefix}-${String(n).padStart(3, "0")}`)) n++;
+    return `${fallbackPrefix}-${String(n).padStart(3, "0")}`;
+  }
+  const groups = new Map();
+  for (const p of parsed) {
+    const key = p.prefix.toUpperCase();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  const dominant = [...groups.values()].sort((a, b) => {
+    if (b.length !== a.length) return b.length - a.length;
+    return Math.max(...b.map((x) => x.number)) - Math.max(...a.map((x) => x.number));
+  })[0];
+  const samplePrefix = dominant[0].prefix;
+  const maxPad = Math.max(...dominant.map((x) => x.padWidth));
+  const hasLeadingZero = dominant.some((x) => x.padWidth >= 2 && x.number < Math.pow(10, x.padWidth - 1));
+  const effectivePad = hasLeadingZero ? Math.min(6, Math.max(2, maxPad)) : (maxPad >= 3 ? maxPad : 0);
+  let nextNum = Math.max(...dominant.map((x) => x.number)) + 1;
+  const fmt = (n) => samplePrefix + (effectivePad > 0 ? String(n).padStart(effectivePad, "0") : String(n));
+  while (used.has(fmt(nextNum).toUpperCase())) nextNum++;
+  return fmt(nextNum);
+};
+
+export const sitesForFirm = (firm, employees = []) => {
+  const byLower = new Map();
+  const add = (raw) => {
+    const c = canonicalSiteName(raw);
+    if (c && !byLower.has(c.toLowerCase())) byLower.set(c.toLowerCase(), c);
+  };
+  if (firm?.id === "utility_eng") { add("Everest"); add("Birlanu"); }
+  String(firm?.sitesCsv || "").split(",").forEach(add);
+  employees.filter((e) => !firm || e.firmId === firm.id).forEach((e) => add(e.siteLocation));
+  return [...byLower.values()].sort((a, b) => a.localeCompare(b));
 };
 
 export const allSitesList = (firms, employees) => {
-  const set = new Set();
-  firms.forEach((f) => sitesForFirm(f, employees).forEach((s) => set.add(s)));
-  employees.forEach((e) => { const s = String(e.siteLocation || "").trim(); if (s) set.add(s); });
-  return [...set].sort((a, b) => a.localeCompare(b));
+  const byLower = new Map();
+  const add = (raw) => {
+    const c = canonicalSiteName(raw);
+    if (c && !byLower.has(c.toLowerCase())) byLower.set(c.toLowerCase(), c);
+  };
+  firms.forEach((f) => sitesForFirm(f, employees).forEach(add));
+  employees.forEach((e) => add(e.siteLocation));
+  return [...byLower.values()].sort((a, b) => a.localeCompare(b));
 };
 
 export const matchesEmployeeQuery = (emp, rawQuery) => {
@@ -312,15 +386,21 @@ export function advanceBalancesByEmployee(advances) {
 export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvanceBalance = 0) {
   const isComp = sheetType === "COMPLIANCE";
   const hoursPerDay = Math.max(1, Math.min(24, num(cfg.hoursPerDay, 8)));
-  const dailyRate = dailyRateFor(emp, sheetType);
-  const otRate = otHourlyRateFor(emp, sheetType) || (dailyRate / hoursPerDay) * num(cfg.otMultiplier, 1);
-  const presentDays = num(att?.presentDays);
-  const otHours = num(att?.otHours) || num(att?.otDays) * hoursPerDay;
-  const otDays = num(att?.otDays) || (otHours / hoursPerDay);
-  const pieceEarnings = num(att?.pieceUnits) * num(att?.pieceRate);
+  const dailyRate = Math.max(0, dailyRateFor(emp, sheetType));
+  const otRate = Math.max(0, otHourlyRateFor(emp, sheetType) || (dailyRate / hoursPerDay) * Math.max(0.1, num(cfg.otMultiplier, 1)));
+  const presentDays = Math.max(0, Math.min(31, num(att?.presentDays)));
+  const rawOtDays = Math.max(0, Math.min(31, num(att?.otDays)));
+  const rawOtHours = Math.max(0, Math.min(500, num(att?.otHours)));
+  // Avoid stale otHours carryover when OT Days is explicitly saved as 0 or updated
+  const hasExplicitOtDays = att?.otDays !== undefined && att?.otDays !== null && String(att.otDays).trim() !== "";
+  const otDays = hasExplicitOtDays ? rawOtDays : (rawOtHours / hoursPerDay);
+  const otHours = rawOtDays > 0
+    ? rawOtDays * hoursPerDay
+    : (hasExplicitOtDays && rawOtDays === 0 && att?.otHours === 0 ? 0 : rawOtHours);
+  const pieceEarnings = Math.max(0, num(att?.pieceUnits)) * Math.max(0, num(att?.pieceRate));
   const basicWages = presentDays * dailyRate;
   const otPay = otHours * otRate;
-  const grossEarnings = basicWages + otPay + pieceEarnings;
+  const grossEarnings = Math.max(0, basicWages + otPay + pieceEarnings);
 
   // PF (with 2026 wage cap ₹25,000)
   const pfPct = isComp

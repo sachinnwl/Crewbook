@@ -1,9 +1,39 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, CHANGELOG, esc, num, fmtNum, formatInr, shortInr,
-  todayIso, monthLabel, normalizeIsoDate, formatDisplayDate, firmShort, sitesForFirm, matchesEmployeeQuery,
+  todayIso, monthLabel, normalizeIsoDate, formatDisplayDate, firmShort, sitesForFirm, canonicalSiteName, matchesEmployeeQuery,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, isMlwfMonth,
   exportXlsx, exportCsv, progressRingSvg, maskAadhaar
 } from "./engines.js";
+
+function siteOptionsHtml(sites, selected) {
+  const canonSel = canonicalSiteName(selected || "");
+  const list = [...new Set([...sites.map(canonicalSiteName).filter(Boolean), ...(canonSel ? [canonSel] : [])])].sort((a, b) => a.localeCompare(b));
+  return `${list.map((s) => `<option value="${esc(s)}" ${s.toLowerCase() === canonSel.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("")}<option value="__ADD_NEW__">+ Add New Site…</option>`;
+}
+
+function wireFirmAndSiteDropdown(firmSel, siteSel, ctx, preferredSite = "") {
+  if (!firmSel || !siteSel) return;
+  const syncSites = (keep) => {
+    const firm = ctx.firms().find((f) => f.id === firmSel.value) || ctx.firms()[0];
+    const list = sitesForFirm(firm, ctx.state.employees);
+    const chosen = keep || (ctx.site !== ALL_SITES ? ctx.site : (list[0] || ""));
+    siteSel.innerHTML = siteOptionsHtml(list, chosen);
+  };
+  firmSel.addEventListener("change", () => syncSites(siteSel.value === "__ADD_NEW__" ? "" : siteSel.value));
+  siteSel.addEventListener("change", async () => {
+    if (siteSel.value !== "__ADD_NEW__") return;
+    const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+    const canon = canonicalSiteName(raw || "");
+    if (!canon) { siteSel.selectedIndex = 0; return; }
+    syncSites(canon);
+    const firm = ctx.firms().find((f) => f.id === firmSel.value) || ctx.firms()[0];
+    if (firm) {
+      const nextCsv = [...new Set([...String(firm.sitesCsv || "").split(",").map(canonicalSiteName).filter(Boolean), canon])].sort((a, b) => a.localeCompare(b)).join(", ");
+      await ctx.saveDoc("profile", firm.id, { ...firm, sitesCsv: nextCsv }).catch(() => {});
+    }
+  });
+  syncSites(preferredSite);
+}
 
 const inScope = (row, ctx, siteKey = "siteLocation") => {
   const fOk = ctx.firmId === ALL_FIRMS_ID || !row.firmId || row.firmId === ctx.firmId;
@@ -177,9 +207,9 @@ function openRaBillModal(ctx, existing, onDone) {
     </div>
     <form id="ra-form" class="form-grid">
       <div class="field"><label>Firm</label>
-        <select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defFirmId ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select>
+        <select name="firmId" id="ra-firm">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defFirmId ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select>
       </div>
-      <div class="field"><label>Contract Site</label><input class="input" name="siteLocation" value="${esc(defSite)}" required /></div>
+      <div class="field"><label>Contract Site</label><select name="siteLocation" id="ra-site" required>${siteOptionsHtml(allSites, defSite)}</select></div>
       <div class="field"><label>Bill Month</label><input class="input mono" type="month" name="monthYear" value="${esc(existing?.monthYear || ctx.month)}" required /></div>
       <div class="field"><label>Bill Number</label><input class="input mono" name="billNumber" value="${esc(existing?.billNumber || nextBillNumber(ctx, defFirmId))}" required /></div>
       <div class="field"><label>Bill Date</label><input class="input mono" type="date" name="billDate" value="${esc(normalizeIsoDate(existing?.billDate || today))}" /></div>
@@ -208,6 +238,7 @@ function openRaBillModal(ctx, existing, onDone) {
   `);
 
   const form = document.querySelector("#ra-form");
+  wireFirmAndSiteDropdown(form.firmId, form.siteLocation, ctx, defSite);
   const updateNet = () => {
     const net = num(form.grossWorkValue.value) + num(form.serviceChargeAmount.value) + num(form.gstAmount.value) - num(form.tdsDeduction.value) - num(form.retentionDeduction.value);
     document.querySelector("#ra-net-prev").textContent = formatInr(net);
@@ -262,7 +293,7 @@ function openRaBillModal(ctx, existing, onDone) {
     const status = rec >= net && net > 0 ? "PAID" : (rec > 0 ? "PARTIAL" : form.status.value);
     await ctx.saveDoc("client_ra_bills", existing?.id || `ra_${Date.now()}`, {
       firmId: form.firmId.value,
-      siteLocation: form.siteLocation.value.trim(),
+      siteLocation: form.siteLocation.value === "__ADD_NEW__" ? "" : canonicalSiteName(form.siteLocation.value),
       monthYear: form.monthYear.value,
       billNumber: form.billNumber.value.trim(),
       billDate: form.billDate.value,
@@ -747,11 +778,13 @@ export function renderComplianceVault(el, ctx) {
 function openComplianceModal(ctx, existing) {
   const firms = ctx.firms();
   const fid = existing?.firmId || (ctx.firmId !== ALL_FIRMS_ID ? ctx.firmId : firms[0].id);
+  const siteList = sitesForFirm(firms.find((f) => f.id === fid), ctx.state.employees);
+  const defSite = existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : (siteList[0] || ""));
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Add"} Compliance Record</h3><button type="button" class="btn btn-sm" id="m-close" data-close>Close</button></div>
     <form id="comp-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
-      <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" /></div>
+      <div class="field"><label>Site</label><select name="siteLocation">${siteOptionsHtml(siteList, defSite)}</select></div>
       <div class="field"><label>Type</label><select name="recordType">${["LABOUR_LICENCE", "WC_POLICY", "WORK_ORDER", "GST_REG", "SAFETY_CERT", "GATE_PASS", "STATUTORY_FILING"].map((t) => `<option value="${t}" ${existing?.recordType === t ? "selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select></div>
       <div class="field"><label>Title</label><input class="input" name="title" value="${esc(existing?.title || "")}" required /></div>
       <div class="field"><label>Reference / Policy #</label><input class="input mono" name="referenceNumber" value="${esc(existing?.referenceNumber || "")}" /></div>
@@ -764,12 +797,14 @@ function openComplianceModal(ctx, existing) {
       <div class="field full row" style="justify-content:flex-end"><button class="btn btn-primary" type="submit">Save Record</button></div>
     </form>
   `);
+  const compForm = document.querySelector("#comp-form");
+  wireFirmAndSiteDropdown(compForm.firmId, compForm.siteLocation, ctx, defSite);
   document.querySelector("#m-close").onclick = ctx.closeModal;
-  document.querySelector("#comp-form").onsubmit = async (e) => {
+  compForm.onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     await ctx.saveDoc("compliance_records", existing?.id || `comp_${Date.now()}`, {
-      firmId: f.firmId.value, siteLocation: f.siteLocation.value.trim(), recordType: f.recordType.value,
+      firmId: f.firmId.value, siteLocation: f.siteLocation.value === "__ADD_NEW__" ? "" : canonicalSiteName(f.siteLocation.value), recordType: f.recordType.value,
       title: f.title.value.trim(), referenceNumber: f.referenceNumber.value.trim(),
       issueDate: f.issueDate.value, expiryDate: f.expiryDate.value,
       maxHeadcount: num(f.maxHeadcount.value), contractValue: num(f.contractValue.value),
@@ -837,11 +872,13 @@ export function renderIncidents(el, ctx) {
 function openIncidentModal(ctx, existing) {
   const firms = ctx.firms();
   const fid = existing?.firmId || (ctx.firmId !== ALL_FIRMS_ID ? ctx.firmId : firms[0].id);
+  const siteList = sitesForFirm(firms.find((f) => f.id === fid), ctx.state.employees);
+  const defSite = existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : (siteList[0] || ""));
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px"><h3 style="margin:0">${existing ? "Edit" : "Log"} Safety Incident</h3><button type="button" class="btn btn-sm" id="m-close" data-close>Close</button></div>
     <form id="inc-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
-      <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" required /></div>
+      <div class="field"><label>Site</label><select name="siteLocation" required>${siteOptionsHtml(siteList, defSite)}</select></div>
       <div class="field"><label>Incident Date</label><input class="input mono" type="date" name="incidentDate" value="${esc(normalizeIsoDate(existing?.incidentDate || todayIso()))}" required /></div>
       <div class="field"><label>Category</label><select name="category">${["INJURY", "NEAR_MISS", "SAFETY_VIOLATION", "CLIENT_COMPLAINT", "PROPERTY_DAMAGE", "DISCIPLINARY"].map((c) => `<option value="${c}" ${existing?.category === c ? "selected" : ""}>${c.replace(/_/g, " ")}</option>`).join("")}</select></div>
       <div class="field"><label>Severity</label><select name="severity">${["MINOR", "MODERATE", "MAJOR", "CRITICAL"].map((s) => `<option value="${s}" ${(existing?.severity || "MINOR") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
@@ -853,12 +890,14 @@ function openIncidentModal(ctx, existing) {
       <div class="field full row" style="justify-content:flex-end"><button class="btn btn-primary" type="submit">Save Incident</button></div>
     </form>
   `);
+  const incForm = document.querySelector("#inc-form");
+  wireFirmAndSiteDropdown(incForm.firmId, incForm.siteLocation, ctx, defSite);
   document.querySelector("#m-close").onclick = ctx.closeModal;
-  document.querySelector("#inc-form").onsubmit = async (e) => {
+  incForm.onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     await ctx.saveDoc("site_incidents", existing?.id || `inc_${Date.now()}`, {
-      firmId: f.firmId.value, siteLocation: f.siteLocation.value.trim(),
+      firmId: f.firmId.value, siteLocation: f.siteLocation.value === "__ADD_NEW__" ? "" : canonicalSiteName(f.siteLocation.value),
       incidentDate: f.incidentDate.value, category: f.category.value,
       severity: f.severity.value, claimStatus: f.claimStatus.value,
       status: f.status.value, employeeIdsCsv: existing?.employeeIdsCsv || "",
@@ -994,7 +1033,13 @@ export function renderSettings(el, ctx) {
     </div>
 
     <div class="card">
-      <div class="card-header"><h3 class="card-title">Firm Profiles &amp; Contract Sites</h3></div>
+      <div class="card-header">
+        <div>
+          <h3 class="card-title">Firm Profiles &amp; Contract Sites</h3>
+          <div class="small muted">Sites auto-format to Title Case so EVEREST, Everest &amp; everest stay unified.</div>
+        </div>
+        <button class="btn btn-sm" id="btn-clean-sites">Clean Site Typos &amp; Verify</button>
+      </div>
       <div class="grid-2">
         ${firms.map((f) => `<form class="stat-tile col" data-firmform="${esc(f.id)}" style="gap:8px">
           <div class="bold">${esc(f.companyName)} <span class="pill info mono">${esc(firmShort(f))}</span></div>
@@ -1014,11 +1059,17 @@ export function renderSettings(el, ctx) {
     btn.onclick = () => { ctx.setTheme(btn.dataset.themeSet); renderSettings(el, ctx); };
   });
   el.querySelector("#btn-signout").onclick = () => ctx.signOut();
+  el.querySelector("#btn-clean-sites").onclick = async () => {
+    const btn = el.querySelector("#btn-clean-sites");
+    btn.disabled = true; btn.textContent = "Cleaning…";
+    try { await ctx.cleanSiteTypos?.(true); } finally { btn.disabled = false; btn.textContent = "Clean Site Typos & Verify"; }
+  };
   el.querySelectorAll("[data-firmform]").forEach((form) => {
     form.onsubmit = async (e) => {
       e.preventDefault();
       const fid = form.dataset.firmform;
       const existing = firms.find((f) => f.id === fid) || {};
+      const cleanSites = [...new Set(String(form.sitesCsv.value || "").split(",").map(canonicalSiteName).filter(Boolean))].sort((a, b) => a.localeCompare(b)).join(", ");
       await ctx.saveDoc("profile", fid, {
         companyName: form.companyName.value.trim(),
         shortCode: form.shortCode.value.trim().toUpperCase(),
@@ -1028,7 +1079,7 @@ export function renderSettings(el, ctx) {
         address: form.address.value.trim(),
         gstNumber: form.gstNumber.value.trim().toUpperCase(),
         panNumber: form.panNumber.value.trim().toUpperCase(),
-        sitesCsv: form.sitesCsv.value.trim(),
+        sitesCsv: cleanSites,
         defaultSlipFooter: existing.defaultSlipFooter || ""
       });
       ctx.toast("Firm profile synced to mobile", "ok");

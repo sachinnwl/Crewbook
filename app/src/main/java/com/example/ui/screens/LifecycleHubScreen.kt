@@ -83,6 +83,7 @@ import com.example.data.model.ExitReason
 import com.example.data.model.ExitSettlement
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.PpeIssue
+import com.example.ui.components.SiteDropdownField
 import com.example.data.model.SettlementStatus
 import com.example.data.model.WorkerTransfer
 import com.example.ui.components.CompactEmptyState
@@ -711,12 +712,13 @@ private fun TransferWorkerDialog(
                         }
                     }
                 }
-                OutlinedTextField(
-                    value = toSite,
-                    onValueChange = { toSite = it },
-                    label = { Text("Destination Site") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                SiteDropdownField(
+                    label = "Destination Site",
+                    selectedSite = toSite,
+                    availableSites = siteOptions,
+                    onSiteSelected = { toSite = DefaultSites.canonicalSiteName(it) },
+                    allowAddNew = true,
+                    testTag = "transfer_site_dropdown"
                 )
                 OutlinedTextField(
                     value = transferDate,
@@ -745,7 +747,7 @@ private fun TransferWorkerDialog(
                 onClick = {
                     val emp = selectedEmp ?: return@Button
                     val firm = selectedFirm ?: return@Button
-                    onConfirm(emp, firm, toSite.trim(), transferDate.trim(), reason.trim(), note.trim())
+                    onConfirm(emp, firm, DefaultSites.canonicalSiteName(toSite), transferDate.trim(), reason.trim(), note.trim())
                 },
                 enabled = selectedEmp != null && selectedFirm != null && toSite.isNotBlank()
             ) { Text("Confirm Transfer") }

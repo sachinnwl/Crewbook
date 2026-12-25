@@ -344,6 +344,20 @@ fun SalarySheetsScreen(
                             }
                         }
 
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth().testTag("salary_rates_carry_forward_pill")
+                        ) {
+                            Text(
+                                text = "Rates carried forward automatically — enter Mandays & OT Days only",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
                         // Strictly separated Actual vs Compliance Salary Sheets (Mandays & OT synced!)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -944,7 +958,7 @@ fun SalarySheetsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val cleaned = newSiteName.trim()
+                        val cleaned = DefaultSites.canonicalSiteName(newSiteName)
                         if (cleaned.isNotEmpty()) {
                             onAddSite(activeFirm, cleaned)
                             onSelectSite(cleaned)

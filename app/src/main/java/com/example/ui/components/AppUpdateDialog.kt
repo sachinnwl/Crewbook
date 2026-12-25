@@ -587,14 +587,32 @@ fun AppUpdateSettingsCard(
                 value = repoInput,
                 onValueChange = { repoInput = it },
                 label = { Text("GitHub Repository") },
-                placeholder = { Text("username/CrewBook") },
-                supportingText = { Text("Paste username/repo or your full GitHub link once.") },
+                placeholder = { Text(AppUpdater.DEFAULT_GITHUB_REPO) },
+                supportingText = {
+                    Text("Official update source: ${AppUpdater.DEFAULT_GITHUB_REPO} (${AppUpdater.DEFAULT_GITHUB_BRANCH})")
+                },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("updater_repo_input")
             )
+            if (repoInput.trim() != AppUpdater.DEFAULT_GITHUB_REPO || branchInput.trim().ifBlank { AppUpdater.DEFAULT_GITHUB_BRANCH } != AppUpdater.DEFAULT_GITHUB_BRANCH) {
+                TextButton(
+                    onClick = {
+                        repoInput = AppUpdater.DEFAULT_GITHUB_REPO
+                        branchInput = AppUpdater.DEFAULT_GITHUB_BRANCH
+                        onSaveConfig(AppUpdater.DEFAULT_GITHUB_REPO, AppUpdater.DEFAULT_GITHUB_BRANCH, tokenInput, autoCheck, false)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.Start)
+                        .testTag("updater_reset_default_button")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Reset to Default (${AppUpdater.DEFAULT_GITHUB_REPO})")
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -738,17 +756,13 @@ fun AppUpdateSettingsCard(
 
             if (repoInput.isBlank()) {
                 Text(
-                    text = if (autoCheck) {
-                        "Auto-check is ON — enter your GitHub repo above (e.g., username/CrewBook) to enable updates."
-                    } else {
-                        "Enter your GitHub repo above (e.g., username/CrewBook) to enable updates."
-                    },
+                    text = "Tap Reset to Default or enter ${AppUpdater.DEFAULT_GITHUB_REPO} to enable updates.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else if (!isRepoValid) {
                 Text(
-                    text = "Format should be username/repo (or paste the full https://github.com/username/repo link).",
+                    text = "Format should be username/repo (default: ${AppUpdater.DEFAULT_GITHUB_REPO}).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.error
                 )

@@ -82,6 +82,7 @@ import com.example.R
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
+import com.example.ui.components.SiteDropdownField
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
@@ -975,11 +976,11 @@ private fun MoveEmployeesSiteDialog(
     }
 
     val effectiveSite = if (customSiteName.isNotBlank()) {
-        customSiteName.trim()
+        DefaultSites.canonicalSiteName(customSiteName)
     } else if (chosenSiteKey == UNASSIGNED_SITE_SENTINEL) {
         ""
     } else {
-        chosenSiteKey
+        DefaultSites.canonicalSiteName(chosenSiteKey)
     }
 
     val canConfirm = !isSaving && (customSiteName.isNotBlank() || chosenSiteKey.isNotEmpty())
@@ -1006,48 +1007,27 @@ private fun MoveEmployeesSiteDialog(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Destination site",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        firmSites.forEach { site ->
-                            FilterChip(
-                                selected = customSiteName.isBlank() && chosenSiteKey.equals(site, ignoreCase = true),
-                                onClick = {
-                                    chosenSiteKey = site
-                                    customSiteName = ""
-                                },
-                                label = { Text(site) },
-                                modifier = Modifier.testTag("move_site_chip_${site.lowercase().replace(" ", "_")}")
-                            )
+                SiteDropdownField(
+                    label = "Destination site",
+                    selectedSite = if (effectiveSite.isBlank()) DefaultSites.ALL_SITES else effectiveSite,
+                    availableSites = firmSites,
+                    onSiteSelected = { picked ->
+                        if (picked == DefaultSites.ALL_SITES) {
+                            chosenSiteKey = UNASSIGNED_SITE_SENTINEL
+                            customSiteName = ""
+                        } else {
+                            chosenSiteKey = DefaultSites.canonicalSiteName(picked)
+                            customSiteName = ""
                         }
-                        FilterChip(
-                            selected = customSiteName.isBlank() && chosenSiteKey == UNASSIGNED_SITE_SENTINEL,
-                            onClick = {
-                                chosenSiteKey = UNASSIGNED_SITE_SENTINEL
-                                customSiteName = ""
-                            },
-                            label = { Text("Unassigned") },
-                            modifier = Modifier.testTag("move_site_chip_unassigned")
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = customSiteName,
-                    onValueChange = { customSiteName = it },
-                    label = { Text("Or enter new site name") },
-                    placeholder = { Text("e.g., Birlanu Plant 2") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("move_new_site_input")
+                    },
+                    includeAllOption = true,
+                    allOptionLabel = "Unassigned",
+                    allowAddNew = true,
+                    onAddNewSite = { newSite ->
+                        chosenSiteKey = DefaultSites.canonicalSiteName(newSite)
+                        customSiteName = ""
+                    },
+                    testTag = "move_site_dropdown"
                 )
 
                 if (firms.size > 1) {

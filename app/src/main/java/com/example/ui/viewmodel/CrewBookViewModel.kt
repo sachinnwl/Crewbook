@@ -157,6 +157,14 @@ class CrewBookViewModel(
                     )
                 }
             }
+            val cleanedSites = repository.cleanDuplicateSitesAndVerifyFirms(currentUserId)
+            cleanedSites.onSuccess { count ->
+                if (count > 0) {
+                    _events.emit(
+                        CrewBookEvent.ShowMessage("Standardized $count site name(s) to Title Case")
+                    )
+                }
+            }
         }
     }
 
@@ -461,12 +469,13 @@ class CrewBookViewModel(
         (salarySlipsState.value as? UiState.Success)?.data.orEmpty()
 
     fun addSiteToFirm(firm: BusinessProfile, newSite: String) {
+        val canonical = DefaultSites.canonicalSiteName(newSite)
         viewModelScope.launch {
             _isSaving.value = true
-            val res = repository.addSiteToFirm(currentUserId, firm, newSite)
+            val res = repository.addSiteToFirm(currentUserId, firm, canonical)
             _isSaving.value = false
             res.fold(
-                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Added site \"$newSite\" to ${DefaultFirms.shortLabelFor(firm)}")) },
+                onSuccess = { _events.emit(CrewBookEvent.ShowMessage("Added site \"$canonical\" to ${DefaultFirms.shortLabelFor(firm)}")) },
                 onFailure = { _events.emit(CrewBookEvent.ShowError(it.message ?: "Failed to add site")) }
             )
         }
@@ -479,7 +488,7 @@ class CrewBookViewModel(
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
-            val cleanSite = targetSite.trim()
+            val cleanSite = DefaultSites.canonicalSiteName(targetSite)
             _isSaving.value = true
             val res = repository.assignSiteBatch(
                 userId = currentUserId,
@@ -953,6 +962,33 @@ class CrewBookViewModel(
         }
     }
 
+    fun cleanSiteTyposAndVerifyFirms(manual: Boolean = true) {
+        viewModelScope.launch {
+            if (manual) _isSaving.value = true
+            val firmClean = repository.cleanupLegacyDuplicateFirms(currentUserId).getOrDefault(0)
+            val siteRes = repository.cleanDuplicateSitesAndVerifyFirms(currentUserId)
+            if (manual) _isSaving.value = false
+            siteRes.fold(
+                onSuccess = { siteClean ->
+                    val total = firmClean + siteClean
+                    if (manual || total > 0) {
+                        val msg = if (total > 0) {
+                            "Cleaned $total site typo(s) & verified firms!"
+                        } else {
+                            "All sites & firms are already clean and verified."
+                        }
+                        _events.emit(CrewBookEvent.ShowMessage(msg))
+                    }
+                },
+                onFailure = { error ->
+                    if (manual) {
+                        _events.emit(CrewBookEvent.ShowError(error.message ?: "Site cleanup failed"))
+                    }
+                }
+            )
+        }
+    }
+
     // ---- Advances ----
 
     fun saveAdvanceEntry(entry: AdvanceEntry, onSaved: (AdvanceEntry) -> Unit = {}) {
@@ -1386,19 +1422,21 @@ class CrewBookViewModel(
 
     fun saveSkillLevel(
         skill: SkillLevel,
-        syncAssignedWorkers: Boolean = false,
+        syncAssignedWorkers: Boolean = true,
         applyActualRates: Boolean = true,
         applyComplianceRates: Boolean = true,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
             _isSaving.value = true
+            val isEdit = skill.id.isNotBlank()
             val res = repository.saveSkillLevel(currentUserId, skill)
             res.fold(
                 onSuccess = { savedId ->
                     val resolved = skill.copy(id = savedId)
                     var syncedCount = 0
-                    if (syncAssignedWorkers && (applyActualRates || applyComplianceRates)) {
+                    val shouldSync = isEdit || syncAssignedWorkers
+                    if (shouldSync && (applyActualRates || applyComplianceRates)) {
                         val assignedIds = currentEmployees()
                             .filter { it.skillLevelId == savedId }
                             .map { it.id }
@@ -1413,7 +1451,7 @@ class CrewBookViewModel(
                         }
                     }
                     _isSaving.value = false
-                    val suffix = if (syncedCount > 0) " • Updated $syncedCount worker(s)" else ""
+                    val suffix = if (syncedCount > 0) " • Overwrote rates for $syncedCount worker(s)" else ""
                     _events.emit(CrewBookEvent.ShowMessage("Saved skill \"${skill.name}\"$suffix"))
                     onDone()
                 },

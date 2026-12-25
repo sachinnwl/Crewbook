@@ -1,4 +1,4 @@
-# CrewBook Desktop Web Companion (v3.3)
+# CrewBook Desktop Web Companion (v3.5)
 
 Live two-way browser mirror of the **CrewBook Android app**, protected by **three layers of security**:
 1. **Owner-Only Google Sign-In:** Locked strictly to `sachin.nwl@gmail.com` — every other Google account is immediately signed out.
@@ -7,7 +7,7 @@ Live two-way browser mirror of the **CrewBook Android app**, protected by **thre
 
 ## Fastest Way to Open & Bookmark on PC
 
-1. Open **`https://sachinnwl.github.io/LABOUR-/`** in Google Chrome.
+1. Open **`https://sachinnwl.github.io/Crewbook/`** in Google Chrome.
 2. Click **Install / Bookmark** (top right or on the Sign-In screen) — or press **`Ctrl+D`** (`⌘+D` on Mac) to save it to your Chrome bookmarks bar.
 3. Click **Sign in with Google**, tap **Approve PC** on your phone, and you're straight in.
 

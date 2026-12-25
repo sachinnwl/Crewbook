@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AppThemeMode
 import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.ui.components.AppUpdateSettingsCard
 import com.example.ui.components.ThemeModePicker
 import com.example.util.UpdateConfig
@@ -116,6 +117,7 @@ fun SettingsScreen(
     onCheckForUpdates: () -> Unit = {},
     onCancelUpdateCheck: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
+    onCleanSiteTypos: () -> Unit = {},
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeModeChange: (AppThemeMode) -> Unit = {}
 ) {
@@ -507,6 +509,22 @@ fun SettingsScreen(
                         }
                     }
 
+                    OutlinedButton(
+                        onClick = onCleanSiteTypos,
+                        enabled = !isSaving,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("clean_site_typos_button")
+                    ) {
+                        Text(
+                            text = "Clean Site Typos & Verify Firms",
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+
                     if (showLetterheads) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
 
@@ -646,7 +664,7 @@ fun SettingsScreen(
                                     address = address.trim(),
                                     gstNumber = gstNumber.trim().uppercase(),
                                     panNumber = panNumber.trim().uppercase(),
-                                    sitesCsv = sitesCsv.trim(),
+                                    sitesCsv = DefaultSites.toCsv(DefaultSites.parseCsv(sitesCsv)),
                                     defaultSlipFooter = footer.trim()
                                 )
                             )

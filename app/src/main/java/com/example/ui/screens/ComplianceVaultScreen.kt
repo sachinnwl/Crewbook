@@ -55,6 +55,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.ComplianceRecord
+import com.example.data.model.DefaultSites
+import com.example.ui.components.SiteDropdownField
 import com.example.data.model.ComplianceRecordStatus
 import com.example.data.model.ComplianceRecordType
 import com.example.data.model.PayrollFormatters
@@ -268,8 +270,21 @@ private fun ComplianceRecordDialog(
                         types.forEach { t -> DropdownMenuItem(text = { Text(t.label) }, onClick = { type = t; typeExp = false }) }
                     }
                 }
+                val compSites = remember(firms, firmId) {
+                    val f = firms.firstOrNull { it.id == firmId }
+                    DefaultSites.parseCsv(f?.sitesCsv.orEmpty()).ifEmpty { listOf("Everest", "Birlanu") }
+                }
                 OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title (e.g. Everest WC Policy)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = site, onValueChange = { site = it }, label = { Text("Site (or All Sites)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                SiteDropdownField(
+                    label = "Site (or All Sites)",
+                    selectedSite = if (site.isBlank()) DefaultSites.ALL_SITES else site,
+                    availableSites = compSites,
+                    onSiteSelected = { picked -> site = if (picked == DefaultSites.ALL_SITES) "" else DefaultSites.canonicalSiteName(picked) },
+                    includeAllOption = true,
+                    allOptionLabel = "All Sites",
+                    allowAddNew = true,
+                    testTag = "compliance_site_dropdown"
+                )
                 OutlinedTextField(value = refNo, onValueChange = { refNo = it }, label = { Text("Licence / Policy / PO Number") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = issueDate, onValueChange = { issueDate = it }, label = { Text("Issue Date") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -293,7 +308,7 @@ private fun ComplianceRecordDialog(
                         ComplianceRecord(
                             id = existing?.id.orEmpty(),
                             firmId = firmId,
-                            siteLocation = site.trim(),
+                            siteLocation = DefaultSites.canonicalSiteName(site),
                             recordType = type.name,
                             title = title.trim(),
                             referenceNumber = refNo.trim(),

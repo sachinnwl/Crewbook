@@ -524,7 +524,6 @@ private fun SkillLevelEditDialog(
         mutableStateOf(existing?.complianceOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
     }
     var notes by remember(existing) { mutableStateOf(existing?.notes.orEmpty()) }
-    var syncAssigned by remember(existing) { mutableStateOf(assignedCount > 0) }
     var applyActual by remember { mutableStateOf(true) }
     var applyComp by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -610,35 +609,26 @@ private fun SkillLevelEditDialog(
                 )
 
                 if (existing != null && assignedCount > 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { syncAssigned = !syncAssigned }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.fillMaxWidth().testTag("skill_auto_sync_banner")
                     ) {
-                        Checkbox(checked = syncAssigned, onCheckedChange = { syncAssigned = it })
-                        Text(
-                            text = "Update rates for all $assignedCount assigned worker(s)",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    if (syncAssigned) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.clickable { applyActual = !applyActual }
-                            ) {
-                                Checkbox(checked = applyActual, onCheckedChange = { applyActual = it })
-                                Text("Actual", style = MaterialTheme.typography.bodySmall)
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.clickable { applyComp = !applyComp }
-                            ) {
-                                Checkbox(checked = applyComp, onCheckedChange = { applyComp = it })
-                                Text("Compliance", style = MaterialTheme.typography.bodySmall)
-                            }
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Auto-Sync Rates",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Text(
+                                text = "Saving automatically overwrites Actual & Compliance rates for all $assignedCount assigned worker(s).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
                         }
                     }
                 }
@@ -669,7 +659,7 @@ private fun SkillLevelEditDialog(
                             sortOrder = existing?.sortOrder ?: nextSortOrder,
                             notes = notes.trim()
                         ),
-                        syncAssigned,
+                        existing != null && assignedCount > 0,
                         applyActual,
                         applyComp
                     )

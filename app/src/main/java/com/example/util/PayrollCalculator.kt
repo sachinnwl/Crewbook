@@ -357,31 +357,34 @@ object PayrollCalculator {
         monthYear: String = attendance.monthYear.ifBlank { PayrollFormatters.currentMonthYear() },
         pendingAdvanceBalance: Double = 0.0
     ): SalarySheetRow {
-        val hoursPerDay = config.hoursPerDay.coerceIn(1.0, 24.0)
-        val otMultiplier = config.otMultiplier.coerceIn(0.1, 10.0)
+        fun safeNonNeg(v: Double, max: Double = Double.MAX_VALUE): Double =
+            if (v.isFinite()) v.coerceIn(0.0, max) else 0.0
 
-        val configuredDaily = employee.dailyRateFor(sheetType)
+        val hoursPerDay = if (config.hoursPerDay.isFinite()) config.hoursPerDay.coerceIn(1.0, 24.0) else 8.0
+        val otMultiplier = if (config.otMultiplier.isFinite()) config.otMultiplier.coerceIn(0.1, 10.0) else 1.0
+
+        val configuredDaily = safeNonNeg(employee.dailyRateFor(sheetType), 500_000.0)
         val dailyRate = when {
             configuredDaily > 0.0 -> configuredDaily
-            employee.baseMonthlySalary > 0.0 -> round2(employee.baseMonthlySalary / 26.0)
+            safeNonNeg(employee.baseMonthlySalary) > 0.0 -> round2(safeNonNeg(employee.baseMonthlySalary) / 26.0)
             else -> 0.0
         }
 
-        val configuredOtHourly = employee.otHourlyRateFor(sheetType)
+        val configuredOtHourly = safeNonNeg(employee.otHourlyRateFor(sheetType), 100_000.0)
         val effectiveOtHourly = if (configuredOtHourly > 0.0) {
             configuredOtHourly
         } else {
             round2((dailyRate / hoursPerDay) * otMultiplier)
         }
 
-        val presentDays = attendance.presentDays.coerceIn(0.0, 31.0)
-        val otDays = attendance.otDays.coerceIn(0.0, 31.0)
-        val otHours = attendance.otHours.coerceIn(0.0, 500.0)
+        val presentDays = safeNonNeg(attendance.presentDays, 31.0)
+        val otDays = safeNonNeg(attendance.otDays, 31.0)
+        val otHours = safeNonNeg(attendance.otHours, 500.0)
 
-        val pieceUnits = attendance.pieceUnits.coerceIn(0.0, 1_000_000.0)
+        val pieceUnits = safeNonNeg(attendance.pieceUnits, 1_000_000.0)
         val isMolding = employee.department.contains("Molding", ignoreCase = true)
         val effectivePieceRate = when {
-            attendance.pieceRate > 0.0 -> attendance.pieceRate
+            safeNonNeg(attendance.pieceRate) > 0.0 -> safeNonNeg(attendance.pieceRate, 100_000.0)
             isMolding -> AttendanceEntry.DEFAULT_MOLDING_PIECE_RATE
             else -> 0.0
         }
@@ -398,7 +401,7 @@ object PayrollCalculator {
             otDays > 0.0 -> roundRupee(otDays * dailyRate * otMultiplier)
             else -> 0.0
         }
-        val grossPay = earnedWages + otPay
+        val grossPay = (earnedWages + otPay).let { if (it.isFinite()) it else 0.0 }
 
         val statutory = calculateStatutory(
             employee = employee,
@@ -410,21 +413,26 @@ object PayrollCalculator {
             effectiveDailyRate = dailyRate
         )
 
-        val enteredAdvance = if (sheetType == SalarySheetType.ACTUAL) attendance.actualAdvance else attendance.complianceAdvance
+        val enteredAdvance = safeNonNeg(
+            if (sheetType == SalarySheetType.ACTUAL) attendance.actualAdvance else attendance.complianceAdvance
+        )
+        val safePendingAdv = safeNonNeg(pendingAdvanceBalance)
         val effectiveAdvance = if (enteredAdvance > 0.0) enteredAdvance else {
             // Auto-pull pending ledger balance (capped to gross minus statutory so net pay isn't negative)
             val available = (grossPay - statutory.totalEmployeeStatutory).coerceAtLeast(0.0)
-            minOf(pendingAdvanceBalance.coerceAtLeast(0.0), available)
+            minOf(safePendingAdv, available)
         }
-        val otherDed = if (sheetType == SalarySheetType.ACTUAL) attendance.actualOtherDeduction else attendance.complianceOtherDeduction
+        val otherDed = safeNonNeg(
+            if (sheetType == SalarySheetType.ACTUAL) attendance.actualOtherDeduction else attendance.complianceOtherDeduction
+        )
         val carryForward = when {
-            attendance.advanceCarryForward > 0.0 -> attendance.advanceCarryForward
-            pendingAdvanceBalance > effectiveAdvance -> (pendingAdvanceBalance - effectiveAdvance).coerceAtLeast(0.0)
+            safeNonNeg(attendance.advanceCarryForward) > 0.0 -> safeNonNeg(attendance.advanceCarryForward)
+            safePendingAdv > effectiveAdvance -> (safePendingAdv - effectiveAdvance).coerceAtLeast(0.0)
             else -> 0.0
         }
 
         val totalDeductions = statutory.totalEmployeeStatutory + effectiveAdvance + otherDed
-        val netPay = grossPay - totalDeductions
+        val netPay = (grossPay - totalDeductions).let { if (it.isFinite()) it else 0.0 }
 
         return SalarySheetRow(
             employee = employee,

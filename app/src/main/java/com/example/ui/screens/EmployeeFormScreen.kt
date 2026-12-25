@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeDoc
 import com.example.data.model.EmployeeDocType
@@ -78,6 +79,7 @@ import com.example.data.model.SkillLevel
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.KycOcrReviewDialog
+import com.example.ui.components.SiteDropdownField
 import com.example.util.KycOcrEngine
 import com.example.util.KycOcrResult
 import com.example.util.ParsedEcrEntry
@@ -99,6 +101,7 @@ fun EmployeeFormScreen(
     onBack: () -> Unit,
     onSave: (Employee) -> Unit,
     onSaveWithDocs: ((Employee, Map<EmployeeDocType, String>, Set<EmployeeDocType>) -> Unit)? = null,
+    onAddSiteToFirm: ((BusinessProfile, String) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onImportCsv: ((
         targetFirm: BusinessProfile,
@@ -123,16 +126,34 @@ fun EmployeeFormScreen(
         )
     }
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: DefaultFirms.list.first()
+    val computedNextCode = remember(existingEmployees, selectedFirm.id, selectedFirm.shortCode, selectedFirm.companyName, suggestedEmpCode) {
+        if (existingEmployees.isNotEmpty()) {
+            PayrollFormatters.generateNextEmpCodeForFirm(
+                allEmployees = existingEmployees,
+                firmId = selectedFirm.id,
+                firmShortCode = selectedFirm.shortCode,
+                firmName = selectedFirm.companyName
+            )
+        } else {
+            suggestedEmpCode
+        }
+    }
+    var empCodeManuallyEdited by remember(existingEmployee?.id) { mutableStateOf(isEdit) }
     var fullName by remember(existingEmployee, prefillCandidate) {
         mutableStateOf(existingEmployee?.fullName ?: prefillCandidate?.fullName.orEmpty())
     }
-    var empCode by remember(existingEmployee) { mutableStateOf(existingEmployee?.empCode?.ifBlank { suggestedEmpCode } ?: suggestedEmpCode) }
+    var empCode by remember(existingEmployee) {
+        mutableStateOf(existingEmployee?.empCode?.ifBlank { computedNextCode } ?: computedNextCode)
+    }
     var designation by remember(existingEmployee, prefillCandidate) {
         mutableStateOf(existingEmployee?.designation ?: prefillCandidate?.skillTrade.orEmpty())
     }
     var department by remember(existingEmployee) { mutableStateOf(existingEmployee?.department.orEmpty()) }
     var siteLocation by remember(existingEmployee, prefillCandidate) {
-        mutableStateOf(existingEmployee?.siteLocation ?: prefillCandidate?.preferredSite.orEmpty())
+        mutableStateOf(DefaultSites.canonicalSiteName(existingEmployee?.siteLocation ?: prefillCandidate?.preferredSite.orEmpty()))
+    }
+    val firmSites = remember(selectedFirm, existingEmployees) {
+        DefaultSites.sitesForFirm(selectedFirm, existingEmployees)
     }
     var status by remember(existingEmployee) { mutableStateOf(existingEmployee?.statusEnum ?: EmploymentStatus.ACTIVE) }
     var dateOfJoining by remember(existingEmployee) { mutableStateOf(PayrollFormatters.normalizeDateToIso(existingEmployee?.dateOfJoining.orEmpty())) }
@@ -400,7 +421,17 @@ fun EmployeeFormScreen(
                     firms.forEach { firm ->
                         FilterChip(
                             selected = selectedFirmId == firm.id,
-                            onClick = { selectedFirmId = firm.id },
+                            onClick = {
+                                selectedFirmId = firm.id
+                                if (!empCodeManuallyEdited) {
+                                    empCode = PayrollFormatters.generateNextEmpCodeForFirm(
+                                        allEmployees = existingEmployees,
+                                        firmId = firm.id,
+                                        firmShortCode = firm.shortCode,
+                                        firmName = firm.companyName
+                                    )
+                                }
+                            },
                             label = { Text(DefaultFirms.shortLabelFor(firm)) },
                             modifier = Modifier.testTag("form_firm_${firm.id}")
                         )
@@ -420,11 +451,24 @@ fun EmployeeFormScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = empCode,
-                        onValueChange = { empCode = it },
+                        onValueChange = {
+                            empCode = it
+                            empCodeManuallyEdited = true
+                        },
                         label = { Text("Emp Code") },
+                        supportingText = {
+                            if (!isEdit) {
+                                Text(
+                                    if (!empCodeManuallyEdited) "Next for ${DefaultFirms.shortLabelFor(selectedFirm)}"
+                                    else "Custom code (suggested: $computedNextCode)"
+                                )
+                            }
+                        },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(0.45f)
+                        modifier = Modifier
+                            .weight(0.46f)
+                            .testTag("emp_code_input")
                     )
                     OutlinedTextField(
                         value = designation,
@@ -435,41 +479,32 @@ fun EmployeeFormScreen(
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
-                            .weight(0.55f)
+                            .weight(0.54f)
                             .testTag("emp_designation_input")
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = department,
-                        onValueChange = { department = it },
-                        label = { Text("Department") },
-                        placeholder = { Text("Maintenance") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    OutlinedTextField(
-                        value = siteLocation,
-                        onValueChange = { siteLocation = it },
-                        label = { Text("Company / Site") },
-                        placeholder = { Text("Everest / Birlanu") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (selectedFirm.sitesList.isNotEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        selectedFirm.sitesList.take(4).forEach { preset ->
-                            FilterChip(
-                                selected = siteLocation.equals(preset, ignoreCase = true),
-                                onClick = { siteLocation = preset },
-                                label = { Text(preset, maxLines = 1) }
-                            )
-                        }
-                    }
-                }
+                OutlinedTextField(
+                    value = department,
+                    onValueChange = { department = it },
+                    label = { Text("Department") },
+                    placeholder = { Text("Maintenance") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SiteDropdownField(
+                    label = "Contract Site *",
+                    selectedSite = siteLocation,
+                    availableSites = firmSites,
+                    onSiteSelected = { siteLocation = it },
+                    allowAddNew = true,
+                    onAddNewSite = { newSite ->
+                        onAddSiteToFirm?.invoke(selectedFirm, newSite)
+                    },
+                    placeholder = "Select site for ${DefaultFirms.shortLabelFor(selectedFirm)}",
+                    supportingText = "Pick from dropdown or tap + Add New Site… (prevents spelling duplicates)",
+                    testTag = "emp_site_dropdown"
+                )
                 Text("Status", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     EmploymentStatus.entries.forEach { st ->
@@ -980,7 +1015,7 @@ fun EmployeeFormScreen(
                         fullName = trimmedName,
                         designation = designation.trim(),
                         department = department.trim(),
-                        siteLocation = siteLocation.trim(),
+                        siteLocation = DefaultSites.canonicalSiteName(siteLocation),
                         employmentStatus = status.name,
                         dateOfJoining = dateOfJoining,
                         dateOfBirth = dateOfBirth,

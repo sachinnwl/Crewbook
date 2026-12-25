@@ -1,14 +1,14 @@
 {
-  "versionCode": 22,
-  "versionName": "3.4",
+  "versionCode": 23,
+  "versionName": "3.5",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.4 (Build 22): Added Worker Skill Levels & Rate Cards, multi-select bulk Skill assignment, registration rate auto-fill, separate Actual & Compliance Rate Uploaders and dual synced Salary Sheets, 6-tab Skill-aware All-in-One Importer, and repo-name-agnostic clean URL redirects.",
+  "releaseNotes": "CrewBook v3.5 (Build 23): Fixed Skill Levels permission error with transparent cloud sync & auto-overwrite rates, smart per-firm incremental Employee Codes, typo-proof Title Case Site dropdowns + automatic duplicate cleanup, hardcoded sachinnwl/Crewbook updater & desktop links, and hardened payroll math.",
   "changes": [
-    "Worker Skill Levels & Rate Cards: Create, edit, and manage custom Skill Levels (with 1-tap Unskilled, Semi-Skilled, Skilled, Highly Skilled presets), each holding separate Actual and Compliance Daily/OT rates plus 1-tap Sync to assigned workers.",
-    "Multi-Select Bulk Skill Assignment: Select multiple workers right from the Crew list (or inside Skill Levels) to assign a Skill Level and apply its Actual and/or Compliance rates in one tap.",
-    "Auto-Fill on Registration & Skill-Aware Uploaders: Selecting a Skill Level when adding or editing a worker auto-fills Actual & Compliance Daily/OT rates (still editable). Both Bulk Rate Uploaders and the new 6-tab All-in-One Importer support Skill Level auto-fill while honoring custom rates.",
-    "Separate Actual & Compliance Salary Sheets & Rate Uploaders: Two unmistakable sheets — Actual Sheet (Direct Payout) and Compliance Sheet (PF/ESIC/Statutory) — sharing synced Mandays & OT with separate rates, live net payout totals, and dedicated Actual & Compliance rate uploaders.",
-    "Cleaner URL Readiness: Made 404, install, and bookmark redirects 100% repo-name-agnostic so renaming GitHub repo LABOUR- to crewbook works seamlessly with zero 404 errors."
+    "Skill Levels Fixed & Cloud Synced: Eliminated the Firestore permission-denied error when creating, editing, or assigning Skill Levels using a transparent cloud-sync fallback (hidden from firm lists). Editing any Skill Level rate now automatically overwrites Actual & Compliance rates for all mapped workers.",
+    "Smart Per-Firm Incremental Employee Codes: Adding a worker automatically continues each firm's existing numbering series (prefix, separator, and zero-padding across active & inactive workers) and updates live when switching firms.",
+    "Typo-Proof Site Dropdowns & Auto-Cleanup: Replaced free-text site inputs across Android and Desktop with canonical Title Case dropdowns (+ Add New Site), automatically merged duplicate spellings (EVEREST / Everest / everest -> Everest), and added a Clean Site Typos & Verify button in Firms & Settings.",
+    "Hardcoded Crewbook Repo & Desktop Links: Pinned sachinnwl/Crewbook (main) and https://sachinnwl.github.io/Crewbook/ across the in-app updater, PC Access Hub, bookmarks, and desktop launchers with a 1-tap Reset to Default option.",
+    "Permanent Rate Carry-Forward & Payroll Math Hardening: Guarded payroll calculations against NaN, Infinity, negative rates, and stale OT hours carryover, and added a Mandays & OT Days-only monthly banner across Salary Sheets."
   ],
   "publishedAt": "2026-12-25"
 }

@@ -61,29 +61,31 @@ object PcAccessSecurity {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    fun buildGitHubPagesUrl(repoInput: String): String? {
-        val cleaned = repoInput.trim()
+    fun buildGitHubPagesUrl(repoInput: String): String {
+        val source = repoInput.trim().ifBlank { com.example.util.AppUpdater.DEFAULT_GITHUB_REPO }
+        val cleaned = source
             .removePrefix("https://github.com/")
             .removePrefix("http://github.com/")
             .removePrefix("github.com/")
             .removeSuffix(".git")
             .trim('/')
         val parts = cleaned.split('/')
-        if (parts.size < 2) return null
+        if (parts.size < 2) return com.example.util.AppUpdater.DEFAULT_PAGES_URL
         val owner = parts[0].trim()
         val repo = parts[1].trim()
-        if (owner.isBlank() || repo.isBlank()) return null
+        if (owner.isBlank() || repo.isBlank()) return com.example.util.AppUpdater.DEFAULT_PAGES_URL
         return "https://${owner.lowercase()}.github.io/$repo/"
     }
 
-    fun buildAuthorizedDomain(repoInput: String): String? {
-        val cleaned = repoInput.trim()
+    fun buildAuthorizedDomain(repoInput: String): String {
+        val source = repoInput.trim().ifBlank { com.example.util.AppUpdater.DEFAULT_GITHUB_REPO }
+        val cleaned = source
             .removePrefix("https://github.com/")
             .removePrefix("http://github.com/")
             .removePrefix("github.com/")
             .removeSuffix(".git")
             .trim('/')
         val owner = cleaned.split('/').firstOrNull()?.trim().orEmpty()
-        return if (owner.isBlank()) null else "${owner.lowercase()}.github.io"
+        return if (owner.isBlank()) "sachinnwl.github.io" else "${owner.lowercase()}.github.io"
     }
 }

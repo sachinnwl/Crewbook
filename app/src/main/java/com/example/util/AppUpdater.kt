@@ -29,8 +29,8 @@ import java.util.Date
 import java.util.Locale
 
 data class UpdateConfig(
-    val repoInput: String = "",
-    val branch: String = "main",
+    val repoInput: String = AppUpdater.DEFAULT_GITHUB_REPO,
+    val branch: String = AppUpdater.DEFAULT_GITHUB_BRANCH,
     val githubToken: String = "",
     val autoCheckOnLaunch: Boolean = true,
     val lastCheckedAtMs: Long = 0L
@@ -81,6 +81,10 @@ sealed interface UpdateState {
 }
 
 object AppUpdater {
+    const val DEFAULT_GITHUB_REPO = "sachinnwl/Crewbook"
+    const val DEFAULT_GITHUB_BRANCH = "main"
+    const val DEFAULT_PAGES_URL = "https://sachinnwl.github.io/Crewbook/"
+
     private const val PREFS_NAME = "crewbook_updater_prefs"
     private const val KEY_REPO = "github_repo"
     private const val KEY_BRANCH = "github_branch"
@@ -112,9 +116,20 @@ object AppUpdater {
 
     fun loadConfig(context: Context): UpdateConfig {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawRepo = prefs.getString(KEY_REPO, null)?.trim().orEmpty()
+        val normalized = normalizeGitHubRepo(rawRepo)
+        val resolvedRepo = when {
+            rawRepo.isBlank() || normalized == null -> DEFAULT_GITHUB_REPO
+            normalized.equals("sachinnwl/LABOUR-", ignoreCase = true) -> DEFAULT_GITHUB_REPO
+            else -> rawRepo
+        }
+        val resolvedBranch = prefs.getString(KEY_BRANCH, null)?.trim().orEmpty().ifBlank { DEFAULT_GITHUB_BRANCH }
+        if (resolvedRepo != rawRepo) {
+            prefs.edit().putString(KEY_REPO, resolvedRepo).putString(KEY_BRANCH, resolvedBranch).apply()
+        }
         return UpdateConfig(
-            repoInput = prefs.getString(KEY_REPO, "") ?: "",
-            branch = prefs.getString(KEY_BRANCH, "main")?.ifBlank { "main" } ?: "main",
+            repoInput = resolvedRepo,
+            branch = resolvedBranch,
             githubToken = prefs.getString(KEY_TOKEN, "") ?: "",
             autoCheckOnLaunch = prefs.getBoolean(KEY_AUTO_CHECK, true),
             lastCheckedAtMs = prefs.getLong(KEY_LAST_CHECK, 0L)
@@ -653,6 +668,17 @@ class AppUpdaterController(
         } else if (_state.value is UpdateState.NotConfigured) {
             _state.value = UpdateState.Idle
         }
+    }
+
+    fun resetToDefaultRepo(checkAfterReset: Boolean = false) {
+        val current = _config.value
+        saveConfig(
+            repoInput = AppUpdater.DEFAULT_GITHUB_REPO,
+            branch = AppUpdater.DEFAULT_GITHUB_BRANCH,
+            githubToken = current.githubToken,
+            autoCheckOnLaunch = current.autoCheckOnLaunch,
+            checkAfterSave = checkAfterReset
+        )
     }
 
     fun autoCheckIfEnabled() {

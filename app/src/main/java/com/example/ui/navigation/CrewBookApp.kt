@@ -994,6 +994,7 @@ fun CrewBookApp(
                             onCheckForUpdates = { updater.checkForUpdates(manual = true) },
                             onCancelUpdateCheck = updater::cancelCheck,
                             onOpenUpdateDialog = updater::reopenDialog,
+                            onCleanSiteTypos = { viewModel.cleanSiteTyposAndVerifyFirms(manual = true) },
                             themeMode = userPrefs.themeMode,
                             onThemeModeChange = onThemeModeChange
                         )
@@ -1121,6 +1122,7 @@ fun CrewBookApp(
                             prefillCandidate = candidateForHire,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
+                            onAddSiteToFirm = viewModel::addSiteToFirm,
                             onBack = {
                                 pendingHireCandidate = null
                                 navController.popBackStack()
@@ -1182,6 +1184,7 @@ fun CrewBookApp(
                             skillLevels = skillLevels,
                             suggestedEmpCode = PayrollFormatters.generateNextEmpCode(employeesList, defaultFirmPrefix),
                             isSaving = isSaving,
+                            onAddSiteToFirm = viewModel::addSiteToFirm,
                             onBack = { navController.popBackStack() },
                             onSave = { emp ->
                                 viewModel.saveEmployee(emp) {
