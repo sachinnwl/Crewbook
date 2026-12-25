@@ -1,12 +1,12 @@
 {
-  "versionCode": 17,
-  "versionName": "2.9",
+  "versionCode": 18,
+  "versionName": "3.0",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v2.9 (Build 17): Full Desktop Web Companion (web/) synced two-way with mobile via Google Sign-In & Firestore, wide-screen Android layout polish for tablets/desktops, and a collapsed-by-default compact scrollable What's New changelog in Settings.",
+  "releaseNotes": "CrewBook v3.0 (Build 18): Owner-locked Desktop Web Companion with live Android Approve/Deny popup, matching 4-digit verification code, rotating SHA-256 6-digit pairing code, PC & Desktop Access hub in More with remote Revoke, auto-publishing GitHub Pages workflow, and double-click Windows/Mac launchers.",
   "changes": [
-    "CrewBook Desktop Web Companion: Full browser mirror of every mobile module inside web/ with live two-way Google Sign-In and Firestore sync across laptops and phones.",
-    "Wide-Screen Android Layout: Side-by-side Action Inbox and Contract Sites Hub on tablets/desktops plus comfortable centered max-width layouts for Settings and Site Command Center.",
-    "Compact Scrollable Changelog: What's New in Settings now starts collapsed by default and opens inside a short 220dp scrollable window so lower settings remain immediately reachable."
+    "Owner-Locked PC Access Security: Desktop Web Companion is locked strictly to sachin.nwl@gmail.com and requires either a live Approve/Deny pop-up on your phone (with matching 4-digit code) or a rotating SHA-256 6-digit pairing code.",
+    "PC & Desktop Access Hub (More): Master Allow PC Access toggle, large 6-digit pairing code with live countdown, active/pending PC sessions with one-tap Approve/Revoke, and automatic PC URL with Copy & Share buttons.",
+    "Zero-Command Launch & Auto-Publishing: Added a GitHub Actions workflow to auto-publish web/ to GitHub Pages plus double-click Windows & Mac launchers, and aligned RA Bills, Compliance & Safety Incident dropdown values on desktop."
   ],
-  "publishedAt": "2026-12-24"
+  "publishedAt": "2026-12-25"
 }

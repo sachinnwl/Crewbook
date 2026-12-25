@@ -208,3 +208,103 @@ export async function batchUpsertDocs(uid, colName, items, existingIdsSet) {
     await batch.commit();
   }
 }
+
+// ---- Desktop / PC Access Security (Owner Email Lock + Phone Approve + SHA-256 6-Digit Code) ----
+export const OWNER_EMAIL = "sachin.nwl@gmail.com";
+export const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+
+export async function sha256Hex(text) {
+  const data = new TextEncoder().encode(String(text || "").trim());
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function detectDeviceLabel() {
+  const ua = navigator.userAgent || "";
+  const os = /Windows/i.test(ua) ? "Windows"
+    : /Macintosh|Mac OS/i.test(ua) ? "Mac"
+    : /CrOS/i.test(ua) ? "Chromebook"
+    : /Linux/i.test(ua) ? "Linux"
+    : /Android/i.test(ua) ? "Android"
+    : /iPhone|iPad/i.test(ua) ? "iOS" : "PC";
+  const br = /Edg\//i.test(ua) ? "Edge"
+    : /Chrome\//i.test(ua) ? "Chrome"
+    : /Firefox\//i.test(ua) ? "Firefox"
+    : /Safari\//i.test(ua) ? "Safari" : "Browser";
+  return `${os} • ${br}`.slice(0, 120);
+}
+
+export function subscribePcAccessConfig(uid, onData, onError) {
+  const ref = doc(db, "users", uid, "pc_access_config", "default");
+  return onSnapshot(
+    ref,
+    (snap) => onData(snap.exists() ? { id: snap.id, ...snap.data() } : { enabled: true, pairingCodeHash: "", pairingExpiresAt: 0 }),
+    (err) => onError?.(err)
+  );
+}
+
+export function subscribePcSession(uid, sessionId, onData, onError) {
+  const ref = doc(db, "users", uid, "pc_sessions", safeId(sessionId));
+  return onSnapshot(
+    ref,
+    (snap) => onData(snap.exists() ? { id: snap.id, ...snap.data() } : null),
+    (err) => onError?.(err)
+  );
+}
+
+export async function createOrRequestPcSession(uid, sessionId, matchCode, deviceLabel, isExisting) {
+  const id = safeId(sessionId);
+  const ref = doc(db, "users", uid, "pc_sessions", id);
+  const now = Date.now();
+  const base = {
+    deviceLabel: String(deviceLabel || "PC Browser").slice(0, 120),
+    matchCode: String(matchCode || "0000").slice(0, 16),
+    status: "PENDING",
+    approvedVia: "",
+    requestedAtMs: now,
+    approvedAtMs: 0,
+    expiresAtMs: 0,
+    lastSeenAtMs: now,
+    updatedAt: serverTimestamp()
+  };
+  if (isExisting) {
+    await setDoc(ref, base, { merge: true });
+  } else {
+    await setDoc(ref, { ...base, userId: uid, createdAt: serverTimestamp() });
+  }
+}
+
+export async function approvePcSessionByCode(uid, sessionId, matchCode, deviceLabel, isExisting) {
+  const id = safeId(sessionId);
+  const ref = doc(db, "users", uid, "pc_sessions", id);
+  const now = Date.now();
+  const base = {
+    deviceLabel: String(deviceLabel || "PC Browser").slice(0, 120),
+    matchCode: String(matchCode || "0000").slice(0, 16),
+    status: "APPROVED",
+    approvedVia: "CODE",
+    requestedAtMs: now,
+    approvedAtMs: now,
+    expiresAtMs: now + SESSION_TTL_MS,
+    lastSeenAtMs: now,
+    updatedAt: serverTimestamp()
+  };
+  if (isExisting) {
+    await setDoc(ref, base, { merge: true });
+  } else {
+    await setDoc(ref, { ...base, userId: uid, createdAt: serverTimestamp() });
+  }
+}
+
+export async function revokePcSession(uid, sessionId) {
+  const ref = doc(db, "users", uid, "pc_sessions", safeId(sessionId));
+  await setDoc(ref, {
+    status: "REVOKED",
+    approvedVia: "",
+    approvedAtMs: 0,
+    expiresAtMs: 0,
+    lastSeenAtMs: Date.now(),
+    updatedAt: serverTimestamp()
+  }, { merge: true });
+}
+

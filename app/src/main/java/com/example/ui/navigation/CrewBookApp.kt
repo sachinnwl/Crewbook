@@ -100,9 +100,13 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SiteCommandCenterScreen
 import com.example.ui.screens.SiteProfitScreen
 import com.example.data.firestore.LifecycleRepository
+import com.example.data.firestore.PcAccessRepository
 import com.example.data.model.ComplianceRecordStatus
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.IncidentStatus
+import com.example.data.model.PcAccessSecurity
+import com.example.data.model.PcSession
+import com.example.data.model.PcSessionStatus
 import com.example.data.model.RaBillStatus
 import com.example.data.model.SettlementStatus
 import com.example.ui.screens.BonusGratuityScreen
@@ -110,6 +114,8 @@ import com.example.ui.screens.ClraRegistersScreen
 import com.example.ui.screens.ComplianceVaultScreen
 import com.example.ui.screens.HrLettersScreen
 import com.example.ui.screens.LifecycleHubScreen
+import com.example.ui.screens.PcAccessRequestDialog
+import com.example.ui.screens.PcAccessScreen
 import com.example.ui.screens.RaBillsScreen
 import com.example.ui.screens.SiteIncidentsScreen
 import com.example.ui.components.AffectedWorkersDialog
@@ -135,6 +141,7 @@ import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySlipPdfGenerator
 import com.example.util.XlsxEngine
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val DASHBOARD = "dashboard"
@@ -164,6 +171,7 @@ private object Routes {
     const val SITE_INCIDENTS = "site_incidents"
     const val HR_LETTERS = "hr_letters?employeeId={employeeId}"
     const val BONUS_GRATUITY = "bonus_gratuity"
+    const val PC_ACCESS = "pc_access"
 
     fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
     fun hrLetters(employeeId: String = "") =
@@ -286,6 +294,23 @@ fun CrewBookApp(
     val slipMonthFilter by viewModel.slipMonthFilter.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     var pendingHireCandidate by remember { mutableStateOf<Candidate?>(null) }
+
+    val pcAccessRepo = remember(context) { PcAccessRepository(context) }
+    val pcConfig by remember(pcAccessRepo, currentUserId) {
+        pcAccessRepo.observeConfig(currentUserId)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val pcSessions by remember(pcAccessRepo, currentUserId) {
+        pcAccessRepo.observeSessions(currentUserId)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    var activePairingCode by remember { mutableStateOf("") }
+    var activePairingExpiresAtMs by remember { mutableStateOf(0L) }
+    var dismissedPcRequestIds by remember { mutableStateOf(setOf<String>()) }
+    val pendingPcSessions = remember(pcSessions) {
+        pcSessions.filter { it.statusEnum == PcSessionStatus.PENDING }
+    }
+    val nextPopupSession: PcSession? = remember(pendingPcSessions, dismissedPcRequestIds) {
+        pendingPcSessions.firstOrNull { it.id !in dismissedPcRequestIds }
+    }
 
     val employeesList = (employeesState as? UiState.Success)?.data.orEmpty()
     val slipsList = (slipsState as? UiState.Success)?.data.orEmpty()
@@ -911,6 +936,7 @@ fun CrewBookApp(
                             onOpenComplianceVault = { navController.navigate(Routes.COMPLIANCE_VAULT) },
                             onOpenBonusGratuity = { navController.navigate(Routes.BONUS_GRATUITY) },
                             onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
+                            onOpenPcAccess = { navController.navigate(Routes.PC_ACCESS) },
                             unreturnedPpeCount = unreturnedPpeCount,
                             openHeadcountCount = openHeadcountCount,
                             pendingBankIssuesCount = pendingBankIssuesCount,
@@ -934,6 +960,8 @@ fun CrewBookApp(
                             openIncidentsCount = remember(siteIncidents) {
                                 siteIncidents.count { it.statusEnum != IncidentStatus.CLOSED }
                             },
+                            pendingPcCount = pendingPcSessions.size,
+                            pcAccessEnabled = pcConfig?.enabled ?: true,
                             onSignOut = {
                                 signOutUser(
                                     credentialManager = credentialManager,
@@ -1538,6 +1566,78 @@ fun CrewBookApp(
                             )
                         }
                     }
+
+                    composable(Routes.PC_ACCESS) {
+                        ModuleScaffold(title = "PC & Desktop Access", onBack = { navController.popBackStack() }) {
+                            PcAccessScreen(
+                                config = pcConfig,
+                                sessions = pcSessions,
+                                activePairingCode = activePairingCode,
+                                activePairingExpiresAtMs = activePairingExpiresAtMs,
+                                githubRepo = updateConfig.repoInput,
+                                ownerEmail = userEmail,
+                                onToggleEnabled = { nextEnabled ->
+                                    scope.launch {
+                                        val res = pcAccessRepo.setEnabled(
+                                            userId = currentUserId,
+                                            ownerEmail = userEmail,
+                                            enabled = nextEnabled,
+                                            existingCreatedAt = pcConfig?.createdAt
+                                        )
+                                        snackbarHostState.showSnackbar(
+                                            if (res.isSuccess) {
+                                                if (nextEnabled) "PC access enabled" else "PC access paused on all browsers"
+                                            } else res.exceptionOrNull()?.message ?: "Could not update PC access"
+                                        )
+                                    }
+                                },
+                                onGenerateNewCode = {
+                                    val code = PcAccessSecurity.generateSixDigitCode()
+                                    val hash = PcAccessSecurity.sha256Hex(code)
+                                    val expiresAt = System.currentTimeMillis() + PcAccessSecurity.PAIRING_CODE_TTL_MS
+                                    activePairingCode = code
+                                    activePairingExpiresAtMs = expiresAt
+                                    scope.launch {
+                                        val res = pcAccessRepo.publishPairingCode(
+                                            userId = currentUserId,
+                                            ownerEmail = userEmail,
+                                            enabled = pcConfig?.enabled ?: true,
+                                            codeHash = hash,
+                                            expiresAtMs = expiresAt
+                                        )
+                                        if (res.isFailure) {
+                                            snackbarHostState.showSnackbar(res.exceptionOrNull()?.message ?: "Failed to publish code")
+                                        }
+                                    }
+                                },
+                                onApproveSession = { session ->
+                                    scope.launch {
+                                        val res = pcAccessRepo.updateSessionStatus(currentUserId, session.id, PcSessionStatus.APPROVED, "POPUP")
+                                        snackbarHostState.showSnackbar(
+                                            if (res.isSuccess) "Approved ${session.deviceLabel.ifBlank { "PC" }}"
+                                            else res.exceptionOrNull()?.message ?: "Approval failed"
+                                        )
+                                    }
+                                },
+                                onDenySession = { session ->
+                                    scope.launch {
+                                        pcAccessRepo.updateSessionStatus(currentUserId, session.id, PcSessionStatus.DENIED)
+                                        snackbarHostState.showSnackbar("Denied ${session.deviceLabel.ifBlank { "PC" }}")
+                                    }
+                                },
+                                onRevokeSession = { session ->
+                                    scope.launch {
+                                        pcAccessRepo.updateSessionStatus(currentUserId, session.id, PcSessionStatus.REVOKED)
+                                        snackbarHostState.showSnackbar("Revoked ${session.deviceLabel.ifBlank { "PC" }}")
+                                    }
+                                },
+                                onDeleteSession = { session ->
+                                    scope.launch { pcAccessRepo.deleteSession(currentUserId, session.id) }
+                                },
+                                onCopyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1581,6 +1681,32 @@ fun CrewBookApp(
             onOpenActionTool = {
                 inspectedAnomaly = null
                 dispatchAnomaly(alert)
+            }
+        )
+    }
+
+    nextPopupSession?.let { session ->
+        PcAccessRequestDialog(
+            session = session,
+            onApprove = {
+                dismissedPcRequestIds = dismissedPcRequestIds + session.id
+                scope.launch {
+                    val res = pcAccessRepo.updateSessionStatus(currentUserId, session.id, PcSessionStatus.APPROVED, "POPUP")
+                    snackbarHostState.showSnackbar(
+                        if (res.isSuccess) "PC Approved: ${session.deviceLabel.ifBlank { "Browser" }}"
+                        else res.exceptionOrNull()?.message ?: "Could not approve PC"
+                    )
+                }
+            },
+            onDeny = {
+                dismissedPcRequestIds = dismissedPcRequestIds + session.id
+                scope.launch {
+                    pcAccessRepo.updateSessionStatus(currentUserId, session.id, PcSessionStatus.DENIED)
+                    snackbarHostState.showSnackbar("PC Request Denied")
+                }
+            },
+            onDismiss = {
+                dismissedPcRequestIds = dismissedPcRequestIds + session.id
             }
         )
     }

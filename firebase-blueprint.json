@@ -100,6 +100,40 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp written via FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "employeeId", "employeeName", "monthYear", "periodLabel", "netPay", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "PcAccessConfig": {
+      "title": "PcAccessConfig",
+      "description": "Desktop companion master switch and SHA-256 hashed 6-digit pairing code metadata scoped to the owner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "enabled": { "type": "boolean", "description": "Master switch allowing or pausing desktop access." },
+        "pairingCodeHash": { "type": "string", "description": "SHA-256 hex hash of the active 6-digit pairing code." },
+        "pairingExpiresAt": { "type": "number", "description": "Epoch milliseconds when the current pairing code expires." },
+        "ownerEmail": { "type": "string", "description": "Authorized owner Google email address." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "createdAt", "updatedAt"]
+    },
+    "PcSession": {
+      "title": "PcSession",
+      "description": "Desktop browser session request approved, denied, or revoked from the owner's Android app.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "deviceLabel": { "type": "string", "description": "Browser and OS label for the requesting PC." },
+        "matchCode": { "type": "string", "description": "4-digit visual match code shown on both PC and phone." },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DENIED", "REVOKED"], "description": "Approval state." },
+        "approvedVia": { "type": "string", "enum": ["", "POPUP", "CODE"], "description": "Approval mechanism used." },
+        "requestedAtMs": { "type": "number", "description": "Epoch ms when requested." },
+        "approvedAtMs": { "type": "number", "description": "Epoch ms when approved." },
+        "expiresAtMs": { "type": "number", "description": "Epoch ms when session expires." },
+        "lastSeenAtMs": { "type": "number", "description": "Epoch ms of last heartbeat." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -114,6 +148,14 @@
     "/users/{userId}/salary_slips/{slipId}": {
       "schema": { "$ref": "#/entities/SalarySlip" },
       "description": "Monthly salary slips scoped to the authenticated contractor and assigned to a firm."
+    },
+    "/users/{userId}/pc_access_config/{configId}": {
+      "schema": { "$ref": "#/entities/PcAccessConfig" },
+      "description": "Owner PC access master switch and hashed 6-digit pairing code."
+    },
+    "/users/{userId}/pc_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/PcSession" },
+      "description": "PC browser approval requests and active sessions."
     }
   }
 }

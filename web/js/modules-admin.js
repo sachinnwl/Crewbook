@@ -89,7 +89,7 @@ export function renderRaBills(el, ctx) {
               const due = num(b.netReceivable) - num(b.receivedAmount);
               const over = isOverdue(b);
               const pillCls = b.status === "PAID" ? "ok" : over ? "err" : "warn";
-              const pillTxt = b.status === "PAID" ? "PAID" : over ? "OVERDUE" : b.status || "SENT";
+              const pillTxt = b.status === "PAID" ? "PAID" : over ? "OVERDUE" : b.status || "SUBMITTED";
               return `<tr>
                 <td class="mono bold">${esc(b.billNumber || b.id)}</td>
                 <td>${esc(b.siteLocation || "")}${b.challanAttached ? ' <span class="pill ok">Challan</span>' : ""}</td>
@@ -187,7 +187,7 @@ function openRaBillModal(ctx, existing, onDone) {
       <div class="field"><label>Received Amount (₹)</label><input class="input mono" type="number" step="0.01" name="receivedAmount" value="${num(existing?.receivedAmount)}" /></div>
       <div class="field"><label>Status</label>
         <select name="status">
-          ${["DRAFT", "SENT", "PARTIAL", "PAID"].map((s) => `<option value="${s}" ${(existing?.status || "SENT") === s ? "selected" : ""}>${s}</option>`).join("")}
+          ${["DRAFT", "SUBMITTED", "PARTIAL", "PAID", "OVERDUE"].map((s) => `<option value="${s}" ${(existing?.status || "SUBMITTED") === s ? "selected" : ""}>${s}</option>`).join("")}
         </select>
       </div>
       <div class="field"><label>Compliance Challan</label>
@@ -743,10 +743,10 @@ function openComplianceModal(ctx, existing) {
     <form id="comp-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" /></div>
-      <div class="field"><label>Type</label><select name="recordType">${["CLRA_LICENCE", "WC_POLICY", "WORK_ORDER", "PF_FILING", "ESIC_FILING", "PTRC_FILING", "OTHER"].map((t) => `<option value="${t}" ${existing?.recordType === t ? "selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select></div>
+      <div class="field"><label>Type</label><select name="recordType">${["LABOUR_LICENCE", "WC_POLICY", "WORK_ORDER", "GST_REG", "SAFETY_CERT", "GATE_PASS", "STATUTORY_FILING"].map((t) => `<option value="${t}" ${existing?.recordType === t ? "selected" : ""}>${t.replace(/_/g, " ")}</option>`).join("")}</select></div>
       <div class="field"><label>Title</label><input class="input" name="title" value="${esc(existing?.title || "")}" required /></div>
       <div class="field"><label>Reference / Policy #</label><input class="input mono" name="referenceNumber" value="${esc(existing?.referenceNumber || "")}" /></div>
-      <div class="field"><label>Status</label><select name="status">${["ACTIVE", "PENDING_RENEWAL", "FILED", "EXPIRED"].map((s) => `<option value="${s}" ${(existing?.status || "ACTIVE") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+      <div class="field"><label>Status</label><select name="status">${["ACTIVE", "EXPIRING", "EXPIRED", "FILED"].map((s) => `<option value="${s}" ${(existing?.status || "ACTIVE") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="field"><label>Issue Date</label><input class="input mono" type="date" name="issueDate" value="${esc(existing?.issueDate || todayIso())}" /></div>
       <div class="field"><label>Expiry / Due Date</label><input class="input mono" type="date" name="expiryDate" value="${esc(existing?.expiryDate || "")}" /></div>
       <div class="field"><label>Max Headcount</label><input class="input mono" type="number" name="maxHeadcount" value="${num(existing?.maxHeadcount)}" /></div>
@@ -801,7 +801,7 @@ export function renderIncidents(el, ctx) {
               <td>${esc(i.category || "")}</td>
               <td><span class="pill ${["MAJOR", "CRITICAL"].includes(i.severity) ? "err" : i.severity === "MINOR" ? "warn" : "info"}">${esc(i.severity || "")}</span></td>
               <td>${esc(i.employeeNamesSummary || "-")}</td>
-              <td>${esc(i.claimStatus || "NONE")}</td>
+              <td>${esc(i.claimStatus || "NA")}</td>
               <td><span class="pill ${i.status === "CLOSED" ? "ok" : "warn"}">${esc(i.status || "OPEN")}</span></td>
               <td><div class="row" style="gap:4px">
                 <button class="btn btn-sm" data-iedit="${esc(i.id)}">Edit</button>
@@ -834,9 +834,9 @@ function openIncidentModal(ctx, existing) {
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" required /></div>
       <div class="field"><label>Incident Date</label><input class="input mono" type="date" name="incidentDate" value="${esc(existing?.incidentDate || todayIso())}" required /></div>
-      <div class="field"><label>Category</label><select name="category">${["NEAR_MISS", "FIRST_AID", "INJURY", "PROPERTY_DAMAGE", "SAFETY_VIOLATION"].map((c) => `<option value="${c}" ${existing?.category === c ? "selected" : ""}>${c.replace(/_/g, " ")}</option>`).join("")}</select></div>
-      <div class="field"><label>Severity</label><select name="severity">${["LOW", "MINOR", "MAJOR", "CRITICAL"].map((s) => `<option value="${s}" ${(existing?.severity || "MINOR") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-      <div class="field"><label>ESIC / WC Claim</label><select name="claimStatus">${["NONE", "ESIC_FILED", "WC_FILED", "SETTLED"].map((s) => `<option value="${s}" ${existing?.claimStatus === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+      <div class="field"><label>Category</label><select name="category">${["INJURY", "NEAR_MISS", "SAFETY_VIOLATION", "CLIENT_COMPLAINT", "PROPERTY_DAMAGE", "DISCIPLINARY"].map((c) => `<option value="${c}" ${existing?.category === c ? "selected" : ""}>${c.replace(/_/g, " ")}</option>`).join("")}</select></div>
+      <div class="field"><label>Severity</label><select name="severity">${["MINOR", "MODERATE", "MAJOR", "CRITICAL"].map((s) => `<option value="${s}" ${(existing?.severity || "MINOR") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
+      <div class="field"><label>ESIC / WC Claim</label><select name="claimStatus">${["NA", "PENDING", "FILED", "CLOSED"].map((s) => `<option value="${s}" ${(existing?.claimStatus || "NA") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="field"><label>Status</label><select name="status">${["OPEN", "INVESTIGATING", "CLOSED"].map((s) => `<option value="${s}" ${(existing?.status || "OPEN") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="field"><label>Affected Worker(s)</label><input class="input" name="employeeNamesSummary" value="${esc(existing?.employeeNamesSummary || "")}" placeholder="Name(s) or Emp Code" /></div>
       <div class="field full"><label>Description</label><textarea class="input" name="description" rows="2" required>${esc(existing?.description || "")}</textarea></div>

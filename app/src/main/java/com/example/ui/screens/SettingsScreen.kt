@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.FolderShared
@@ -92,6 +93,7 @@ fun SettingsScreen(
     onOpenComplianceVault: () -> Unit = {},
     onOpenBonusGratuity: () -> Unit = {},
     onOpenSiteIncidents: () -> Unit = {},
+    onOpenPcAccess: () -> Unit = {},
     unreturnedPpeCount: Int = 0,
     openHeadcountCount: Int = 0,
     pendingBankIssuesCount: Int = 0,
@@ -99,6 +101,8 @@ fun SettingsScreen(
     overdueRaBillsCount: Int = 0,
     expiringComplianceCount: Int = 0,
     openIncidentsCount: Int = 0,
+    pendingPcCount: Int = 0,
+    pcAccessEnabled: Boolean = true,
     onSignOut: () -> Unit,
     updateConfig: UpdateConfig = UpdateConfig(),
     updateState: UpdateState = UpdateState.NotConfigured,
@@ -399,6 +403,20 @@ fun SettingsScreen(
                         badgeIsWarning = openIncidentsCount > 0,
                         testTag = "settings_site_incidents_row",
                         onClick = onOpenSiteIncidents
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 16.dp))
+                    ManagerToolRow(
+                        icon = Icons.Rounded.Computer,
+                        title = "PC & Desktop Access",
+                        subtitle = "Approve laptop logins, 6-digit code & revoke PCs",
+                        badgeText = when {
+                            pendingPcCount > 0 -> "$pendingPcCount waiting"
+                            !pcAccessEnabled -> "Paused"
+                            else -> "Active"
+                        },
+                        badgeIsWarning = pendingPcCount > 0 || !pcAccessEnabled,
+                        testTag = "settings_pc_access_row",
+                        onClick = onOpenPcAccess
                     )
                 }
             }

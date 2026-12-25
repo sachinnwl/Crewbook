@@ -1,6 +1,8 @@
 import {
-  COLLECTIONS, signInGoogle, signOutGoogle, watchAuth,
-  subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs
+  COLLECTIONS, OWNER_EMAIL, signInGoogle, signOutGoogle, watchAuth,
+  subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs,
+  sha256Hex, detectDeviceLabel, subscribePcAccessConfig, subscribePcSession,
+  createOrRequestPcSession, approvePcSessionByCode, revokePcSession
 } from "./firebase-sync.js";
 import {
   DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG,
@@ -369,19 +371,43 @@ window.addEventListener("hashchange", () => {
   if (h && ROUTE_META[h] && h !== route) navigate(h);
 });
 
-watchAuth((u) => {
-  user = u;
-  if (unsubAll) { unsubAll(); unsubAll = null; }
+// ---- PC Access Session Security Gate ----
+const SESSION_KEY = "crewbook_pc_session_id";
+let sessionId = localStorage.getItem(SESSION_KEY) || "";
+if (!sessionId) {
+  sessionId = `pc_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  localStorage.setItem(SESSION_KEY, sessionId);
+}
+let matchCode = String(Math.floor(1000 + Math.random() * 9000));
+const deviceLabel = detectDeviceLabel();
+let unsubConfig = null;
+let unsubSession = null;
+let latestPcConfig = { enabled: true, pairingCodeHash: "", pairingExpiresAt: 0 };
+let latestPcSession = null;
+let dataSyncActive = false;
+let sessionRequestSent = false;
+
+const showView = (name) => {
+  document.querySelector("#auth-view").classList.toggle("hidden", name !== "auth");
+  document.querySelector("#approval-view").classList.toggle("hidden", name !== "approval");
+  document.querySelector("#app-shell").classList.toggle("hidden", name !== "app");
+};
+
+const clearInMemoryState = () => {
+  for (const c of COLLECTIONS) state[c] = [];
   loadedCols = new Set();
+};
 
-  if (!u) {
-    document.querySelector("#app-shell").classList.add("hidden");
-    document.querySelector("#auth-view").classList.remove("hidden");
-    return;
-  }
+const stopDataSync = () => {
+  if (unsubAll) { unsubAll(); unsubAll = null; }
+  dataSyncActive = false;
+  clearInMemoryState();
+};
 
-  document.querySelector("#auth-view").classList.add("hidden");
-  document.querySelector("#app-shell").classList.remove("hidden");
+const startDataSync = () => {
+  if (dataSyncActive || !user) return;
+  dataSyncActive = true;
+  showView("app");
   const initialHash = window.location.hash.replace(/^#/, "");
   if (initialHash && ROUTE_META[initialHash]) route = initialHash;
 
@@ -392,7 +418,7 @@ watchAuth((u) => {
   renderRoute();
 
   unsubAll = subscribeAllCollections(
-    u.uid,
+    user.uid,
     (colName, docs) => {
       state[colName] = docs;
       loadedCols.add(colName);
@@ -407,4 +433,171 @@ watchAuth((u) => {
       toast(`Sync issue on ${colName}: ${err.message}`, "err");
     }
   );
+};
+
+const evaluatePcAccess = async () => {
+  if (!user) { stopDataSync(); showView("auth"); return; }
+
+  const enabled = latestPcConfig?.enabled !== false;
+  const session = latestPcSession;
+  const now = Date.now();
+  const banner = document.querySelector("#approval-status-banner");
+  const statusText = document.querySelector("#approval-status-text");
+  document.querySelector("#approval-device-label").textContent = `${deviceLabel} • ${user.email || ""}`;
+  document.querySelector("#approval-match-code").textContent = session?.matchCode || matchCode;
+
+  if (!enabled) {
+    stopDataSync();
+    showView("approval");
+    banner.classList.add("err");
+    statusText.textContent = "PC access is currently paused in CrewBook Android (More → PC & Desktop Access).";
+    return;
+  }
+
+  const isApproved = session?.status === "APPROVED" && (!session.expiresAtMs || session.expiresAtMs > now);
+  if (isApproved) {
+    banner.classList.remove("err");
+    startDataSync();
+    return;
+  }
+
+  stopDataSync();
+  showView("approval");
+
+  if (session?.status === "DENIED") {
+    banner.classList.add("err");
+    statusText.textContent = "Request denied from your phone. Click Resend Phone Pop-up or enter a 6-digit code.";
+  } else if (session?.status === "REVOKED") {
+    banner.classList.add("err");
+    statusText.textContent = "This PC session was locked/revoked from your phone. Request approval again to unlock.";
+  } else if (session?.status === "APPROVED" && session.expiresAtMs && session.expiresAtMs <= now) {
+    banner.classList.add("err");
+    statusText.textContent = "Session expired after 12 hours. Request approval again or enter a 6-digit code.";
+  } else {
+    banner.classList.remove("err");
+    statusText.textContent = "Waiting for Approve pop-up on your CrewBook Android app…";
+    if (!sessionRequestSent) {
+      sessionRequestSent = true;
+      matchCode = String(Math.floor(1000 + Math.random() * 9000));
+      document.querySelector("#approval-match-code").textContent = matchCode;
+      try {
+        await createOrRequestPcSession(user.uid, sessionId, matchCode, deviceLabel, Boolean(session));
+      } catch (err) {
+        console.error("PC approval request failed:", err);
+        document.querySelector("#approval-error").textContent = err.message || "Could not send phone approval request.";
+        document.querySelector("#approval-error").classList.remove("hidden");
+      }
+    }
+  }
+};
+
+document.querySelector("#btn-resend-approval").onclick = async () => {
+  if (!user) return;
+  const errEl = document.querySelector("#approval-error");
+  errEl.classList.add("hidden");
+  matchCode = String(Math.floor(1000 + Math.random() * 9000));
+  document.querySelector("#approval-match-code").textContent = matchCode;
+  sessionRequestSent = true;
+  try {
+    await createOrRequestPcSession(user.uid, sessionId, matchCode, deviceLabel, Boolean(latestPcSession));
+    toast("Approval pop-up sent to your phone", "ok");
+  } catch (err) {
+    errEl.textContent = err.message || "Could not resend request.";
+    errEl.classList.remove("hidden");
+  }
+};
+
+document.querySelector("#pairing-code-form").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!user) return;
+  const errEl = document.querySelector("#approval-error");
+  errEl.classList.add("hidden");
+  const raw = document.querySelector("#pairing-code-input").value.replace(/\D/g, "");
+  if (raw.length !== 6) {
+    errEl.textContent = "Please enter the full 6-digit code shown in CrewBook Android.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  if (!latestPcConfig?.pairingCodeHash || !latestPcConfig?.pairingExpiresAt || Date.now() > latestPcConfig.pairingExpiresAt) {
+    errEl.textContent = "No active code or code expired. Open More → PC & Desktop Access on your phone and tap New Code.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  const enteredHash = await sha256Hex(raw);
+  if (enteredHash !== latestPcConfig.pairingCodeHash) {
+    errEl.textContent = "Incorrect 6-digit code. Check your phone screen and try again.";
+    errEl.classList.remove("hidden");
+    return;
+  }
+  try {
+    await approvePcSessionByCode(user.uid, sessionId, matchCode, deviceLabel, Boolean(latestPcSession));
+    document.querySelector("#pairing-code-input").value = "";
+    toast("PC unlocked with 6-digit code", "ok");
+  } catch (err) {
+    errEl.textContent = err.message || "Failed to unlock PC session.";
+    errEl.classList.remove("hidden");
+  }
+};
+
+document.querySelector("#btn-approval-signout").onclick = () => signOutGoogle();
+document.querySelector("#btn-lock-pc").onclick = async () => {
+  if (!user) return;
+  try {
+    await revokePcSession(user.uid, sessionId);
+    sessionRequestSent = false;
+    toast("PC session locked", "ok");
+  } catch (err) {
+    toast(err.message || "Could not lock session", "err");
+  }
+};
+
+watchAuth(async (u) => {
+  stopDataSync();
+  if (unsubConfig) { unsubConfig(); unsubConfig = null; }
+  if (unsubSession) { unsubSession(); unsubSession = null; }
+  latestPcConfig = { enabled: true, pairingCodeHash: "", pairingExpiresAt: 0 };
+  latestPcSession = null;
+  sessionRequestSent = false;
+
+  if (!u) {
+    user = null;
+    showView("auth");
+    return;
+  }
+
+  // Strict owner Google account allow-list lock on Desktop Web Companion
+  const signedEmail = String(u.email || "").trim().toLowerCase();
+  if (signedEmail !== OWNER_EMAIL.toLowerCase()) {
+    const errEl = document.querySelector("#auth-error");
+    errEl.textContent = `Access restricted to the CrewBook owner account (${OWNER_EMAIL}). Signed out ${u.email || "unauthorized account"}.`;
+    errEl.classList.remove("hidden");
+    user = null;
+    showView("auth");
+    await signOutGoogle();
+    return;
+  }
+
+  user = u;
+  document.querySelector("#auth-error").classList.add("hidden");
+  document.querySelector("#approval-error").classList.add("hidden");
+  showView("approval");
+
+  let configLoaded = false;
+  let sessionLoaded = false;
+  const maybeEvaluate = () => {
+    if (configLoaded && sessionLoaded) evaluatePcAccess();
+  };
+
+  unsubConfig = subscribePcAccessConfig(
+    u.uid,
+    (cfg) => { latestPcConfig = cfg; configLoaded = true; maybeEvaluate(); },
+    (err) => { console.error("pc_access_config error:", err); configLoaded = true; maybeEvaluate(); }
+  );
+  unsubSession = subscribePcSession(
+    u.uid,
+    sessionId,
+    (sess) => { latestPcSession = sess; sessionLoaded = true; maybeEvaluate(); },
+    (err) => { console.error("pc_sessions error:", err); sessionLoaded = true; maybeEvaluate(); }
+  );
 });
+

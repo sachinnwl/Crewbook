@@ -653,5 +653,69 @@ service cloud.firestore {
                        ]);
       allow delete: if isOwner(userId) && isValidId(incidentId);
     }
+
+    // ---- Desktop / PC Access Configuration (Master Switch & SHA-256 Pairing Code Hash) ----
+    match /users/{userId}/pc_access_config/{configId} {
+      allow get: if isOwner(userId) && isValidId(configId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(configId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       optBool(incoming(), 'enabled') &&
+                       optStr(incoming(), 'pairingCodeHash', 128) &&
+                       optNum(incoming(), 'pairingExpiresAt', 0, 9999999999999) &&
+                       optStr(incoming(), 'ownerEmail', 160) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'enabled', 'pairingCodeHash', 'pairingExpiresAt',
+                         'ownerEmail', 'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(configId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optBool(incoming(), 'enabled') &&
+                       optStr(incoming(), 'pairingCodeHash', 128) &&
+                       optNum(incoming(), 'pairingExpiresAt', 0, 9999999999999) &&
+                       optStr(incoming(), 'ownerEmail', 160) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'enabled', 'pairingCodeHash', 'pairingExpiresAt',
+                         'ownerEmail', 'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(configId);
+    }
+
+    // ---- Desktop / PC Browser Sessions (Phone Approve/Deny Popup & Remote Revoke) ----
+    match /users/{userId}/pc_sessions/{sessionId} {
+      allow get: if isOwner(userId) && isValidId(sessionId);
+      allow list: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidId(sessionId) &&
+                       isOwnerCreate(incoming(), userId) &&
+                       optStr(incoming(), 'deviceLabel', 120) &&
+                       optStr(incoming(), 'matchCode', 16) &&
+                       incoming().status in ['PENDING', 'APPROVED', 'DENIED', 'REVOKED'] &&
+                       incoming().get('approvedVia', '') in ['', 'POPUP', 'CODE'] &&
+                       optNum(incoming(), 'requestedAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'approvedAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'expiresAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'lastSeenAtMs', 0, 9999999999999) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'deviceLabel', 'matchCode', 'status', 'approvedVia',
+                         'requestedAtMs', 'approvedAtMs', 'expiresAtMs', 'lastSeenAtMs',
+                         'createdAt', 'updatedAt'
+                       ]);
+      allow update: if isOwner(userId) && isValidId(sessionId) &&
+                       isOwnerUpdate(incoming(), existing(), userId) &&
+                       optStr(incoming(), 'deviceLabel', 120) &&
+                       optStr(incoming(), 'matchCode', 16) &&
+                       incoming().status in ['PENDING', 'APPROVED', 'DENIED', 'REVOKED'] &&
+                       incoming().get('approvedVia', '') in ['', 'POPUP', 'CODE'] &&
+                       optNum(incoming(), 'requestedAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'approvedAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'expiresAtMs', 0, 9999999999999) &&
+                       optNum(incoming(), 'lastSeenAtMs', 0, 9999999999999) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'deviceLabel', 'matchCode', 'status', 'approvedVia',
+                         'requestedAtMs', 'approvedAtMs', 'expiresAtMs', 'lastSeenAtMs',
+                         'updatedAt'
+                       ]);
+      allow delete: if isOwner(userId) && isValidId(sessionId);
+    }
   }
 }

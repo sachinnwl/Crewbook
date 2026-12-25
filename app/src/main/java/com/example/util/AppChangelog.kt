@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.0",
+            versionCode = 18,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Owner-Locked PC Access Security: Desktop Web Companion is locked strictly to sachin.nwl@gmail.com and requires either a live Approve/Deny pop-up on your phone (with matching 4-digit code) or a rotating SHA-256 6-digit pairing code.",
+                "PC & Desktop Access Hub (More): Master Allow PC Access toggle, large 6-digit pairing code with live countdown, active/pending PC sessions with one-tap Approve/Revoke, and automatic PC URL with Copy & Share buttons.",
+                "Zero-Command Launch & Auto-Publishing: Added a GitHub Actions workflow to auto-publish web/ to GitHub Pages plus double-click Windows & Mac launchers, and aligned RA Bills, Compliance & Safety Incident dropdown values on desktop."
+            )
+        ),
+        AppReleaseNote(
             versionName = "2.9",
             versionCode = 17,
             date = "24 Dec 2026",

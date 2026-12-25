@@ -197,3 +197,129 @@ test("Owner can store separate Actual and Compliance salary slips with PTRC dedu
     );
   }
 });
+
+test("Owner can manage pc_access_config and pc_sessions; others and bad statuses are denied", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 5000);
+  const futureMs = Date.now() + 600000;
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/pc_access_config`).doc("default").set({
+      userId: ALICE_UID,
+      enabled: true,
+      pairingCodeHash: "a".repeat(64),
+      pairingExpiresAt: futureMs,
+      ownerEmail: "sachin.nwl@gmail.com",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/pc_sessions`).doc("pc_win_1").set({
+      userId: ALICE_UID,
+      deviceLabel: "Windows • Chrome",
+      matchCode: "4821",
+      status: "PENDING",
+      approvedVia: "",
+      requestedAtMs: Date.now(),
+      approvedAtMs: 0,
+      expiresAtMs: 0,
+      lastSeenAtMs: Date.now(),
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/pc_sessions`).doc("pc_win_1").set({
+      userId: ALICE_UID,
+      deviceLabel: "Windows • Chrome",
+      matchCode: "4821",
+      status: "APPROVED",
+      approvedVia: "POPUP",
+      requestedAtMs: Date.now(),
+      approvedAtMs: Date.now(),
+      expiresAtMs: futureMs,
+      lastSeenAtMs: Date.now(),
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Cross-user and unauthenticated strictly denied
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/pc_access_config`).doc("default").get());
+  await assertFails(bobDb.collection(`users/${ALICE_UID}/pc_sessions`).doc("pc_win_1").get());
+  await assertFails(unauthDb.collection(`users/${ALICE_UID}/pc_sessions`).get());
+
+  // Invalid status denied
+  await assertFails(
+    aliceDb.collection(`users/${ALICE_UID}/pc_sessions`).doc("pc_bad").set({
+      userId: ALICE_UID,
+      deviceLabel: "Bad PC",
+      matchCode: "0000",
+      status: "HACKED",
+      approvedVia: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+
+test("Aligned RA Bill, Compliance Record, and Site Incident enums succeed on write", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/client_ra_bills`).doc("ra_1").set({
+      userId: ALICE_UID,
+      firmId: "utility_engineering",
+      siteLocation: "Everest",
+      monthYear: "2026-12",
+      billNumber: "UES/RA/202612/01",
+      grossWorkValue: 100000,
+      receivedAmount: 0,
+      status: "SUBMITTED",
+      challanAttached: true,
+      notes: "Test",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/compliance_records`).doc("comp_1").set({
+      userId: ALICE_UID,
+      firmId: "utility_engineering",
+      siteLocation: "Everest",
+      recordType: "LABOUR_LICENCE",
+      title: "CLRA Licence 2026",
+      status: "ACTIVE",
+      maxHeadcount: 80,
+      contractValue: 500000,
+      note: "",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection(`users/${ALICE_UID}/site_incidents`).doc("inc_1").set({
+      userId: ALICE_UID,
+      firmId: "utility_engineering",
+      siteLocation: "Everest",
+      incidentDate: "2026-12-24",
+      category: "NEAR_MISS",
+      severity: "MODERATE",
+      claimStatus: "NA",
+      status: "OPEN",
+      description: "Slippery walkway",
+      actionTaken: "Cleaned immediately",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+});
+

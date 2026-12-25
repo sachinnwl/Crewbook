@@ -21,8 +21,41 @@
       </button>
       <p id="auth-error" class="auth-error hidden"></p>
       <div class="auth-note">
-        <strong>First time opening on desktop?</strong>
-        Make sure this website domain is added under <em>Firebase Console → Authentication → Settings → Authorized domains</em>.
+        <strong>Owner-Protected Access:</strong>
+        Only the CrewBook owner Google account can sign in, and each new PC browser must be approved from your Android app (via pop-up or 6-digit code).
+      </div>
+    </div>
+  </div>
+
+  <div id="approval-view" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="brand-mark">CB</div>
+      <h1 style="font-size:22px">Approve This Computer</h1>
+      <p id="approval-subtitle" class="muted small">Signed in as owner. Confirm this PC from your CrewBook Android app to unlock your data.</p>
+
+      <div class="match-box">
+        <div class="small muted">4-DIGIT MATCH CODE</div>
+        <div id="approval-match-code" class="match-code mono">----</div>
+        <div id="approval-device-label" class="small muted">PC Browser</div>
+      </div>
+
+      <div id="approval-status-banner" class="approval-banner">
+        <span class="pulse-dot"></span>
+        <span id="approval-status-text">Waiting for Approve pop-up on your phone…</span>
+      </div>
+
+      <div class="approval-divider"><span>OR ENTER 6-DIGIT CODE FROM PHONE</span></div>
+
+      <form id="pairing-code-form" class="col" style="gap:10px">
+        <input id="pairing-code-input" class="input mono code-input" type="text" inputmode="numeric" maxlength="7" placeholder="000 000" autocomplete="one-time-code" aria-label="6-digit pairing code" />
+        <button type="submit" class="btn btn-primary btn-lg">Unlock with 6-Digit Code</button>
+      </form>
+
+      <p id="approval-error" class="auth-error hidden"></p>
+
+      <div class="row" style="justify-content:space-between;margin-top:16px">
+        <button id="btn-resend-approval" class="btn btn-sm" type="button">Resend Phone Pop-up</button>
+        <button id="btn-approval-signout" class="btn btn-ghost btn-sm" type="button">Sign Out</button>
       </div>
     </div>
   </div>
@@ -33,7 +66,7 @@
         <div class="brand-mark sm">CB</div>
         <div>
           <div class="brand-title">CrewBook</div>
-          <div class="brand-sub">v2.9 Desktop Sync</div>
+          <div class="brand-sub">v3.0 Desktop Sync</div>
         </div>
       </div>
       <nav id="sidebar-nav" class="sidebar-nav" aria-label="Primary"></nav>
@@ -53,7 +86,8 @@
           <select id="global-firm" class="select-compact" aria-label="Firm"></select>
           <select id="global-site" class="select-compact" aria-label="Site"></select>
           <input id="global-month" type="month" class="select-compact mono" aria-label="Month" />
-          <button id="btn-version-badge" class="badge-btn mono" title="Version &amp; What's New">v2.9</button>
+          <button id="btn-lock-pc" class="btn btn-sm" title="Lock this PC session">Lock PC</button>
+          <button id="btn-version-badge" class="badge-btn mono" title="Version &amp; What's New">v3.0</button>
         </div>
       </header>
 

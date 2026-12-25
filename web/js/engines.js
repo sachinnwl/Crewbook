@@ -9,6 +9,14 @@ export const ALL_SITES = "All Sites";
 
 export const CHANGELOG = [
   {
+    versionName: "3.0", versionCode: 18, date: "25 Dec 2026",
+    changes: [
+      "Owner-Locked PC Access Security: Web Companion locked strictly to sachin.nwl@gmail.com with live Android Approve/Deny pop-up, 4-digit match code, and rotating SHA-256 6-digit pairing code.",
+      "PC & Desktop Access Hub on Android: Master Allow PC Access switch, live 6-digit code with countdown, remote session Revoke list, and one-tap Copy/Share PC link.",
+      "Zero-Command Launch & Auto-Publishing: Added GitHub Pages auto-publish workflow plus double-click Windows & Mac launchers inside web/."
+    ]
+  },
+  {
     versionName: "2.9", versionCode: 17, date: "24 Dec 2026",
     changes: [
       "CrewBook Desktop Web Companion: Full browser mirror of every mobile module with live two-way Google Sign-In & Firestore sync across laptops and phones.",
