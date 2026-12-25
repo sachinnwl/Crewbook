@@ -200,8 +200,7 @@ export function renderSiteCommand(el, ctx) {
   el.querySelectorAll("[data-emp]").forEach((r) => r.onclick = () => openEmployeeDetail(ctx, r.dataset.emp));
   el.querySelector("#btn-share-site").onclick = () => {
     const text = `*${firm.companyName}*\nSite Report: *${site}* (${monthLabel(ctx.month)})\nActive Crew: ${crew.length}\nMandays Filled: ${mandaysFilled}/${crew.length}\nEst. Net Wages: ${formatInr(estNet)}\nClient Bill: ${billAmt ? formatInr(billAmt) : "Pending"}\nExpenses: ${formatInr(expenses)}`;
-    navigator.clipboard?.writeText(text);
-    ctx.toast("Site WhatsApp report copied!", "ok");
+    ctx.copyText(text, "Site WhatsApp report copied!");
   };
 }
 
@@ -253,14 +252,20 @@ export function renderCrew(el, ctx) {
         </table>
       </div>`;
 
-    el.querySelector("#crew-search").oninput = (e) => { search = e.target.value; draw(); el.querySelector("#crew-search").focus(); const s = el.querySelector("#crew-search"); s.setSelectionRange(search.length, search.length); };
+    el.querySelector("#crew-search").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      search = e.target.value;
+      draw();
+      const s = el.querySelector("#crew-search");
+      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+    };
     el.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
     el.querySelector("#crew-add").onclick = () => openEmployeeModal(ctx, null);
     el.querySelector("#crew-importer").onclick = () => ctx.navigate("importer");
     el.querySelector("#crew-export").onclick = () => {
       exportXlsx("CrewBook_Roster.xlsx", "Roster", [
         ["Emp Code", "Name", "Firm", "Site", "Designation", "Department", "Status", "Mobile", "Actual Rate", "Comp Rate", "UAN", "ESIC", "Aadhaar", "PAN", "Bank Name", "Bank Account", "IFSC", "DOB", "DOJ", "Address"],
-        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.designation, e.department, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.aadhaarNumber, e.panNumber, e.bankName, e.bankAccountNumber, e.ifscCode, e.dateOfBirth, e.dateOfJoining, e.address])
+        ...list.map((e) => [e.empCode, e.fullName, e.firmName, e.siteLocation, e.designation, e.department, e.employmentStatus, e.mobileNumber, e.actualDailyRate, e.complianceDailyRate, e.uanNumber, e.esiNumber, e.aadhaarNumber, e.panNumber, e.bankName, e.bankAccountNumber, e.ifscCode, normalizeIsoDate(e.dateOfBirth || ""), normalizeIsoDate(e.dateOfJoining || ""), e.address])
       ]);
       ctx.toast("Roster Excel exported", "ok");
     };
@@ -335,6 +340,7 @@ export function openEmployeeDetail(ctx, empId) {
         docType, rawText, extracted, currentValues: emp,
         title: `Update ${emp.fullName}'s profile from ${docType}`,
         onApply: async (selected) => {
+          if (selected.dateOfBirth) selected.dateOfBirth = normalizeIsoDate(selected.dateOfBirth);
           await ctx.saveDoc("employees", emp.id, selected);
           ctx.toast(`Updated ${Object.keys(selected).length} field(s) from ${docType}!`, "ok");
           openEmployeeDetail(ctx, emp.id);
@@ -367,9 +373,13 @@ export function openEmployeeDetail(ctx, empId) {
   document.querySelector("#det-edit").onclick = () => openEmployeeModal(ctx, emp);
   document.querySelector("#det-del").onclick = async () => {
     if (!confirm(`Delete ${emp.fullName}?`)) return;
-    await ctx.deleteDoc("employees", emp.id);
-    ctx.closeModal();
-    ctx.toast("Worker deleted", "ok");
+    try {
+      await ctx.deleteDoc("employees", emp.id);
+      ctx.closeModal();
+      ctx.toast("Worker deleted", "ok");
+    } catch (err) {
+      ctx.toast(`Delete failed: ${err.message}`, "err");
+    }
   };
 }
 
@@ -459,7 +469,7 @@ export function openEmployeeModal(ctx, existing) {
         onApply: (selected) => {
           for (const [k, v] of Object.entries(selected)) {
             const input = formEl.elements[k];
-            if (input) input.value = v;
+            if (input) input.value = k === "dateOfBirth" ? normalizeIsoDate(v) : v;
           }
           ctx.toast(`Filled ${Object.keys(selected).length} field(s) from ${docType}`, "ok");
         }
@@ -501,45 +511,52 @@ export function openEmployeeModal(ctx, existing) {
 
   formEl.onsubmit = async (ev) => {
     ev.preventDefault();
-    const fd = new FormData(ev.target);
-    const firm = firms.find((f) => f.id === fd.get("firmId"));
-    const payload = {
-      firmId: fd.get("firmId"), firmName: firm?.companyName || "",
-      empCode: String(fd.get("empCode") || "").trim(),
-      fullName: String(fd.get("fullName") || "").trim(),
-      designation: String(fd.get("designation") || "").trim(),
-      department: String(fd.get("department") || "").trim(),
-      siteLocation: String(fd.get("siteLocation") || "").trim(),
-      employmentStatus: fd.get("employmentStatus"),
-      mobileNumber: String(fd.get("mobileNumber") || "").trim(),
-      emergencyContact: String(fd.get("emergencyContact") || "").trim(),
-      fatherOrSpouseName: String(fd.get("fatherOrSpouseName") || "").trim(),
-      bloodGroup: String(fd.get("bloodGroup") || "").trim(),
-      address: String(fd.get("address") || "").trim(),
-      gender: fd.get("gender"),
-      dateOfJoining: fd.get("dateOfJoining") || "",
-      dateOfBirth: fd.get("dateOfBirth") || "",
-      actualDailyRate: num(fd.get("actualDailyRate")),
-      actualOtHourlyRate: num(fd.get("actualOtHourlyRate")),
-      complianceDailyRate: num(fd.get("complianceDailyRate")),
-      complianceOtHourlyRate: num(fd.get("complianceOtHourlyRate")),
-      uanNumber: String(fd.get("uanNumber") || "").trim(),
-      esiNumber: String(fd.get("esiNumber") || "").trim(),
-      aadhaarNumber: String(fd.get("aadhaarNumber") || "").trim(),
-      panNumber: String(fd.get("panNumber") || "").trim().toUpperCase(),
-      bankName: String(fd.get("bankName") || "").trim(),
-      bankAccountNumber: String(fd.get("bankAccountNumber") || "").trim(),
-      ifscCode: String(fd.get("ifscCode") || "").trim().toUpperCase(),
-      notes: String(fd.get("notes") || "").trim(),
-      pfApplicable: e.pfApplicable !== false, esicApplicable: e.esicApplicable !== false,
-      ptrcApplicable: e.ptrcApplicable !== false, mlwfApplicable: e.mlwfApplicable !== false
-    };
-    const savedId = await ctx.saveDoc("employees", existing?.id || `emp_${Date.now()}`, payload);
-    for (const [docType, b64] of Object.entries(pendingDocs)) {
-      await ctx.saveDoc("employee_docs", `${savedId}_${docType}`, { employeeId: savedId, docType, imageBase64: b64, note: "" });
+    const submitBtn = formEl.querySelector('button[type="submit"]');
+    if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Saving…"; }
+    try {
+      const fd = new FormData(ev.target);
+      const firm = firms.find((f) => f.id === fd.get("firmId"));
+      const payload = {
+        firmId: fd.get("firmId"), firmName: firm?.companyName || "",
+        empCode: String(fd.get("empCode") || "").trim(),
+        fullName: String(fd.get("fullName") || "").trim(),
+        designation: String(fd.get("designation") || "").trim(),
+        department: String(fd.get("department") || "").trim(),
+        siteLocation: String(fd.get("siteLocation") || "").trim(),
+        employmentStatus: fd.get("employmentStatus"),
+        mobileNumber: String(fd.get("mobileNumber") || "").trim(),
+        emergencyContact: String(fd.get("emergencyContact") || "").trim(),
+        fatherOrSpouseName: String(fd.get("fatherOrSpouseName") || "").trim(),
+        bloodGroup: String(fd.get("bloodGroup") || "").trim(),
+        address: String(fd.get("address") || "").trim(),
+        gender: fd.get("gender"),
+        dateOfJoining: normalizeIsoDate(fd.get("dateOfJoining") || ""),
+        dateOfBirth: normalizeIsoDate(fd.get("dateOfBirth") || ""),
+        actualDailyRate: num(fd.get("actualDailyRate")),
+        actualOtHourlyRate: num(fd.get("actualOtHourlyRate")),
+        complianceDailyRate: num(fd.get("complianceDailyRate")),
+        complianceOtHourlyRate: num(fd.get("complianceOtHourlyRate")),
+        uanNumber: String(fd.get("uanNumber") || "").trim(),
+        esiNumber: String(fd.get("esiNumber") || "").trim(),
+        aadhaarNumber: String(fd.get("aadhaarNumber") || "").trim(),
+        panNumber: String(fd.get("panNumber") || "").trim().toUpperCase(),
+        bankName: String(fd.get("bankName") || "").trim(),
+        bankAccountNumber: String(fd.get("bankAccountNumber") || "").trim(),
+        ifscCode: String(fd.get("ifscCode") || "").trim().toUpperCase(),
+        notes: String(fd.get("notes") || "").trim(),
+        pfApplicable: e.pfApplicable !== false, esicApplicable: e.esicApplicable !== false,
+        ptrcApplicable: e.ptrcApplicable !== false, mlwfApplicable: e.mlwfApplicable !== false
+      };
+      const savedId = await ctx.saveDoc("employees", existing?.id || `emp_${Date.now()}`, payload);
+      for (const [docType, b64] of Object.entries(pendingDocs)) {
+        await ctx.saveDoc("employee_docs", `${savedId}_${docType}`, { employeeId: savedId, docType, imageBase64: b64, note: "" });
+      }
+      ctx.closeModal();
+      ctx.toast(isEdit ? "Worker updated & synced!" : "Worker registered & synced!", "ok");
+    } catch (err) {
+      ctx.toast(`Could not save worker: ${err.message}`, "err");
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = isEdit ? "Save Changes" : "Register Worker"; }
     }
-    ctx.closeModal();
-    ctx.toast(isEdit ? "Worker updated & synced!" : "Worker registered & synced!", "ok");
   };
 }
 
@@ -602,7 +619,7 @@ export function renderSalarySheets(el, ctx) {
             ${[["ALL", `All (${rows.length})`], ["NO_RATE", `No Rate (${noRateCount})`], ["MISSING", `Missing (${missingCount})`], ["OT", `OT (${otCount})`], ["ADV", `Adv (${advCount})`]]
               .map(([k, l]) => `<button class="chip ${rowFilter === k ? "active" : ""}" data-rf="${k}">${l}</button>`).join("")}
           </div>
-          <div class="mono small bold">Gross ${formatInr(totGross)} • Ded ${formatInr(totDed)} • Net <span style="color:var(--primary)">${formatInr(totNet)}</span></div>
+          <div class="mono small bold" id="sh-totals">Gross ${formatInr(totGross)} • Ded ${formatInr(totDed)} • Net <span style="color:var(--primary)">${formatInr(totNet)}</span></div>
         </div>
       </div>
 
@@ -617,11 +634,11 @@ export function renderSalarySheets(el, ctx) {
                 <td class="num" style="color:${r.dailyRate > 0 ? "inherit" : "var(--danger)"}">${r.dailyRate > 0 ? fmtNum(r.dailyRate) : "No rate"}</td>
                 <td class="num"><input class="cell-input" data-fld="presentDays" type="number" step="0.5" min="0" max="31" value="${r.presentDays}" /></td>
                 <td class="num"><input class="cell-input" data-fld="otDays" type="number" step="0.5" min="0" max="31" value="${fmtNum(r.otDays)}" /></td>
-                <td class="num">${formatInr(r.grossEarnings)}</td>
-                <td class="num">${formatInr(r.pfEmp + r.esicEmp + r.ptrc + r.mlwfEmp)}</td>
+                <td class="num" data-cell="gross">${formatInr(r.grossEarnings)}</td>
+                <td class="num" data-cell="stat">${formatInr(r.pfEmp + r.esicEmp + r.ptrc + r.mlwfEmp)}</td>
                 <td class="num"><input class="cell-input" data-fld="${sheetType === "COMPLIANCE" ? "complianceAdvance" : "actualAdvance"}" type="number" min="0" value="${r.advanceDeduction}" /></td>
                 <td class="num"><input class="cell-input" data-fld="${sheetType === "COMPLIANCE" ? "complianceOtherDeduction" : "actualOtherDeduction"}" type="number" min="0" value="${r.otherDeduction}" /></td>
-                <td class="num bold" style="color:var(--primary)">${formatInr(r.netPay)}</td>
+                <td class="num bold" data-cell="net" style="color:var(--primary)">${formatInr(r.netPay)}</td>
               </tr>`).join("") || `<tr><td colspan="10" class="muted" style="text-align:center;padding:24px">No workers match this filter.</td></tr>`}
           </tbody>
         </table>
@@ -629,53 +646,88 @@ export function renderSalarySheets(el, ctx) {
 
     el.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { sheetType = b.dataset.st; draw(); });
     el.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { rowFilter = b.dataset.rf; draw(); });
-    el.querySelector("#sh-search").oninput = (e) => { search = e.target.value; draw(); const s = el.querySelector("#sh-search"); s.focus(); s.setSelectionRange(search.length, search.length); };
+    el.querySelector("#sh-search").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      search = e.target.value;
+      draw();
+      const s = el.querySelector("#sh-search");
+      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+    };
+    const computeLiveRows = () => crew.map((emp) => calculateRow(emp, entryFor(emp), cfg, sheetType, ctx.month, advBal[emp.id] || 0));
     el.querySelectorAll("input.cell-input").forEach((inp) => {
-      inp.onchange = () => {
-        const eid = inp.closest("tr").dataset.eid;
+      inp.oninput = () => {
+        const tr = inp.closest("tr");
+        const eid = tr.dataset.eid;
         const emp = crew.find((c) => c.id === eid);
         const cur = { ...entryFor(emp) };
         const val = Math.max(0, num(inp.value));
         const fld = inp.dataset.fld;
-        cur[fld] = val;
-        if (fld === "otDays") cur.otHours = Math.round(val * num(cfg.hoursPerDay, 8) * 100) / 100;
+        cur[fld] = fld === "presentDays" || fld === "otDays" ? Math.min(31, val) : val;
+        if (fld === "otDays") cur.otHours = Math.round(cur.otDays * num(cfg.hoursPerDay, 8) * 100) / 100;
         drafts[eid] = cur;
-        draw();
+        // Update row and summary totals in-place so Tab/Enter focus stays smooth like Excel
+        const r = calculateRow(emp, cur, cfg, sheetType, ctx.month, advBal[emp.id] || 0);
+        tr.querySelector('[data-cell="gross"]').textContent = formatInr(r.grossEarnings);
+        tr.querySelector('[data-cell="stat"]').textContent = formatInr(r.pfEmp + r.esicEmp + r.ptrc + r.mlwfEmp);
+        tr.querySelector('[data-cell="net"]').textContent = formatInr(r.netPay);
+        const live = computeLiveRows();
+        const tg = live.reduce((a, x) => a + x.grossEarnings, 0);
+        const td = live.reduce((a, x) => a + x.totalDeductions, 0);
+        const tn = live.reduce((a, x) => a + x.netPay, 0);
+        const totEl = el.querySelector("#sh-totals");
+        if (totEl) totEl.innerHTML = `Gross ${formatInr(tg)} • Ded ${formatInr(td)} • Net <span style="color:var(--primary)">${formatInr(tn)}</span>`;
       };
     });
     const saveAll = async () => {
-      const items = crew.map((emp) => {
-        const d = entryFor(emp);
-        return { id: `${ctx.month}_${emp.id}`, data: d };
-      });
+      const items = crew.map((emp) => ({ id: `${ctx.month}_${emp.id}`, data: entryFor(emp) }));
+      if (!items.length) { ctx.toast("No active workers in this firm/site", "warn"); return false; }
       await ctx.batchSave("attendance_entries", items);
       ctx.toast(`Saved attendance for ${items.length} workers!`, "ok");
+      return true;
     };
-    el.querySelector("#sh-save").onclick = saveAll;
+    el.querySelector("#sh-save").onclick = async () => {
+      const btn = el.querySelector("#sh-save");
+      if (btn) btn.disabled = true;
+      try { await saveAll(); } catch (err) { ctx.toast(`Save failed: ${err.message}`, "err"); }
+      finally { if (btn) btn.disabled = false; }
+    };
     el.querySelector("#sh-slips").onclick = async () => {
-      await saveAll();
-      const slipItems = rows.filter((r) => r.presentDays > 0 || r.grossEarnings > 0).map((r) => ({
-        id: `${ctx.month}_${sheetType}_${r.employee.id}`,
-        data: {
-          firmId: r.employee.firmId, firmName: r.employee.firmName, sheetType,
-          employeeId: r.employee.id, employeeName: r.employee.fullName, empCode: r.employee.empCode || "",
-          designation: r.employee.designation || "", siteLocation: r.employee.siteLocation || "",
-          employeeMobile: r.employee.mobileNumber || "", aadhaarMasked: maskAadhaar(r.employee.aadhaarNumber),
-          panNumber: r.employee.panNumber || "", bankSummary: r.employee.bankAccountNumber ? `${r.employee.bankName || "Bank"} ••${r.employee.bankAccountNumber.slice(-4)}` : "",
-          monthYear: ctx.month, periodLabel: monthLabel(ctx.month),
-          totalWorkingDays: 26, daysPresent: r.presentDays, otDays: r.otDays, overtimeHours: r.otHours,
-          dailyRateUsed: r.dailyRate, basicSalary: r.basicWages, hra: 0, conveyanceAllowance: 0,
-          overtimePay: r.otPay, bonus: 0, otherEarnings: r.pieceEarnings,
-          pfDeduction: r.pfEmp, esiDeduction: r.esicEmp, ptrcDeduction: r.ptrc, mlwfDeduction: r.mlwfEmp,
-          employerPf: r.pfEr, employerEsic: r.esicEr, employerMlwf: r.mlwfEr,
-          advanceDeduction: r.advanceDeduction, carryForwardAdvance: r.carryForward,
-          otherDeductions: r.otherDeduction, grossEarnings: r.grossEarnings,
-          totalDeductions: r.totalDeductions, netPay: r.netPay,
-          paymentStatus: "PENDING", paymentMode: "Bank Transfer", paymentDate: "", languageCode: "en", remarks: ""
+      const btn = el.querySelector("#sh-slips");
+      if (btn) btn.disabled = true;
+      try {
+        const live = computeLiveRows();
+        const slipItems = live.filter((r) => r.presentDays > 0 || r.grossEarnings > 0).map((r) => ({
+          id: `${ctx.month}_${sheetType}_${r.employee.id}`,
+          data: {
+            firmId: r.employee.firmId, firmName: r.employee.firmName, sheetType,
+            employeeId: r.employee.id, employeeName: r.employee.fullName, empCode: r.employee.empCode || "",
+            designation: r.employee.designation || "", siteLocation: r.employee.siteLocation || "",
+            employeeMobile: r.employee.mobileNumber || "", aadhaarMasked: maskAadhaar(r.employee.aadhaarNumber),
+            panNumber: r.employee.panNumber || "", bankSummary: r.employee.bankAccountNumber ? `${r.employee.bankName || "Bank"} ••${r.employee.bankAccountNumber.slice(-4)}` : "",
+            monthYear: ctx.month, periodLabel: monthLabel(ctx.month),
+            totalWorkingDays: 26, daysPresent: r.presentDays, otDays: r.otDays, overtimeHours: r.otHours,
+            dailyRateUsed: r.dailyRate, basicSalary: r.basicWages, hra: 0, conveyanceAllowance: 0,
+            overtimePay: r.otPay, bonus: 0, otherEarnings: r.pieceEarnings,
+            pfDeduction: r.pfEmp, esiDeduction: r.esicEmp, ptrcDeduction: r.ptrc, mlwfDeduction: r.mlwfEmp,
+            employerPf: r.pfEr, employerEsic: r.esicEr, employerMlwf: r.mlwfEr,
+            advanceDeduction: r.advanceDeduction, carryForwardAdvance: r.carryForward,
+            otherDeductions: r.otherDeduction, grossEarnings: r.grossEarnings,
+            totalDeductions: r.totalDeductions, netPay: r.netPay,
+            paymentStatus: "PENDING", paymentMode: "Bank Transfer", paymentDate: "", languageCode: "en", remarks: ""
+          }
+        }));
+        if (!slipItems.length) {
+          ctx.toast("Enter Present Days (>0) for at least one worker before generating slips.", "err");
+          return;
         }
-      }));
-      await ctx.batchSave("salary_slips", slipItems);
-      ctx.toast(`Generated ${slipItems.length} ${sheetType} salary slips!`, "ok");
+        await saveAll();
+        await ctx.batchSave("salary_slips", slipItems);
+        ctx.toast(`Generated ${slipItems.length} ${sheetType} salary slips!`, "ok");
+      } catch (err) {
+        ctx.toast(`Slip generation failed: ${err.message}`, "err");
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     };
     el.querySelector("#sh-export").onclick = () => {
       exportXlsx(`SalarySheet_${sheetType}_${ctx.site}_${ctx.month}.xlsx`, "Salary Sheet", [
@@ -750,22 +802,43 @@ export function renderSlips(el, ctx) {
         </table>
       </div>`;
 
-    el.querySelector("#sl-search").oninput = (e) => { search = e.target.value; draw(); const s = el.querySelector("#sl-search"); s.focus(); s.setSelectionRange(search.length, search.length); };
+    el.querySelector("#sl-search").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      search = e.target.value;
+      draw();
+      const s = el.querySelector("#sl-search");
+      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+    };
     el.querySelectorAll("[data-sf]").forEach((b) => b.onclick = () => { statusFilter = b.dataset.sf; draw(); });
     el.querySelectorAll("[data-chk]").forEach((c) => c.onchange = () => { c.checked ? selected.add(c.dataset.chk) : selected.delete(c.dataset.chk); draw(); });
     const allBox = el.querySelector("#sl-all");
     if (allBox) allBox.onchange = () => { slips.forEach((s) => allBox.checked ? selected.add(s.id) : selected.delete(s.id)); draw(); };
     const mp = el.querySelector("#sl-mark-paid");
     if (mp) mp.onclick = async () => {
-      const items = [...selected].map((id) => ({ id, data: { paymentStatus: "PAID", paymentDate: todayIso() } }));
-      await ctx.batchSave("salary_slips", items);
-      selected.clear();
-      ctx.toast(`Marked ${items.length} slips as PAID!`, "ok");
+      mp.disabled = true;
+      try {
+        const items = [...selected].map((id) => ({ id, data: { paymentStatus: "PAID", paymentDate: todayIso() } }));
+        await ctx.batchSave("salary_slips", items);
+        selected.clear();
+        ctx.toast(`Marked ${items.length} slips as PAID!`, "ok");
+      } catch (err) {
+        ctx.toast(`Update failed: ${err.message}`, "err");
+      } finally {
+        mp.disabled = false;
+      }
     };
     el.querySelectorAll("[data-toggle]").forEach((b) => b.onclick = async () => {
       const s = slips.find((x) => x.id === b.dataset.toggle);
-      await ctx.saveDoc("salary_slips", s.id, { paymentStatus: s.paymentStatus === "PAID" ? "PENDING" : "PAID", paymentDate: s.paymentStatus === "PAID" ? "" : todayIso() });
-      ctx.toast("Slip status updated", "ok");
+      if (!s) return;
+      b.disabled = true;
+      try {
+        await ctx.saveDoc("salary_slips", s.id, { paymentStatus: s.paymentStatus === "PAID" ? "PENDING" : "PAID", paymentDate: s.paymentStatus === "PAID" ? "" : todayIso() });
+        ctx.toast("Slip status updated", "ok");
+      } catch (err) {
+        ctx.toast(`Update failed: ${err.message}`, "err");
+      } finally {
+        b.disabled = false;
+      }
     });
     const slipHtml = (s) => `<div class="print-sheet">
       <div style="display:flex;justify-content:space-between;border-bottom:2px solid #142b47;padding-bottom:8px;margin-bottom:10px">

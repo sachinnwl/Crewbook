@@ -1,12 +1,12 @@
 {
-  "versionCode": 20,
-  "versionName": "3.2",
+  "versionCode": 21,
+  "versionName": "3.3",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.2 (Build 20): Fixed Date of Birth and Date of Joining formatting bugs across Android and Desktop Web — OCR, Excel/CSV, and existing DD-MM-YYYY dates now parse and display accurately in UTC.",
+  "releaseNotes": "CrewBook v3.3 (Build 21): Fixed Desktop 404 errors on both /LABOUR-/ and /LABOUR-/web/, added 1-click Chrome Install/Bookmark & zero-Python PC shortcuts, and fixed deep Web/UX bugs across pairing, Salary Sheets, modals, dates, and uploads.",
   "changes": [
-    "Date of Birth & Joining Date Format Fix: Fixed a bug where dates stored as DD-MM-YYYY (e.g., from Aadhaar OCR or Excel/CSV imports) were misread as YYYY-MM-DD, producing invalid years like 0019 on Android or blank pickers on desktop.",
-    "Automatic Date Normalization: All DOB, DOJ, Exit, and Advance dates now normalize strictly to ISO YYYY-MM-DD using UTC across saves, OCR scans, ECR/Excel/CSV imports (including Excel serial numbers and DD/MM/YYYY, DD.MM.YYYY, DD-MMM-YYYY), and display cleanly as DD MMM YYYY.",
-    "Consistent Copy & Picker Display: Copying a worker's DOB now copies the readable formatted date, and opening the Edit Employee form always shows the exact saved date on both Android and Web."
+    "Zero-404 Desktop Link & Auto-Redirect: Added root index.html, .nojekyll, and 404.html redirects plus updated GitHub Pages workflow so both /LABOUR-/ and legacy /LABOUR-/web/ links open CrewBook Desktop cleanly with zero 404 errors.",
+    "Installable Chrome App & 1-Click Launchers: Added PWA manifest, icons, and offline shell caching plus an Install / Bookmark dialog inside Desktop Web with native Chrome install, Copy Link, netscape Bookmark import, and zero-Python Windows (.url/.bat) & Mac (.command) launchers.",
+    "Deep Reliability & UX Audit: Preserved pending PC pairing codes across page refreshes, added signInWithRedirect fallback for standalone Chrome windows, enabled in-place Salary Sheet spreadsheet editing without losing cell focus, hardened calendar-day validation across OCR/imports, fixed Bulk Advance/F&F/HR Letters/RA Payment modals, and prevented duplicate submits & filename re-upload glitches."
   ],
   "publishedAt": "2026-12-25"
 }

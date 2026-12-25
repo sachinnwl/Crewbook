@@ -97,7 +97,7 @@ function buildSheetExportData(kind, crew, attMap, firmName, prefill) {
         rows.push([
           e.empCode || "", e.fullName || "", e.firmName || firmName, e.siteLocation || "",
           e.designation || "", e.department || "", e.employmentStatus || "ACTIVE",
-          e.gender || "", e.dateOfJoining || "", e.dateOfBirth || "",
+          e.gender || "", normalizeIsoDate(e.dateOfJoining || ""), normalizeIsoDate(e.dateOfBirth || ""),
           e.fatherOrSpouseName || "", e.bloodGroup || "", e.mobileNumber || "",
           e.emergencyContact || "", e.aadhaarNumber || "", e.panNumber || "",
           e.uanNumber || "", e.esiNumber || "", e.bankName || "",
@@ -571,6 +571,8 @@ export function renderAllInOneImporter(el, ctx) {
         ctx.toast(`Preview ready for ${f.name}`, "ok");
       } catch (err) {
         ctx.toast(`Could not read file: ${err.message}`, "err");
+      } finally {
+        e.target.value = "";
       }
     };
 

@@ -1,5 +1,5 @@
 // Private, browser-local Indian KYC OCR (Tesseract.js v5) — photos never leave the user's computer.
-import { esc } from "./engines.js";
+import { esc, normalizeIsoDate } from "./engines.js";
 
 const FIELD_LABELS = {
   fullName: "Full Name",
@@ -24,12 +24,12 @@ const INDIAN_BANKS = [
 ];
 
 const toIsoDate = (d, m, y) => {
-  const dd = String(Number(d)).padStart(2, "0");
-  const mm = String(Number(m)).padStart(2, "0");
   const yyyy = String(y).length === 2 ? (Number(y) > 30 ? `19${y}` : `20${y}`) : String(y);
-  const yi = Number(yyyy), mi = Number(mm), di = Number(dd);
-  if (yi < 1940 || yi > 2025 || mi < 1 || mi > 12 || di < 1 || di > 31) return "";
-  return `${yyyy}-${mm}-${dd}`;
+  const yi = Number(yyyy), mi = Number(m), di = Number(d);
+  if (yi < 1930 || yi > 2026 || mi < 1 || mi > 12 || di < 1 || di > 31) return "";
+  const dt = new Date(Date.UTC(yi, mi - 1, di));
+  if (dt.getUTCFullYear() !== yi || dt.getUTCMonth() !== mi - 1 || dt.getUTCDate() !== di) return "";
+  return `${yyyy}-${String(mi).padStart(2, "0")}-${String(di).padStart(2, "0")}`;
 };
 
 const cleanPersonName = (raw) => {
@@ -292,7 +292,8 @@ export function openOcrReviewModal(ctx, { docType, rawText, extracted, currentVa
     overlay.querySelectorAll("[data-ocr-chk]").forEach((chk) => {
       if (!chk.checked) return;
       const k = chk.dataset.ocrChk;
-      const val = String(overlay.querySelector(`[data-ocr-val="${k}"]`)?.value || "").trim();
+      let val = String(overlay.querySelector(`[data-ocr-val="${k}"]`)?.value || "").trim();
+      if (k === "dateOfBirth" && val) val = normalizeIsoDate(val);
       if (val) selected[k] = val;
     });
     close();

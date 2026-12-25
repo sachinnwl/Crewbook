@@ -27,6 +27,14 @@ export const normalizeFirmId = (rawId, firmName = "") => {
 
 export const CHANGELOG = [
   {
+    versionName: "3.3", versionCode: 21, date: "25 Dec 2026",
+    changes: [
+      "Zero-404 GitHub Pages & Installable Chrome Desktop App: Added root redirect, .nojekyll, 404 fallback, legacy /web/ redirect, Web App Manifest, Service Worker, and native Install / Bookmark button so Chrome can pin CrewBook Desktop directly to your desktop/taskbar.",
+      "Zero-Python One-Click Launchers: Upgraded Open CrewBook PC (.bat / .command), added CrewBook Desktop.url and downloadable Chrome Bookmark file — opens directly in a clean Chrome app window.",
+      "Desktop Usability & Deep Bug Fixes: Popup-blocked redirect sign-in fallback, preserved 4-digit match code on tab refresh, live spreadsheet edits in Salary Sheets without losing cell focus, flicker-free Bulk Advance & HR Letter selection, safe search cursor preservation, submit guards preventing duplicate workers, re-upload same Excel filename fix, and normalized Bonus/Gratuity/CLRA dates."
+    ]
+  },
+  {
     versionName: "3.2", versionCode: 20, date: "25 Dec 2026",
     changes: [
       "Fixed Date of Birth & Date of Joining Format Bug: Resolved an issue where Indian dd-MM-yyyy dates (including OCR-scanned Aadhaar/PAN dates and Excel/CSV imports) could be misread as the wrong year (e.g. year 0019). All dates now strictly parse and save in canonical yyyy-MM-dd format and display cleanly as DD MMM YYYY across mobile and desktop."
@@ -128,12 +136,16 @@ export const normalizeIsoDate = (raw) => {
       if (y >= 1900 && y <= 2100) return dt.toISOString().slice(0, 10);
     }
   }
+  const validYmd = (y, m, d) => {
+    if (y < 1900 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return "";
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) return "";
+    return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
   const ymd = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s].*)?$/);
   if (ymd) {
-    const y = Number(ymd[1]), m = Number(ymd[2]), d = Number(ymd[3]);
-    if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    }
+    const out = validYmd(Number(ymd[1]), Number(ymd[2]), Number(ymd[3]));
+    if (out) return out;
   }
   const dmy = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})$/);
   if (dmy) {
@@ -141,18 +153,19 @@ export const normalizeIsoDate = (raw) => {
     const y = dmy[3].length === 2 ? (Number(dmy[3]) > 30 ? 1900 + Number(dmy[3]) : 2000 + Number(dmy[3])) : Number(dmy[3]);
     const d = p1 <= 12 && p2 > 12 ? p2 : p1;
     const m = p1 <= 12 && p2 > 12 ? p1 : p2;
-    if (y >= 1900 && y <= 2100 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
-      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    }
+    const out = validYmd(y, m, d);
+    if (out) return out;
   }
   const months = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
   const tm = s.match(/^(\d{1,2})[\s\-/.]([A-Za-z]{3,9})[\s\-/.](\d{4})$/);
   if (tm) {
-    const m = months[tm[2].slice(0, 3).toLowerCase()];
-    const d = Number(tm[1]), y = Number(tm[3]);
-    if (m && d >= 1 && d <= 31 && y >= 1900 && y <= 2100) {
-      return `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    }
+    const out = validYmd(Number(tm[3]), months[tm[2].slice(0, 3).toLowerCase()] || 0, Number(tm[1]));
+    if (out) return out;
+  }
+  const mdyText = s.match(/^([A-Za-z]{3,9})\s+(\d{1,2}),?\s+(\d{4})$/);
+  if (mdyText) {
+    const out = validYmd(Number(mdyText[3]), months[mdyText[1].slice(0, 3).toLowerCase()] || 0, Number(mdyText[2]));
+    if (out) return out;
   }
   return s;
 };
@@ -558,11 +571,48 @@ export function exportWorkbookXlsx(filename, sheets) {
 export function exportCsv(filename, rowsAoa) {
   const csv = rowsAoa.map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
   const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
+  a.href = url;
   a.download = filename;
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(a.href);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export function downloadTextFile(filename, content, mime = "text/plain;charset=utf-8;") {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* fall through */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 
 const parseCsvText = (text) => {

@@ -1,12 +1,12 @@
 import {
-  COLLECTIONS, OWNER_EMAIL, signInGoogle, signOutGoogle, watchAuth,
+  COLLECTIONS, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
   subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs,
   sha256Hex, detectDeviceLabel, subscribePcAccessConfig, subscribePcSession,
   createOrRequestPcSession, approvePcSessionByCode, revokePcSession
 } from "./firebase-sync.js";
 import {
   DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG, LEGACY_FIRM_MAP, normalizeFirmId,
-  currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts
+  currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts, copyText, downloadTextFile
 } from "./engines.js";
 import {
   renderHome, renderSiteCommand, renderCrew, openEmployeeDetail,
@@ -320,6 +320,11 @@ const ctx = {
   closeModal,
   openAffectedWorkers,
   toast,
+  copyText: async (text, okMsg = "Copied!") => {
+    const ok = await copyText(text);
+    toast(ok ? okMsg : "Could not copy automatically", ok ? "ok" : "err");
+    return ok;
+  },
   printHtml,
   signOut: () => signOutGoogle()
 };
@@ -437,8 +442,9 @@ function renderSidebar() {
 function populateTopbar() {
   const firms = getFirms();
   const firmSel = document.querySelector("#global-firm");
+  if (firmId !== ALL_FIRMS_ID && !firms.some((f) => f.id === firmId)) firmId = ALL_FIRMS_ID;
   firmSel.innerHTML = `<option value="${ALL_FIRMS_ID}">All Firms</option>` + firms.map((f) => `<option value="${esc(f.id)}">${esc(f.companyName)}</option>`).join("");
-  firmSel.value = firms.some((f) => f.id === firmId) ? firmId : ALL_FIRMS_ID;
+  firmSel.value = firmId;
 
   const siteList = firmId === ALL_FIRMS_ID
     ? allSitesList(firms, state.employees)
@@ -493,14 +499,129 @@ document.querySelector("#global-firm").onchange = (e) => { firmId = e.target.val
 document.querySelector("#global-site").onchange = (e) => { site = e.target.value; renderSidebar(); renderRoute(); };
 document.querySelector("#global-month").onchange = (e) => { if (e.target.value) { month = e.target.value; renderSidebar(); renderRoute(); } };
 
+// ---- Install / Bookmark / Desktop Shortcut Helpers ----
+const LIVE_APP_URL = "https://sachinnwl.github.io/LABOUR-/";
+let deferredInstallPrompt = null;
+
+if ("serviceWorker" in navigator && window.location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("./sw.js").catch(() => {});
+  });
+}
+
+window.addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  document.querySelectorAll("#btn-install-app, #btn-auth-install").forEach((b) => {
+    b.textContent = "Install App";
+    b.classList.add("btn-primary");
+  });
+});
+
+window.addEventListener("appinstalled", () => {
+  deferredInstallPrompt = null;
+  document.querySelectorAll("#btn-install-app, #btn-auth-install").forEach((b) => {
+    b.textContent = "Installed ✓";
+    b.classList.remove("btn-primary");
+  });
+  toast("CrewBook Desktop installed to your computer!", "ok");
+});
+
+const getCanonicalAppUrl = () => {
+  if (window.location.hostname.endsWith(".github.io")) {
+    return `${window.location.origin}/LABOUR-/`;
+  }
+  return LIVE_APP_URL;
+};
+
+const openInstallBookmarkModal = async () => {
+  if (deferredInstallPrompt) {
+    try {
+      deferredInstallPrompt.prompt();
+      const res = await deferredInstallPrompt.userChoice;
+      if (res?.outcome === "accepted") {
+        deferredInstallPrompt = null;
+        return;
+      }
+    } catch { /* fall through to helper modal */ }
+  }
+  const url = getCanonicalAppUrl();
+  const isMac = /Macintosh|Mac OS/i.test(navigator.userAgent || "");
+  openModal(`
+    <div class="row-between" style="margin-bottom:12px">
+      <div>
+        <h3 style="margin:0">Bookmark &amp; Desktop Shortcut</h3>
+        <div class="small muted">One-click access straight to CrewBook Desktop — no commands or Python needed</div>
+      </div>
+      <button type="button" class="btn btn-sm" data-close>Close</button>
+    </div>
+    <div class="stat-tile col" style="gap:8px;margin-bottom:12px">
+      <div class="small bold">Permanent Live Link (Bookmarks Bar)</div>
+      <div class="row" style="flex-wrap:nowrap">
+        <input class="input mono" readonly value="${esc(url)}" style="flex:1;min-width:0" onclick="this.select()" />
+        <button type="button" class="btn btn-primary btn-sm" id="ib-copy">Copy</button>
+      </div>
+      <div class="small muted">Press <strong>${isMac ? "⌘+D" : "Ctrl+D"}</strong> right now in Chrome to bookmark it forever. Or in Chrome click <strong>⋮ → Cast, save, and share → Install page as app</strong> to pin an icon to your desktop/taskbar.</div>
+    </div>
+    <div class="grid-2">
+      <button type="button" class="btn" id="ib-dl-url">Download Windows Shortcut (.url)</button>
+      <button type="button" class="btn" id="ib-dl-bat">Download Chrome App Launcher (.bat)</button>
+      <button type="button" class="btn" id="ib-dl-mac">Download Mac App Launcher (.command)</button>
+      <button type="button" class="btn" id="ib-dl-bm">Download Chrome Bookmark (.html)</button>
+    </div>
+  `);
+  document.querySelector("#ib-copy").onclick = async () => {
+    const ok = await copyText(url);
+    toast(ok ? "Link copied — press Ctrl+D to bookmark!" : "Copy failed", ok ? "ok" : "err");
+  };
+  document.querySelector("#ib-dl-url").onclick = () => {
+    downloadTextFile("CrewBook Desktop.url", `[InternetShortcut]\r\nURL=${url}\r\n`);
+    toast("Downloaded CrewBook Desktop.url — move it to your Desktop!", "ok");
+  };
+  document.querySelector("#ib-dl-bat").onclick = () => {
+    const bat = `@echo off\r\ntitle CrewBook Desktop\r\nset "URL=${url}"\r\nif exist "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" (start "" "%ProgramFiles%\\Google\\Chrome\\Application\\chrome.exe" --app=%URL% & goto :eof)\r\nif exist "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" (start "" "%ProgramFiles(x86)%\\Google\\Chrome\\Application\\chrome.exe" --app=%URL% & goto :eof)\r\nif exist "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" (start "" "%LocalAppData%\\Google\\Chrome\\Application\\chrome.exe" --app=%URL% & goto :eof)\r\nstart "" "%URL%"\r\n`;
+    downloadTextFile("Open CrewBook Desktop.bat", bat);
+    toast("Downloaded Chrome App Launcher (.bat)!", "ok");
+  };
+  document.querySelector("#ib-dl-mac").onclick = () => {
+    const sh = `#!/bin/bash\nURL="${url}"\nif [ -d "/Applications/Google Chrome.app" ]; then\n  open -na "Google Chrome" --args --app="$URL"\nelse\n  open "$URL"\nfi\n`;
+    downloadTextFile("Open CrewBook Desktop.command", sh);
+    toast("Downloaded Mac Launcher (.command)!", "ok");
+  };
+  document.querySelector("#ib-dl-bm").onclick = () => {
+    const bm = `<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">\n<TITLE>CrewBook Desktop</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n  <DT><A HREF="${url}">CrewBook Desktop</A>\n</DL><p>\n`;
+    downloadTextFile("CrewBook Bookmark.html", bm, "text/html;charset=utf-8;");
+    toast("Downloaded — import via Chrome Bookmark Manager (Ctrl+Shift+O)", "ok");
+  };
+};
+
+document.querySelector("#btn-install-app")?.addEventListener("click", openInstallBookmarkModal);
+document.querySelector("#btn-auth-install")?.addEventListener("click", openInstallBookmarkModal);
+document.querySelector("#btn-auth-copy-link")?.addEventListener("click", async () => {
+  const ok = await copyText(getCanonicalAppUrl());
+  toast(ok ? "Link copied — press Ctrl+D in Chrome to bookmark!" : "Could not copy", ok ? "ok" : "err");
+});
+
+consumeRedirectResult().catch((err) => {
+  const errEl = document.querySelector("#auth-error");
+  if (errEl && err) {
+    errEl.textContent = formatAuthError(err);
+    errEl.classList.remove("hidden");
+  }
+});
+
 document.querySelector("#btn-google-signin").onclick = async () => {
   const errEl = document.querySelector("#auth-error");
+  const btn = document.querySelector("#btn-google-signin");
   errEl.classList.add("hidden");
+  btn.disabled = true;
   try {
     await signInGoogle();
   } catch (err) {
-    errEl.textContent = err.message || "Google Sign-In failed. Ensure this domain is added to Firebase Console → Authentication → Settings → Authorized domains.";
+    errEl.textContent = formatAuthError(err);
     errEl.classList.remove("hidden");
+  } finally {
+    btn.disabled = false;
   }
 };
 
@@ -620,14 +741,20 @@ const evaluatePcAccess = async () => {
     statusText.textContent = "Waiting for Approve pop-up on your CrewBook Android app…";
     if (!sessionRequestSent) {
       sessionRequestSent = true;
-      matchCode = String(Math.floor(1000 + Math.random() * 9000));
-      document.querySelector("#approval-match-code").textContent = matchCode;
-      try {
-        await createOrRequestPcSession(user.uid, sessionId, matchCode, deviceLabel, Boolean(session));
-      } catch (err) {
-        console.error("PC approval request failed:", err);
-        document.querySelector("#approval-error").textContent = err.message || "Could not send phone approval request.";
-        document.querySelector("#approval-error").classList.remove("hidden");
+      const isFreshPending = session?.status === "PENDING" && session.matchCode && (now - (session.requestedAtMs || 0)) < 15 * 60 * 1000;
+      if (isFreshPending) {
+        matchCode = session.matchCode;
+        document.querySelector("#approval-match-code").textContent = matchCode;
+      } else {
+        matchCode = String(Math.floor(1000 + Math.random() * 9000));
+        document.querySelector("#approval-match-code").textContent = matchCode;
+        try {
+          await createOrRequestPcSession(user.uid, sessionId, matchCode, deviceLabel, Boolean(session));
+        } catch (err) {
+          console.error("PC approval request failed:", err);
+          document.querySelector("#approval-error").textContent = err.message || "Could not send phone approval request.";
+          document.querySelector("#approval-error").classList.remove("hidden");
+        }
       }
     }
   }

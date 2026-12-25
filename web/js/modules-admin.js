@@ -1,6 +1,6 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, CHANGELOG, esc, num, fmtNum, formatInr, shortInr,
-  todayIso, monthLabel, firmShort, sitesForFirm, matchesEmployeeQuery,
+  todayIso, monthLabel, normalizeIsoDate, formatDisplayDate, firmShort, sitesForFirm, matchesEmployeeQuery,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, isMlwfMonth,
   exportXlsx, exportCsv, progressRingSvg, maskAadhaar
 } from "./engines.js";
@@ -118,10 +118,11 @@ export function renderRaBills(el, ctx) {
   `;
 
   el.querySelector("#ra-search").oninput = (e) => {
+    const pos = e.target.selectionStart ?? e.target.value.length;
     raState.search = e.target.value;
     renderRaBills(el, ctx);
     const s = el.querySelector("#ra-search");
-    if (s) { s.focus(); s.setSelectionRange(raState.search.length, raState.search.length); }
+    if (s) { s.focus(); s.setSelectionRange(pos, pos); }
   };
   el.querySelectorAll("[data-raf]").forEach((btn) => { btn.onclick = () => { raState.filter = btn.dataset.raf; renderRaBills(el, ctx); }; });
   el.querySelector("#ra-add").onclick = () => openRaBillModal(ctx, null, () => renderRaBills(el, ctx));
@@ -146,8 +147,7 @@ export function renderRaBills(el, ctx) {
       const pending = Math.max(0, num(b.netReceivable) - num(b.receivedAmount));
       const firm = ctx.firms().find((f) => f.id === b.firmId);
       const msg = `Payment Reminder — ${firm?.companyName || "CrewBook"}\nBill No: ${b.billNumber}\nSite: ${b.siteLocation} (${monthLabel(b.monthYear)})\nNet Receivable: ${formatInr(b.netReceivable)}\nReceived: ${formatInr(b.receivedAmount)}\nPending Balance: ${formatInr(pending)}\nDue Date: ${b.dueDate || "-"}\nKindly release the payment at the earliest. Thank you.`;
-      await navigator.clipboard?.writeText(msg).catch(() => {});
-      ctx.toast("WhatsApp reminder copied to clipboard", "ok");
+      ctx.copyText(msg, "WhatsApp reminder copied to clipboard");
     };
   });
   el.querySelectorAll("[data-radel]").forEach((btn) => {
@@ -173,7 +173,7 @@ function openRaBillModal(ctx, existing, onDone) {
       <button type="button" class="btn btn-sm" id="m-close" data-close>Close</button>
     </div>
     <div class="row" style="margin-bottom:12px">
-      <button class="btn btn-sm" id="ra-prefill">Auto-Fill from ${esc(monthLabel(ctx.month))} Salary Sheet</button>
+      <button type="button" class="btn btn-sm" id="ra-prefill">Auto-Fill from ${esc(monthLabel(ctx.month))} Salary Sheet</button>
     </div>
     <form id="ra-form" class="form-grid">
       <div class="field"><label>Firm</label>
@@ -182,8 +182,8 @@ function openRaBillModal(ctx, existing, onDone) {
       <div class="field"><label>Contract Site</label><input class="input" name="siteLocation" value="${esc(defSite)}" required /></div>
       <div class="field"><label>Bill Month</label><input class="input mono" type="month" name="monthYear" value="${esc(existing?.monthYear || ctx.month)}" required /></div>
       <div class="field"><label>Bill Number</label><input class="input mono" name="billNumber" value="${esc(existing?.billNumber || nextBillNumber(ctx, defFirmId))}" required /></div>
-      <div class="field"><label>Bill Date</label><input class="input mono" type="date" name="billDate" value="${esc(existing?.billDate || today)}" /></div>
-      <div class="field"><label>Due Date</label><input class="input mono" type="date" name="dueDate" value="${esc(existing?.dueDate || dueDef)}" /></div>
+      <div class="field"><label>Bill Date</label><input class="input mono" type="date" name="billDate" value="${esc(normalizeIsoDate(existing?.billDate || today))}" /></div>
+      <div class="field"><label>Due Date</label><input class="input mono" type="date" name="dueDate" value="${esc(normalizeIsoDate(existing?.dueDate || dueDef))}" /></div>
       <div class="field"><label>Gross Work / Wage Value (₹)</label><input class="input mono" type="number" step="0.01" name="grossWorkValue" value="${num(existing?.grossWorkValue)}" /></div>
       <div class="field"><label>Service Charge (₹)</label><input class="input mono" type="number" step="0.01" name="serviceChargeAmount" value="${num(existing?.serviceChargeAmount)}" /></div>
       <div class="field"><label>GST 18% (₹)</label><input class="input mono" type="number" step="0.01" name="gstAmount" value="${num(existing?.gstAmount)}" /></div>
@@ -301,10 +301,14 @@ function openRaPaymentModal(ctx, bill, onDone) {
     const f = e.target;
     const totalRec = num(bill.receivedAmount) + num(f.amt.value);
     const status = totalRec >= num(bill.netReceivable) ? "PAID" : "PARTIAL";
-    await ctx.saveDoc("client_ra_bills", bill.id, { ...bill, receivedAmount: totalRec, receivedDate: f.date.value, status });
-    ctx.closeModal();
-    ctx.toast(status === "PAID" ? "RA bill marked Paid" : "Partial payment logged", "ok");
-    onDone?.();
+    try {
+      await ctx.saveDoc("client_ra_bills", bill.id, { receivedAmount: totalRec, receivedDate: f.date.value, status });
+      ctx.closeModal();
+      ctx.toast(status === "PAID" ? "RA bill marked Paid" : "Partial payment logged", "ok");
+      onDone?.();
+    } catch (err) {
+      ctx.toast(`Payment update failed: ${err.message}`, "err");
+    }
   };
 }
 
@@ -595,7 +599,7 @@ export function renderClraRegisters(el, ctx) {
     if (key === "XIII") return {
       title: "Form XIII — Register of Workmen Employed by Contractor",
       headers: ["Sl", "Name", "Father/Spouse", "Gender", "Designation", "Address", "DOJ", "Exit Date", "Reason", "Aadhaar"],
-      rows: crew.map((e, i) => [i + 1, e.fullName, e.fatherOrSpouseName || "-", e.gender || "-", e.designation || "-", e.address || "-", e.dateOfJoining || "-", e.dateOfExit || "-", e.exitReason || "-", maskAadhaar(e.aadhaarNumber) || "-"])
+      rows: crew.map((e, i) => [i + 1, e.fullName, e.fatherOrSpouseName || "-", e.gender || "-", e.designation || "-", e.address || "-", e.dateOfJoining ? formatDisplayDate(e.dateOfJoining) : "-", e.dateOfExit ? formatDisplayDate(e.dateOfExit) : "-", e.exitReason || "-", maskAadhaar(e.aadhaarNumber) || "-"])
     };
     if (key === "XVII") return {
       title: "Form XVII — Register of Wages / Muster Roll",
@@ -752,8 +756,8 @@ function openComplianceModal(ctx, existing) {
       <div class="field"><label>Title</label><input class="input" name="title" value="${esc(existing?.title || "")}" required /></div>
       <div class="field"><label>Reference / Policy #</label><input class="input mono" name="referenceNumber" value="${esc(existing?.referenceNumber || "")}" /></div>
       <div class="field"><label>Status</label><select name="status">${["ACTIVE", "EXPIRING", "EXPIRED", "FILED"].map((s) => `<option value="${s}" ${(existing?.status || "ACTIVE") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
-      <div class="field"><label>Issue Date</label><input class="input mono" type="date" name="issueDate" value="${esc(existing?.issueDate || todayIso())}" /></div>
-      <div class="field"><label>Expiry / Due Date</label><input class="input mono" type="date" name="expiryDate" value="${esc(existing?.expiryDate || "")}" /></div>
+      <div class="field"><label>Issue Date</label><input class="input mono" type="date" name="issueDate" value="${esc(normalizeIsoDate(existing?.issueDate || todayIso()))}" /></div>
+      <div class="field"><label>Expiry / Due Date</label><input class="input mono" type="date" name="expiryDate" value="${esc(normalizeIsoDate(existing?.expiryDate || ""))}" /></div>
       <div class="field"><label>Max Headcount</label><input class="input mono" type="number" name="maxHeadcount" value="${num(existing?.maxHeadcount)}" /></div>
       <div class="field"><label>Contract / Cover Value (₹)</label><input class="input mono" type="number" name="contractValue" value="${num(existing?.contractValue)}" /></div>
       <div class="field full"><label>Note</label><textarea class="input" name="note" rows="2">${esc(existing?.note || "")}</textarea></div>
@@ -838,7 +842,7 @@ function openIncidentModal(ctx, existing) {
     <form id="inc-form" class="form-grid">
       <div class="field"><label>Firm</label><select name="firmId">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === fid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
       <div class="field"><label>Site</label><input class="input" name="siteLocation" value="${esc(existing?.siteLocation || (ctx.site !== ALL_SITES ? ctx.site : ""))}" required /></div>
-      <div class="field"><label>Incident Date</label><input class="input mono" type="date" name="incidentDate" value="${esc(existing?.incidentDate || todayIso())}" required /></div>
+      <div class="field"><label>Incident Date</label><input class="input mono" type="date" name="incidentDate" value="${esc(normalizeIsoDate(existing?.incidentDate || todayIso()))}" required /></div>
       <div class="field"><label>Category</label><select name="category">${["INJURY", "NEAR_MISS", "SAFETY_VIOLATION", "CLIENT_COMPLAINT", "PROPERTY_DAMAGE", "DISCIPLINARY"].map((c) => `<option value="${c}" ${existing?.category === c ? "selected" : ""}>${c.replace(/_/g, " ")}</option>`).join("")}</select></div>
       <div class="field"><label>Severity</label><select name="severity">${["MINOR", "MODERATE", "MAJOR", "CRITICAL"].map((s) => `<option value="${s}" ${(existing?.severity || "MINOR") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
       <div class="field"><label>ESIC / WC Claim</label><select name="claimStatus">${["NA", "PENDING", "FILED", "CLOSED"].map((s) => `<option value="${s}" ${(existing?.claimStatus || "NA") === s ? "selected" : ""}>${s}</option>`).join("")}</select></div>
@@ -880,7 +884,8 @@ export function renderBonusGratuity(el, ctx) {
     const monthly = rate * 26;
     const annualBasic = Math.min(monthly, 21000) * 12;
     const bonus = Math.round(annualBasic * (bgState.bonusPct / 100));
-    const dojMs = e.dateOfJoining ? Date.parse(e.dateOfJoining) : NaN;
+    const dojIso = normalizeIsoDate(e.dateOfJoining || "");
+    const dojMs = /^\d{4}-\d{2}-\d{2}$/.test(dojIso) ? Date.parse(`${dojIso}T00:00:00Z`) : NaN;
     const years = Number.isFinite(dojMs) ? Math.max(0, (todayMs - dojMs) / (365.25 * 86400000)) : 0;
     const minYrs = bgState.fte1Yr ? 1 : 5;
     const eligible = years >= minYrs;
@@ -916,7 +921,7 @@ export function renderBonusGratuity(el, ctx) {
               <td class="mono">${esc(r.e.empCode || "")}</td>
               <td class="bold">${esc(r.e.fullName || "")}</td>
               <td>${esc(r.e.siteLocation || "")}</td>
-              <td class="mono">${esc(r.e.dateOfJoining || "-")}</td>
+              <td class="mono">${esc(r.e.dateOfJoining ? formatDisplayDate(r.e.dateOfJoining) : "-")}</td>
               <td class="num">${r.years ? `${r.years.toFixed(1)}y` : "-"}</td>
               <td class="num">${r.rate ? formatInr(r.rate) : "-"}</td>
               <td class="num bold">${formatInr(r.bonus)}</td>
@@ -930,10 +935,11 @@ export function renderBonusGratuity(el, ctx) {
   `;
 
   el.querySelector("#bg-search").oninput = (e) => {
+    const pos = e.target.selectionStart ?? e.target.value.length;
     bgState.search = e.target.value;
     renderBonusGratuity(el, ctx);
     const s = el.querySelector("#bg-search");
-    if (s) { s.focus(); s.setSelectionRange(bgState.search.length, bgState.search.length); }
+    if (s) { s.focus(); s.setSelectionRange(pos, pos); }
   };
   el.querySelector("#bg-pct").onchange = (e) => { bgState.bonusPct = Math.max(8.33, Math.min(20, num(e.target.value, 8.33))); renderBonusGratuity(el, ctx); };
   el.querySelector("#bg-fte").onchange = (e) => { bgState.fte1Yr = e.target.checked; renderBonusGratuity(el, ctx); };

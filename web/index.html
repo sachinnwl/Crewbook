@@ -4,6 +4,13 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CrewBook Desktop — Live Synced Manpower &amp; Payroll</title>
+  <meta name="theme-color" content="#142b47" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="CrewBook" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -17,9 +24,13 @@
       <div class="brand-mark">CB</div>
       <h1>CrewBook Desktop</h1>
       <p class="muted">Live two-way cloud sync with your CrewBook Android app across Utility Engineering &amp; Vedant Engineering.</p>
-      <button id="btn-google-signin" class="btn btn-primary btn-lg">
+      <button id="btn-google-signin" class="btn btn-primary btn-lg" type="button">
         <span>Sign in with Google</span>
       </button>
+      <div class="row" style="justify-content:center;margin-top:10px;gap:8px">
+        <button id="btn-auth-install" class="btn btn-sm" type="button">Install / Bookmark</button>
+        <button id="btn-auth-copy-link" class="btn btn-ghost btn-sm" type="button">Copy Link</button>
+      </div>
       <p id="auth-error" class="auth-error hidden"></p>
       <div class="auth-note">
         <strong>Owner-Protected Access:</strong>
@@ -67,7 +78,7 @@
         <div class="brand-mark sm">CB</div>
         <div>
           <div class="brand-title">CrewBook</div>
-          <div class="brand-sub">v3.2 Desktop Sync</div>
+          <div class="brand-sub">v3.3 Desktop Sync</div>
         </div>
       </div>
       <nav id="sidebar-nav" class="sidebar-nav" aria-label="Primary"></nav>
@@ -87,8 +98,9 @@
           <select id="global-firm" class="select-compact" aria-label="Firm"></select>
           <select id="global-site" class="select-compact" aria-label="Site"></select>
           <input id="global-month" type="month" class="select-compact mono" aria-label="Month" />
-          <button id="btn-lock-pc" class="btn btn-sm" title="Lock this PC session">Lock PC</button>
-          <button id="btn-version-badge" class="badge-btn mono" title="Version &amp; What's New">v3.2</button>
+          <button id="btn-install-app" class="btn btn-sm" type="button" title="Install as Chrome App or Bookmark">Install / Bookmark</button>
+          <button id="btn-lock-pc" class="btn btn-sm" type="button" title="Lock this PC session">Lock PC</button>
+          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v3.3</button>
         </div>
       </header>
 

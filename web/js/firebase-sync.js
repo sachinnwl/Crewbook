@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
@@ -146,8 +148,35 @@ export function sanitizePayload(colName, data) {
   return out;
 }
 
-export function signInGoogle() {
-  return signInWithPopup(auth, googleProvider);
+export async function signInGoogle() {
+  try {
+    return await signInWithPopup(auth, googleProvider);
+  } catch (err) {
+    if (err?.code === "auth/popup-blocked") {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function consumeRedirectResult() {
+  return getRedirectResult(auth);
+}
+
+export function formatAuthError(err) {
+  const code = err?.code || "";
+  if (code === "auth/unauthorized-domain") {
+    const host = window.location.hostname || "this domain";
+    return `Domain "${host}" is not authorized in Firebase yet. In Firebase Console (gen-lang-client-0509040970) → Authentication → Settings → Authorized domains, click Add domain and enter: ${host}`;
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return "Sign-in window was closed before finishing. Click Sign in with Google to try again.";
+  }
+  if (code === "auth/network-request-failed") {
+    return "Network error during Google Sign-In. Check your internet connection and retry.";
+  }
+  return err?.message || "Google Sign-In failed. Please try again.";
 }
 
 export function signOutGoogle() {

@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.3",
+            versionCode = 21,
+            date = "25 Dec 2026",
+            changes = listOf(
+                "Zero-404 Desktop Link & Auto-Redirect: Added root index.html, .nojekyll, and 404.html redirects plus updated GitHub Pages workflow so both /LABOUR-/ and legacy /LABOUR-/web/ links open CrewBook Desktop cleanly with zero 404 errors.",
+                "Installable Chrome App & 1-Click Launchers: Added PWA manifest, icons, and offline shell caching plus an Install / Bookmark dialog inside Desktop Web with native Chrome install, Copy Link, netscape Bookmark import, and zero-Python Windows (.url/.bat) & Mac (.command) launchers.",
+                "Deep Reliability & UX Audit: Preserved pending PC pairing codes across page refreshes, added signInWithRedirect fallback for standalone Chrome windows, enabled in-place Salary Sheet spreadsheet editing without losing cell focus, hardened calendar-day validation across OCR/imports, fixed Bulk Advance/F&F/HR Letters/RA Payment modals, and prevented duplicate submits & filename re-upload glitches."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.2",
             versionCode = 20,
             date = "25 Dec 2026",

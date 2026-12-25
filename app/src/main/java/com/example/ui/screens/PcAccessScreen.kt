@@ -459,6 +459,11 @@ fun PcAccessScreen(
                                     Text("Share to PC")
                                 }
                             }
+                            Text(
+                                text = "Tip: Open this link in Chrome once and click Install / Bookmark (or press Ctrl+D) to pin CrewBook Desktop permanently.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             if (authDomain != null) {
                                 Text(
                                     text = "One-time Firebase step: add $authDomain under Authentication → Settings → Authorized domains.",

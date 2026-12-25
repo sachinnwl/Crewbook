@@ -1,5 +1,5 @@
 import {
-  ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel,
+  ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
@@ -51,11 +51,19 @@ export function renderAdvances(el, ctx) {
         </table>
       </div>`;
 
-    el.querySelector("#adv-search").oninput = (e) => { search = e.target.value; draw(); const s = el.querySelector("#adv-search"); s.focus(); s.setSelectionRange(search.length, search.length); };
+    el.querySelector("#adv-search").oninput = (e) => {
+      const pos = e.target.selectionStart ?? e.target.value.length;
+      search = e.target.value;
+      draw();
+      const s = el.querySelector("#adv-search");
+      if (s) { s.focus(); s.setSelectionRange(pos, pos); }
+    };
     el.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
       if (!confirm("Delete this entry?")) return;
-      await ctx.deleteDoc("advances", b.dataset.del);
-      ctx.toast("Advance entry removed", "ok");
+      try {
+        await ctx.deleteDoc("advances", b.dataset.del);
+        ctx.toast("Advance entry removed", "ok");
+      } catch (err) { ctx.toast(`Delete failed: ${err.message}`, "err"); }
     });
     el.querySelector("#adv-add").onclick = () => {
       const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
@@ -99,31 +107,43 @@ export function renderAdvances(el, ctx) {
     el.querySelector("#adv-bulk").onclick = () => {
       const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && inScope(ctx, e)).sort((a, b) => a.fullName.localeCompare(b.fullName));
       const checked = new Set();
-      let q = "";
-      const drawBulk = () => {
+      ctx.openModal(`
+        <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Fast Bulk Advance Payout</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
+        <div class="row" style="margin-bottom:10px">
+          <input id="bk-q" class="input" placeholder="Search workers…" style="flex:1" />
+          <input id="bk-amt" type="number" min="1" class="input mono" placeholder="Amount ₹" style="width:130px" value="1000" />
+          <select id="bk-mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option></select>
+        </div>
+        <div id="bk-list" style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:10px"></div>
+        <div class="row-between" style="margin-top:12px">
+          <span id="bk-count" class="muted small">0 workers selected</span>
+          <button type="button" class="btn btn-primary" id="bk-save" disabled>Log Bulk Advance</button>
+        </div>`);
+      const renderList = () => {
+        const q = document.querySelector("#bk-q")?.value || "";
         const vis = workers.filter((w) => matchesEmployeeQuery(w, q));
-        ctx.openModal(`
-          <div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Fast Bulk Advance Payout</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
-          <div class="row" style="margin-bottom:10px">
-            <input id="bk-q" class="input" value="${esc(q)}" placeholder="Search workers…" style="flex:1" />
-            <input id="bk-amt" type="number" class="input mono" placeholder="Amount ₹" style="width:130px" value="1000" />
-            <select id="bk-mode"><option>Cash</option><option>UPI</option><option>Bank Transfer</option></select>
-          </div>
-          <div style="max-height:280px;overflow-y:auto;border:1px solid var(--border);border-radius:10px">
-            ${vis.map((w) => `<label class="list-row clickable" style="padding:7px 10px">
-              <span class="row"><input type="checkbox" data-bw="${esc(w.id)}" ${checked.has(w.id) ? "checked" : ""} /> <b>${esc(w.fullName)}</b> <span class="muted small">${esc(w.siteLocation)}</span></span>
-              <span class="mono small">${esc(w.empCode)}</span>
-            </label>`).join("")}
-          </div>
-          <div class="row-between" style="margin-top:12px">
-            <span class="muted small">${checked.size} workers selected</span>
-            <button class="btn btn-primary" id="bk-save" ${checked.size ? "" : "disabled"}>Log Bulk Advance</button>
-          </div>`);
-        document.querySelector("#bk-q").oninput = (ev) => { q = ev.target.value; drawBulk(); const i = document.querySelector("#bk-q"); i.focus(); i.setSelectionRange(q.length, q.length); };
-        document.querySelectorAll("[data-bw]").forEach((c) => c.onchange = () => { c.checked ? checked.add(c.dataset.bw) : checked.delete(c.dataset.bw); document.querySelector("#bk-save").disabled = !checked.size; });
-        document.querySelector("#bk-save").onclick = async () => {
-          const amt = num(document.querySelector("#bk-amt").value);
-          if (amt <= 0) return;
+        const listEl = document.querySelector("#bk-list");
+        if (!listEl) return;
+        listEl.innerHTML = vis.length ? vis.map((w) => `<label class="list-row clickable" style="padding:7px 10px">
+          <span class="row"><input type="checkbox" data-bw="${esc(w.id)}" ${checked.has(w.id) ? "checked" : ""} /> <b>${esc(w.fullName)}</b> <span class="muted small">${esc(w.siteLocation)}</span></span>
+          <span class="mono small">${esc(w.empCode)}</span>
+        </label>`).join("") : `<div class="muted small" style="padding:16px;text-align:center">No matching workers</div>`;
+        listEl.querySelectorAll("[data-bw]").forEach((c) => c.onchange = () => {
+          c.checked ? checked.add(c.dataset.bw) : checked.delete(c.dataset.bw);
+          const cnt = document.querySelector("#bk-count");
+          if (cnt) cnt.textContent = `${checked.size} worker${checked.size === 1 ? "" : "s"} selected`;
+          const btn = document.querySelector("#bk-save");
+          if (btn) btn.disabled = !checked.size;
+        });
+      };
+      renderList();
+      document.querySelector("#bk-q").oninput = renderList;
+      document.querySelector("#bk-save").onclick = async () => {
+        const btn = document.querySelector("#bk-save");
+        const amt = num(document.querySelector("#bk-amt").value);
+        if (amt <= 0) { ctx.toast("Enter amount greater than ₹0", "err"); return; }
+        btn.disabled = true;
+        try {
           const mode = document.querySelector("#bk-mode").value;
           const dt = todayIso();
           const items = [...checked].map((id, i) => {
@@ -133,9 +153,11 @@ export function renderAdvances(el, ctx) {
           await ctx.batchSave("advances", items);
           ctx.closeModal();
           ctx.toast(`Logged ${items.length} advances (${formatInr(amt)} each)!`, "ok");
-        };
+        } catch (err) {
+          ctx.toast(`Bulk advance failed: ${err.message}`, "err");
+          btn.disabled = false;
+        }
       };
-      drawBulk();
     };
   };
   draw();
@@ -217,7 +239,16 @@ export function renderRatesAndUploads(el, ctx, mode = "rates") {
   el.querySelector("#ru-file").onchange = async (ev) => {
     const file = ev.target.files?.[0];
     if (!file) return;
-    const rows = await readSpreadsheetFile(file);
+    let rows = [];
+    try {
+      rows = await readSpreadsheetFile(file);
+    } catch (err) {
+      ctx.toast(`Could not read file: ${err.message}`, "err");
+      ev.target.value = "";
+      return;
+    } finally {
+      ev.target.value = "";
+    }
     const byCode = Object.fromEntries(crew.filter((e) => e.empCode).map((e) => [e.empCode.trim().toUpperCase(), e]));
     const byName = Object.fromEntries(crew.map((e) => [e.fullName.trim().toLowerCase(), e]));
     const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
@@ -249,12 +280,18 @@ export function renderRatesAndUploads(el, ctx, mode = "rates") {
       }
     }
     el.querySelector("#ru-preview").innerHTML = updates.length
-      ? `Matched <b>${updates.length}</b> of ${rows.length} rows. <button class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
+      ? `Matched <b>${updates.length}</b> of ${rows.length} rows. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
       : `<span style="color:var(--danger)">0 matching workers found in this firm/site.</span>`;
     const btn = el.querySelector("#ru-apply");
     if (btn) btn.onclick = async () => {
-      await ctx.batchSave(mode === "rates" ? "employees" : "attendance_entries", updates);
-      ctx.toast(`Synced ${updates.length} rows to cloud!`, "ok");
+      btn.disabled = true;
+      try {
+        await ctx.batchSave(mode === "rates" ? "employees" : "attendance_entries", updates);
+        ctx.toast(`Synced ${updates.length} rows to cloud!`, "ok");
+      } catch (err) {
+        ctx.toast(`Sync failed: ${err.message}`, "err");
+        btn.disabled = false;
+      }
     };
   };
 }
@@ -335,13 +372,15 @@ export function renderLifecycle(el, ctx) {
           <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Create F&amp;F</button></div>
         </form>`);
       const sel = document.querySelector("#fnf-sel");
-      sel.onchange = () => {
+      const prefillFnf = () => {
         const id = sel.value;
-        document.querySelector("#fnf-adv").value = Math.max(0, Math.round(balances[id] || 0));
-        const ppeCost = ctx.state.ppe_issues.filter((p) => p.employeeId === id && p.status === "ISSUED").reduce((a, p) => a + num(p.quantity, 1) * num(p.unitCost), 0);
+        document.querySelector("#fnf-adv").value = id ? Math.max(0, Math.round(balances[id] || 0)) : 0;
+        const ppeCost = id ? ctx.state.ppe_issues.filter((p) => p.employeeId === id && p.status === "ISSUED").reduce((a, p) => a + num(p.quantity, 1) * num(p.unitCost), 0) : 0;
         document.querySelector("#fnf-ppe").value = Math.round(ppeCost);
       };
-      document.querySelector("#fnf-q").oninput = (ev) => { const f = workers.filter((w) => matchesEmployeeQuery(w, ev.target.value)); sel.innerHTML = f.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join(""); };
+      sel.onchange = prefillFnf;
+      if (workers.length) { sel.selectedIndex = 0; prefillFnf(); }
+      document.querySelector("#fnf-q").oninput = (ev) => { const f = workers.filter((w) => matchesEmployeeQuery(w, ev.target.value)); sel.innerHTML = f.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join(""); if (f.length) { sel.selectedIndex = 0; prefillFnf(); } };
       document.querySelector("#fnf-form").onsubmit = async (ev) => {
         ev.preventDefault(); const fd = new FormData(ev.target);
         const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
@@ -449,14 +488,24 @@ export function renderHrLetters(el, ctx) {
       ${workers.map((w) => `<label class="list-row clickable"><span class="row"><input type="checkbox" data-lw="${esc(w.id)}" ${selected.has(w.id) ? "checked" : ""} /> <b>${esc(w.fullName)}</b> <span class="muted small">${esc(w.designation || "Worker")} • ${esc(w.siteLocation)}</span></span><span class="mono small">${esc(w.empCode)}</span></label>`).join("")}
     </div>`;
     el.querySelectorAll("[data-lt]").forEach((b) => b.onclick = () => { type = b.dataset.lt; draw(); });
-    el.querySelector("#lt-q").oninput = (ev) => { q = ev.target.value; draw(); const i = el.querySelector("#lt-q"); i.focus(); i.setSelectionRange(q.length, q.length); };
-    el.querySelectorAll("[data-lw]").forEach((c) => c.onchange = () => { c.checked ? selected.add(c.dataset.lw) : selected.delete(c.dataset.lw); draw(); });
+    el.querySelector("#lt-q").oninput = (ev) => {
+      const pos = ev.target.selectionStart ?? ev.target.value.length;
+      q = ev.target.value;
+      draw();
+      const i = el.querySelector("#lt-q");
+      if (i) { i.focus(); i.setSelectionRange(pos, pos); }
+    };
+    el.querySelectorAll("[data-lw]").forEach((c) => c.onchange = () => {
+      c.checked ? selected.add(c.dataset.lw) : selected.delete(c.dataset.lw);
+      const pbtn = el.querySelector("#lt-print");
+      if (pbtn) { pbtn.disabled = !selected.size; pbtn.textContent = `Print PDF (${selected.size})`; }
+    });
     el.querySelector("#lt-print").onclick = () => {
       const list = ctx.state.employees.filter((e) => selected.has(e.id));
       if (!list.length) return;
       const html = type === "GATE_PASS"
-        ? `<div class="print-sheet"><h2>Plant Gate Pass Request — ${esc(list[0].firmName)}</h2><p>Date: ${todayIso()}</p><table><thead><tr><th>#</th><th>Name</th><th>Code</th><th>Site</th><th>Designation</th><th>Aadhaar</th></tr></thead><tbody>${list.map((w, i) => `<tr><td>${i + 1}</td><td>${esc(w.fullName)}</td><td>${esc(w.empCode)}</td><td>${esc(w.siteLocation)}</td><td>${esc(w.designation)}</td><td>${esc(w.aadhaarNumber || "—")}</td></tr>`).join("")}</tbody></table></div>`
-        : list.map((w) => `<div class="print-sheet"><h2>${esc(w.firmName)}</h2><h3>${type === "OFFER" ? "Offer / Deployment Letter" : "Experience & Relieving Certificate"}</h3><p>Date: ${todayIso()}</p><p>This is to certify that <b>${esc(w.fullName)}</b> (Emp Code: ${esc(w.empCode)}, Designation: ${esc(w.designation || "Worker")}) ${type === "OFFER" ? `is offered deployment at <b>${esc(w.siteLocation)}</b> at a daily wage rate of <b>${formatInr(w.actualDailyRate)}</b>.` : `worked with us at <b>${esc(w.siteLocation)}</b> from <b>${esc(w.dateOfJoining || "—")}</b> to <b>${esc(w.dateOfExit || todayIso())}</b>.`}</p><p style="margin-top:40px">Authorized Signatory<br/>${esc(w.firmName)}</p></div>`).join("");
+        ? `<div class="print-sheet"><h2>Plant Gate Pass Request — ${esc(list[0].firmName)}</h2><p>Date: ${formatDisplayDate(todayIso())}</p><table><thead><tr><th>#</th><th>Name</th><th>Code</th><th>Site</th><th>Designation</th><th>Aadhaar</th></tr></thead><tbody>${list.map((w, i) => `<tr><td>${i + 1}</td><td>${esc(w.fullName)}</td><td>${esc(w.empCode)}</td><td>${esc(w.siteLocation)}</td><td>${esc(w.designation)}</td><td>${esc(w.aadhaarNumber || "—")}</td></tr>`).join("")}</tbody></table></div>`
+        : list.map((w) => `<div class="print-sheet"><h2>${esc(w.firmName)}</h2><h3>${type === "OFFER" ? "Offer / Deployment Letter" : "Experience & Relieving Certificate"}</h3><p>Date: ${formatDisplayDate(todayIso())}</p><p>This is to certify that <b>${esc(w.fullName)}</b> (Emp Code: ${esc(w.empCode)}, Designation: ${esc(w.designation || "Worker")}) ${type === "OFFER" ? `is offered deployment at <b>${esc(w.siteLocation)}</b> at a daily wage rate of <b>${formatInr(w.actualDailyRate)}</b>.` : `worked with us at <b>${esc(w.siteLocation)}</b> from <b>${esc(w.dateOfJoining ? formatDisplayDate(w.dateOfJoining) : "—")}</b> to <b>${esc(w.dateOfExit ? formatDisplayDate(w.dateOfExit) : formatDisplayDate(todayIso()))}</b>.`}</p><p style="margin-top:40px">Authorized Signatory<br/>${esc(w.firmName)}</p></div>`).join("");
       ctx.printHtml(html);
     };
   };
