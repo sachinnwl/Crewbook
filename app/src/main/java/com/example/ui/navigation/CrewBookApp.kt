@@ -116,6 +116,7 @@ import com.example.ui.screens.ClraRegistersScreen
 import com.example.ui.screens.ComplianceVaultScreen
 import com.example.ui.screens.HrLettersScreen
 import com.example.ui.screens.LifecycleHubScreen
+import com.example.util.HrLetterType
 import com.example.ui.screens.PcAccessRequestDialog
 import com.example.ui.screens.PcAccessScreen
 import com.example.ui.screens.RaBillsScreen
@@ -171,15 +172,15 @@ private object Routes {
     const val CLRA_REGISTERS = "clra_registers"
     const val COMPLIANCE_VAULT = "compliance_vault"
     const val SITE_INCIDENTS = "site_incidents"
-    const val HR_LETTERS = "hr_letters?employeeId={employeeId}"
+    const val HR_LETTERS = "hr_letters?employeeId={employeeId}&type={type}"
     const val BONUS_GRATUITY = "bonus_gratuity"
     const val PC_ACCESS = "pc_access"
     const val ALL_IN_ONE_IMPORT = "all_in_one_import"
     const val SKILL_LEVELS = "skill_levels"
 
     fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
-    fun hrLetters(employeeId: String = "") =
-        if (employeeId.isBlank()) "hr_letters" else "hr_letters?employeeId=${Uri.encode(employeeId)}"
+    fun hrLetters(employeeId: String = "", type: HrLetterType = HrLetterType.OFFER_LETTER) =
+        "hr_letters?employeeId=${Uri.encode(employeeId)}&type=${type.name}"
 
     fun siteCommand(firmId: String, site: String) =
         "site_command?firmId=${Uri.encode(firmId)}&site=${Uri.encode(site)}"
@@ -275,6 +276,7 @@ fun CrewBookApp(
 
     val firms by viewModel.firmsState.collectAsStateWithLifecycle()
     val skillLevels by viewModel.skillLevelsState.collectAsStateWithLifecycle()
+    val empCompBreakups by viewModel.empCompBreakupsState.collectAsStateWithLifecycle()
     val deductionConfigs by viewModel.deductionConfigsState.collectAsStateWithLifecycle()
     val attendanceRecords by viewModel.attendanceState.collectAsStateWithLifecycle()
     val monthlyBillings by viewModel.monthlyBillingState.collectAsStateWithLifecycle()
@@ -811,6 +813,8 @@ fun CrewBookApp(
                             monthlyBillings = monthlyBillings,
                             advances = advances,
                             slips = slipsList,
+                            empCompBreakups = empCompBreakups,
+                            skillLevels = skillLevels,
                             isSaving = isSaving,
                             onSelectFirm = viewModel::setSelectedFirm,
                             onSelectSite = viewModel::setSelectedSite,
@@ -1114,6 +1118,7 @@ fun CrewBookApp(
 
                     composable(Routes.EMPLOYEE_ADD) {
                         val candidateForHire = pendingHireCandidate
+                        var pendingNewEmpBreakup by remember { mutableStateOf<com.example.data.model.ComplianceWageBreakup?>(null) }
                         EmployeeFormScreen(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
@@ -1132,12 +1137,16 @@ fun CrewBookApp(
                             },
                             isSaving = isSaving,
                             onAddSiteToFirm = viewModel::addSiteToFirm,
+                            onSaveBreakup = { bk -> pendingNewEmpBreakup = bk },
                             onBack = {
                                 pendingHireCandidate = null
                                 navController.popBackStack()
                             },
                             onSave = { emp ->
                                 viewModel.saveEmployee(emp) { savedId ->
+                                    pendingNewEmpBreakup?.takeIf { it.isConfigured }?.let { bk ->
+                                        viewModel.saveEmployeeComplianceBreakup(savedId, bk)
+                                    }
                                     if (candidateForHire != null) {
                                         viewModel.markCandidateHired(candidateForHire, savedId)
                                         pendingHireCandidate = null
@@ -1147,6 +1156,9 @@ fun CrewBookApp(
                             },
                             onSaveWithDocs = { emp, uploads, deletes ->
                                 viewModel.saveEmployee(emp) { savedId ->
+                                    pendingNewEmpBreakup?.takeIf { it.isConfigured }?.let { bk ->
+                                        viewModel.saveEmployeeComplianceBreakup(savedId, bk)
+                                    }
                                     uploads.forEach { (docType, base64) ->
                                         viewModel.saveEmployeeDoc(savedId, docType, base64)
                                     }
@@ -1185,6 +1197,7 @@ fun CrewBookApp(
                         val empId = backStackEntry.arguments?.getString("employeeId").orEmpty()
                         val employee = employeesList.firstOrNull { it.id == empId }
                         val empDocs = employeeDocs.filter { it.employeeId == empId }
+                        var pendingEditBreakup by remember(empId) { mutableStateOf<com.example.data.model.ComplianceWageBreakup?>(null) }
                         EmployeeFormScreen(
                             firms = firms,
                             defaultFirmId = defaultFirmIdForCreate,
@@ -1192,6 +1205,7 @@ fun CrewBookApp(
                             existingEmployees = employeesList,
                             existingDocs = empDocs,
                             skillLevels = skillLevels,
+                            initialComplianceBreakup = employee?.let { empCompBreakups[it.id] ?: skillLevels.firstOrNull { sk -> sk.id == it.skillLevelId }?.complianceBreakup },
                             suggestedEmpCode = remember(employeesList, employee?.firmId, defaultFirmIdForCreate, firms) {
                                 val targetFid = employee?.firmId?.takeIf { it.isNotBlank() } ?: defaultFirmIdForCreate
                                 val f = firms.firstOrNull { it.id == targetFid }
@@ -1204,14 +1218,21 @@ fun CrewBookApp(
                             },
                             isSaving = isSaving,
                             onAddSiteToFirm = viewModel::addSiteToFirm,
+                            onSaveBreakup = { bk -> pendingEditBreakup = bk },
                             onBack = { navController.popBackStack() },
                             onSave = { emp ->
-                                viewModel.saveEmployee(emp) {
+                                viewModel.saveEmployee(emp) { savedId ->
+                                    pendingEditBreakup?.let { bk ->
+                                        viewModel.saveEmployeeComplianceBreakup(savedId, bk)
+                                    }
                                     navController.popBackStack()
                                 }
                             },
                             onSaveWithDocs = { emp, uploads, deletes ->
                                 viewModel.saveEmployee(emp) { savedId ->
+                                    pendingEditBreakup?.let { bk ->
+                                        viewModel.saveEmployeeComplianceBreakup(savedId, bk)
+                                    }
                                     uploads.forEach { (docType, base64) ->
                                         viewModel.saveEmployeeDoc(savedId, docType, base64)
                                     }
@@ -1249,6 +1270,8 @@ fun CrewBookApp(
                             deductionConfigs = deductionConfigs,
                             attendanceRecords = attendanceRecords,
                             advances = advances,
+                            empCompBreakups = empCompBreakups,
+                            skillLevels = skillLevels,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
                             onAddEmployeeFirst = {
@@ -1535,7 +1558,9 @@ fun CrewBookApp(
                                 onDeleteSettlement = lifecycleViewModel::deleteExitSettlement,
                                 onOpenEmployee = { id -> navController.navigate(Routes.employeeDetail(id)) },
                                 onOpenAddEmployee = { navController.navigate(Routes.EMPLOYEE_ADD) },
-                                onOpenHrLetters = { id -> navController.navigate(Routes.hrLetters(id)) }
+                                onOpenHrLetters = { id, type -> navController.navigate(Routes.hrLetters(id, type)) },
+                                onSaveEmployee = viewModel::saveEmployee,
+                                onAddSiteToFirm = viewModel::addSiteToFirm
                             )
                         }
                     }
@@ -1591,14 +1616,21 @@ fun CrewBookApp(
 
                     composable(
                         route = Routes.HR_LETTERS,
-                        arguments = listOf(navArgument("employeeId") { type = NavType.StringType; defaultValue = "" })
+                        arguments = listOf(
+                            navArgument("employeeId") { type = NavType.StringType; defaultValue = "" },
+                            navArgument("type") { type = NavType.StringType; defaultValue = HrLetterType.OFFER_LETTER.name }
+                        )
                     ) { entry ->
                         val preId = entry.arguments?.getString("employeeId").orEmpty()
+                        val initType = HrLetterType.fromRaw(entry.arguments?.getString("type"))
                         ModuleScaffold(title = "HR Letters & Gate Passes", onBack = { navController.popBackStack() }) {
                             HrLettersScreen(
                                 firms = firms,
                                 employees = employeesList,
-                                preselectedEmployeeId = preId
+                                preselectedEmployeeId = preId,
+                                initialType = initType,
+                                onSaveEmployee = viewModel::saveEmployee,
+                                onAddSiteToFirm = viewModel::addSiteToFirm
                             )
                         }
                     }

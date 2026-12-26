@@ -1,6 +1,8 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, shortInr, todayIso, monthLabel,
   normalizeIsoDate, formatDisplayDate, findSkillLevel, skillMatchesScope, skillScopeRank, skillScopeBadge,
+  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, appendBreakupTag, stripBreakupTag,
+  breakupSummaryText, resolveComplianceBreakupForSlip,
   canonicalSiteName, generateNextEmpCodeForFirm,
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
@@ -276,6 +278,11 @@ export function renderCrew(el, ctx) {
             return { id, data };
           });
           await ctx.batchSave("employees", items);
+          if (applyC && isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
+            const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+            const bkMap = Object.fromEntries(targetIds.map((id) => [id, skBk]));
+            await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
+          }
           ctx.toast(`Assigned "${sk.name}" to ${targetIds.length} worker(s)!`, "ok");
         }
         selectedIds.clear();
@@ -309,16 +316,18 @@ export function renderCrew(el, ctx) {
     el.innerHTML = `
       <div class="card">
         <div class="row-between">
-          <div class="row">
-            <input id="crew-search" class="input" value="${esc(search)}" placeholder="Search name, code, skill, site, UAN, ESIC…" style="width:280px" />
+          <div class="row" style="flex-wrap:wrap;gap:8px">
+            <input id="crew-search" class="input" value="${esc(search)}" placeholder="Search name, code, skill, site, UAN, ESIC…" style="width:260px" />
+            <select id="crew-status-filter" class="select-compact" aria-label="Status Filter">
+              ${[["ACTIVE", "Active"], ["ON_LEAVE", "On Leave"], ["INACTIVE", "Exited"], ["KYC", "KYC Pending"], ["ALL", "All Status"]].map(([k, l]) =>
+                `<option value="${k}" ${filter === k ? "selected" : ""}>${l}</option>`
+              ).join("")}
+            </select>
             <select id="crew-skill-filter" class="select-compact" aria-label="Skill Filter">
               <option value="ALL" ${skillFilter === "ALL" ? "selected" : ""}>All Skills</option>
               ${skills.map((s) => `<option value="${esc(s.id)}" ${skillFilter === s.id ? "selected" : ""}>${esc(s.name)}</option>`).join("")}
               <option value="NONE" ${skillFilter === "NONE" ? "selected" : ""}>No Skill Assigned</option>
             </select>
-            ${[["ACTIVE", "Active"], ["ON_LEAVE", "On Leave"], ["INACTIVE", "Exited"], ["KYC", "KYC Pending"], ["ALL", "All"]].map(([k, l]) =>
-              `<button type="button" class="chip ${filter === k ? "active" : ""}" data-f="${k}">${l}</button>`
-            ).join("")}
           </div>
           <div class="row">
             <button type="button" class="btn btn-sm" id="crew-skills">Skill Levels (${skills.length})</button>
@@ -368,8 +377,8 @@ export function renderCrew(el, ctx) {
       const s = el.querySelector("#crew-search");
       if (s) { s.focus(); s.setSelectionRange(pos, pos); }
     };
+    el.querySelector("#crew-status-filter").onchange = (e) => { filter = e.target.value; draw(); };
     el.querySelector("#crew-skill-filter").onchange = (e) => { skillFilter = e.target.value; draw(); };
-    el.querySelectorAll("[data-f]").forEach((b) => b.onclick = () => { filter = b.dataset.f; draw(); });
     el.querySelector("#crew-sel-all").onchange = (e) => {
       if (e.target.checked) list.forEach((w) => selectedIds.add(w.id));
       else list.forEach((w) => selectedIds.delete(w.id));
@@ -542,6 +551,8 @@ export function openEmployeeModal(ctx, existing) {
       [...extras, ...list].map((s) => `<option value="${esc(s.id)}" ${s.id === selectedId ? "selected" : ""}>${esc(s.name)} [${esc(skillScopeBadge(s, firms))}] — Actual ₹${fmtNum(s.actualDailyRate)}/d • Comp ₹${fmtNum(s.complianceDailyRate)}/d</option>`).join("");
   };
   const initialSkillId = e.skillLevelId || (e.skillLevelName ? (findSkillLevel(allSkills, e.skillLevelName, e.firmId, initialSite)?.id || "") : "");
+  const initialBk = isEdit ? normalizeBreakup(ctx.resolveComplianceBreakup?.(e) || emptyBreakup()) : emptyBreakup();
+  const prevAssignedCompDaily = isEdit ? Math.max(0, num(e.complianceDailyRate)) : 0;
   const existingDocs = isEdit ? Object.fromEntries(ctx.state.employee_docs.filter((d) => d.employeeId === e.id).map((d) => [d.docType, d.imageBase64])) : {};
   const pendingDocs = {};
 
@@ -573,8 +584,27 @@ export function openEmployeeModal(ctx, existing) {
       </div>
       <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" class="input mono" value="${num(e.actualDailyRate)}" /></div>
       <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" class="input mono" value="${num(e.actualOtHourlyRate)}" /></div>
-      <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" class="input mono" value="${num(e.complianceDailyRate)}" /></div>
+      <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" id="emp-comp-daily" type="number" step="0.01" class="input mono" value="${num(e.complianceDailyRate)}" /></div>
       <div class="field"><label>Compliance OT Hourly Rate (₹)</label><input name="complianceOtHourlyRate" type="number" step="0.01" class="input mono" value="${num(e.complianceOtHourlyRate)}" /></div>
+      <div class="field full" style="padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2, rgba(37,99,235,0.04))">
+        <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+          <div>
+            <div class="bold small">Compliance Daily Rate Breakup (Compliance Sheet &amp; Slips Only)</div>
+            <div class="small muted">Actual sheet never uses Basic/DA/HRA. Leave all blank to use flat Compliance Daily Rate.</div>
+          </div>
+          <span class="pill info mono" id="emp-bk-total">TOTAL: ₹0/d</span>
+        </div>
+        <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px">
+          <div class="field"><label>BASIC (₹/d)</label><input name="cb_basic" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.basic > 0 ? initialBk.basic : ""}" placeholder="0" /></div>
+          <div class="field"><label>DA (₹/d)</label><input name="cb_da" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.da > 0 ? initialBk.da : ""}" placeholder="0" /></div>
+          <div class="field"><label>HRA (₹/d)</label><input name="cb_hra" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.hra > 0 ? initialBk.hra : ""}" placeholder="0" /></div>
+          <div class="field"><label>TEA/CANTEEN (₹/d)</label><input name="cb_teaCanteen" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.teaCanteen > 0 ? initialBk.teaCanteen : ""}" placeholder="0" /></div>
+          <div class="field"><label>CONVEYANCE (₹/d)</label><input name="cb_conveyance" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.conveyance > 0 ? initialBk.conveyance : ""}" placeholder="0" /></div>
+          <div class="field"><label>WASHING (₹/d)</label><input name="cb_washing" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.washing > 0 ? initialBk.washing : ""}" placeholder="0" /></div>
+          <div class="field"><label>LEAVE W/ WAGES (₹/d)</label><input name="cb_leaveWithWages" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.leaveWithWages > 0 ? initialBk.leaveWithWages : ""}" placeholder="0" /></div>
+        </div>
+        <div id="emp-bk-warn" class="small" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.4);color:#b45309"></div>
+      </div>
       <div class="field full">
         <label>Statutory Applicability (Compliance Sheet)</label>
         <div class="row" style="gap:16px;padding:6px 0;flex-wrap:wrap">
@@ -684,6 +714,43 @@ export function openEmployeeModal(ctx, existing) {
       refreshSkillDropdown();
     };
   }
+  const readEmpBreakup = () => normalizeBreakup({
+    basic: formEl.elements.cb_basic?.value,
+    da: formEl.elements.cb_da?.value,
+    hra: formEl.elements.cb_hra?.value,
+    teaCanteen: formEl.elements.cb_teaCanteen?.value,
+    conveyance: formEl.elements.cb_conveyance?.value,
+    washing: formEl.elements.cb_washing?.value,
+    leaveWithWages: formEl.elements.cb_leaveWithWages?.value
+  });
+  const writeEmpBreakupInputs = (bk) => {
+    const b = normalizeBreakup(bk);
+    const set = (k, v) => { if (formEl.elements[`cb_${k}`]) formEl.elements[`cb_${k}`].value = v > 0 ? v : ""; };
+    set("basic", b.basic); set("da", b.da); set("hra", b.hra); set("teaCanteen", b.teaCanteen);
+    set("conveyance", b.conveyance); set("washing", b.washing); set("leaveWithWages", b.leaveWithWages);
+  };
+  const updateEmpBkSummary = () => {
+    const bk = readEmpBreakup();
+    const tot = breakupTotal(bk);
+    const totEl = document.querySelector("#emp-bk-total");
+    const warnEl = document.querySelector("#emp-bk-warn");
+    if (totEl) totEl.textContent = `TOTAL: ₹${fmtNum(tot)}/d`;
+    if (tot > 0 && formEl.elements.complianceDailyRate) {
+      formEl.elements.complianceDailyRate.value = tot;
+    }
+    const refRate = prevAssignedCompDaily > 0 ? prevAssignedCompDaily : 0;
+    const diff = tot - refRate;
+    if (warnEl) {
+      if (tot > 0 && refRate > 0 && Math.abs(diff) > 0.01) {
+        warnEl.style.display = "block";
+        warnEl.textContent = `Note: Breakup TOTAL (₹${fmtNum(tot)}/d) differs from previously assigned Compliance rate (₹${fmtNum(refRate)}/d) by ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d. You will be asked to confirm before saving.`;
+      } else {
+        warnEl.style.display = "none";
+      }
+    }
+  };
+  formEl.querySelectorAll(".emp-bk-in").forEach((inp) => inp.addEventListener("input", updateEmpBkSummary));
+  updateEmpBkSummary();
   if (skillSel) {
     skillSel.onchange = () => {
       const sk = allSkills.find((s) => s.id === skillSel.value);
@@ -692,6 +759,11 @@ export function openEmployeeModal(ctx, existing) {
       if (num(sk.actualOtHourlyRate) > 0) formEl.elements.actualOtHourlyRate.value = num(sk.actualOtHourlyRate);
       if (num(sk.complianceDailyRate) > 0) formEl.elements.complianceDailyRate.value = num(sk.complianceDailyRate);
       if (num(sk.complianceOtHourlyRate) > 0) formEl.elements.complianceOtHourlyRate.value = num(sk.complianceOtHourlyRate);
+      const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+      if (isBreakupConfigured(skBk)) {
+        writeEmpBreakupInputs(skBk);
+        updateEmpBkSummary();
+      }
       ctx.toast(`Auto-filled rates from "${sk.name}"`, "ok");
     };
   }
@@ -755,12 +827,26 @@ export function openEmployeeModal(ctx, existing) {
 
   formEl.onsubmit = async (ev) => {
     ev.preventDefault();
+    const bk = readEmpBreakup();
+    const bkSum = breakupTotal(bk);
+    if (bkSum > 0 && prevAssignedCompDaily > 0 && Math.abs(bkSum - prevAssignedCompDaily) > 0.01) {
+      const diff = bkSum - prevAssignedCompDaily;
+      const ok = confirm(
+        `Compliance rate mismatch detected!\n\n` +
+        `Previously assigned Compliance Rate: ₹${fmtNum(prevAssignedCompDaily)}/d\n` +
+        `New Breakup TOTAL: ₹${fmtNum(bkSum)}/d\n` +
+        `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d\n\n` +
+        `Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`
+      );
+      if (!ok) return;
+    }
     const submitBtn = formEl.querySelector('button[type="submit"]');
     if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = "Saving…"; }
     try {
       const fd = new FormData(ev.target);
       const firm = firms.find((f) => f.id === fd.get("firmId"));
       const pickedSkill = allSkills.find((s) => s.id === fd.get("skillLevelId"));
+      const compDailyFinal = bkSum > 0 ? bkSum : Math.max(0, num(fd.get("complianceDailyRate")));
       const payload = {
         firmId: fd.get("firmId"), firmName: firm?.companyName || "",
         skillLevelId: pickedSkill ? pickedSkill.id : "",
@@ -783,7 +869,7 @@ export function openEmployeeModal(ctx, existing) {
         exitReason: String(fd.get("exitReason") || "").trim(),
         actualDailyRate: Math.max(0, num(fd.get("actualDailyRate"))),
         actualOtHourlyRate: Math.max(0, num(fd.get("actualOtHourlyRate"))),
-        complianceDailyRate: Math.max(0, num(fd.get("complianceDailyRate"))),
+        complianceDailyRate: compDailyFinal,
         complianceOtHourlyRate: Math.max(0, num(fd.get("complianceOtHourlyRate"))),
         uanNumber: String(fd.get("uanNumber") || "").trim(),
         esiNumber: String(fd.get("esiNumber") || "").trim(),
@@ -799,6 +885,9 @@ export function openEmployeeModal(ctx, existing) {
         mlwfApplicable: formEl.elements.mlwfApplicable ? Boolean(formEl.elements.mlwfApplicable.checked) : (e.mlwfApplicable !== false)
       };
       const savedId = await ctx.saveDoc("employees", existing?.id || `emp_${Date.now()}`, payload);
+      if (ctx.saveEmployeeComplianceBreakup && (isBreakupConfigured(bk) || isEdit)) {
+        await ctx.saveEmployeeComplianceBreakup(savedId, bk).catch(() => {});
+      }
       for (const [docType, b64] of Object.entries(pendingDocs)) {
         await ctx.saveDoc("employee_docs", `${savedId}_${docType}`, { employeeId: savedId, docType, imageBase64: b64, note: "" });
       }
@@ -835,9 +924,11 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
       totalWorkingDays: 26, presentDays: 0, otDays: 0, otHours: 0, actualAdvance: 0, actualOtherDeduction: 0,
       complianceAdvance: 0, complianceOtherDeduction: 0, advanceCarryForward: 0
     };
-    const rows = crew.map((emp) => calculateRow(emp, entryFor(emp), cfg, sheetType, ctx.month, advBal[emp.id] || 0));
-    const actualNetTotal = crew.reduce((s, emp) => s + calculateRow(emp, entryFor(emp), cfgActual, "ACTUAL", ctx.month, advBal[emp.id] || 0).netPay, 0);
-    const compNetTotal = crew.reduce((s, emp) => s + calculateRow(emp, entryFor(emp), cfgComp, "COMPLIANCE", ctx.month, advBal[emp.id] || 0).netPay, 0);
+    const breakupFor = (emp) => ctx.resolveComplianceBreakup ? ctx.resolveComplianceBreakup(emp) : null;
+    const rowFor = (emp, att, st, cObj) => calculateRow(emp, att, cObj, st, ctx.month, advBal[emp.id] || 0, st === "COMPLIANCE" ? breakupFor(emp) : null);
+    const rows = crew.map((emp) => rowFor(emp, entryFor(emp), sheetType, cfg));
+    const actualNetTotal = crew.reduce((s, emp) => s + rowFor(emp, entryFor(emp), "ACTUAL", cfgActual).netPay, 0);
+    const compNetTotal = crew.reduce((s, emp) => s + rowFor(emp, entryFor(emp), "COMPLIANCE", cfgComp).netPay, 0);
     const noRateCount = rows.filter((r) => r.dailyRate <= 0).length;
     const missingCount = rows.filter((r) => r.presentDays <= 0).length;
     const otCount = rows.filter((r) => r.otDays > 0 || r.otHours > 0).length;
@@ -892,11 +983,13 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
             <button type="button" class="btn btn-primary btn-sm" id="sh-slips">Generate ${sheetType === "COMPLIANCE" ? "Compliance" : "Actual"} Slips</button>
           </div>
         </div>
-        <div class="row-between" style="margin-top:10px">
-          <div class="row">
+        <div class="row-between" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+          <div class="row" style="flex-wrap:wrap;gap:8px">
             <input id="sh-search" class="input" value="${esc(search)}" placeholder="Search crew in sheet…" style="width:220px" />
-            ${[["ALL", `All (${rows.length})`], ["NO_RATE", `No Rate (${noRateCount})`], ["MISSING", `Missing (${missingCount})`], ["OT", `OT (${otCount})`], ["ADV", `Adv (${advCount})`]]
-              .map(([k, l]) => `<button type="button" class="chip ${rowFilter === k ? "active" : ""}" data-rf="${k}">${l}</button>`).join("")}
+            <select id="sh-row-filter" class="select-compact" aria-label="Sheet Row Filter">
+              ${[["ALL", `All (${rows.length})`], ["NO_RATE", `No Rate (${noRateCount})`], ["MISSING", `Missing Days (${missingCount})`], ["OT", `Has OT (${otCount})`], ["ADV", `Has Advance (${advCount})`]]
+                .map(([k, l]) => `<option value="${k}" ${rowFilter === k ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
           </div>
           <div class="mono small bold" id="sh-totals">Gross ${formatInr(totGross)} • Ded ${formatInr(totDed)} • Net <span style="color:var(--primary)">${formatInr(totNet)}</span></div>
         </div>
@@ -904,27 +997,33 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
 
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Worker</th><th>Site</th><th class="num">Rate/d</th><th class="num">Days</th><th class="num">OT Days</th><th class="num">Gross</th><th class="num">PF/ESI/PT</th><th class="num">Advance</th><th class="num">Other</th><th class="num">Net Pay</th></tr></thead>
+          <thead><tr><th>Worker</th><th>Site</th><th class="num">${sheetType === "COMPLIANCE" ? "Comp Rate/d" : "Manday Rate"}</th><th class="num">Mandays</th><th class="num">OT Days</th><th class="num">${sheetType === "COMPLIANCE" ? "Breakup / Gross" : "Wage + OT = Gross"}</th><th class="num">PF/ESI/PT/MLWF</th><th class="num">Advance</th><th class="num">Other</th><th class="num">Final Net</th></tr></thead>
           <tbody>
-            ${visible.map((r) => `
+            ${visible.map((r) => {
+              const bk = r.complianceBreakupEarned;
+              const grossSub = sheetType === "COMPLIANCE" && bk
+                ? `B ₹${fmtNum(bk.basic)} • DA ₹${fmtNum(bk.da)} • HRA ₹${fmtNum(bk.hra)} • Tea ₹${fmtNum(bk.teaCanteen)} • Conv ₹${fmtNum(bk.conveyance)} • Wash ₹${fmtNum(bk.washing)} • LWW ₹${fmtNum(bk.leaveWithWages)} • OT ₹${fmtNum(r.otPay)}`
+                : `${fmtNum(r.presentDays)}d × ₹${fmtNum(r.dailyRate)} = ${formatInr(r.basicWages)} • OT ${fmtNum(r.otHours)}h × ₹${fmtNum(r.otRate)} = ${formatInr(r.otPay)}`;
+              return `
               <tr data-eid="${esc(r.employee.id)}">
                 <td><div class="bold">${esc(r.employee.fullName)}</div><div class="muted mono" style="font-size:11px">${esc(r.employee.empCode)}</div></td>
                 <td class="small">${esc(r.employee.siteLocation)}</td>
                 <td class="num" style="color:${r.dailyRate > 0 ? "inherit" : "var(--danger)"}">${r.dailyRate > 0 ? fmtNum(r.dailyRate) : "No rate"}</td>
                 <td class="num"><input class="cell-input" data-fld="presentDays" type="number" step="0.5" min="0" max="31" value="${r.presentDays}" /></td>
                 <td class="num"><input class="cell-input" data-fld="otDays" type="number" step="0.5" min="0" max="31" value="${fmtNum(r.otDays)}" /></td>
-                <td class="num" data-cell="gross">${formatInr(r.grossEarnings)}</td>
+                <td class="num"><div data-cell="gross">${formatInr(r.grossEarnings)}</div><div class="muted" data-cell="gross-sub" style="font-size:10px;max-width:260px;margin-left:auto">${grossSub}</div></td>
                 <td class="num" data-cell="stat">${formatInr(r.pfEmp + r.esicEmp + r.ptrc + r.mlwfEmp)}</td>
                 <td class="num"><input class="cell-input" data-fld="${sheetType === "COMPLIANCE" ? "complianceAdvance" : "actualAdvance"}" type="number" min="0" value="${r.advanceDeduction}" /></td>
                 <td class="num"><input class="cell-input" data-fld="${sheetType === "COMPLIANCE" ? "complianceOtherDeduction" : "actualOtherDeduction"}" type="number" min="0" value="${r.otherDeduction}" /></td>
                 <td class="num bold" data-cell="net" style="color:var(--primary)">${formatInr(r.netPay)}</td>
-              </tr>`).join("") || `<tr><td colspan="10" class="muted" style="text-align:center;padding:24px">No workers match this filter.</td></tr>`}
+              </tr>`;
+            }).join("") || `<tr><td colspan="10" class="muted" style="text-align:center;padding:24px">No workers match this filter.</td></tr>`}
           </tbody>
         </table>
       </div>`;
 
     el.querySelectorAll("[data-st]").forEach((b) => b.onclick = () => { sheetType = b.dataset.st; draw(); });
-    el.querySelectorAll("[data-rf]").forEach((b) => b.onclick = () => { rowFilter = b.dataset.rf; draw(); });
+    el.querySelector("#sh-row-filter").onchange = (e) => { rowFilter = e.target.value; draw(); };
     el.querySelector("#sh-up-actual").onclick = () => ctx.navigate("rates_actual");
     el.querySelector("#sh-up-comp").onclick = () => ctx.navigate("rates_compliance");
     el.querySelector("#sh-search").oninput = (e) => {
@@ -934,7 +1033,7 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
       const s = el.querySelector("#sh-search");
       if (s) { s.focus(); s.setSelectionRange(pos, pos); }
     };
-    const computeLiveRows = () => crew.map((emp) => calculateRow(emp, entryFor(emp), cfg, sheetType, ctx.month, advBal[emp.id] || 0));
+    const computeLiveRows = () => crew.map((emp) => rowFor(emp, entryFor(emp), sheetType, cfg));
     el.querySelectorAll("input.cell-input").forEach((inp) => {
       inp.oninput = () => {
         const tr = inp.closest("tr");
@@ -946,9 +1045,15 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
         cur[fld] = fld === "presentDays" || fld === "otDays" ? Math.min(31, val) : val;
         if (fld === "otDays") cur.otHours = Math.round(cur.otDays * num(cfg.hoursPerDay, 8) * 100) / 100;
         drafts[eid] = cur;
-        // Update row and summary totals in-place so Tab/Enter focus stays smooth like Excel
-        const r = calculateRow(emp, cur, cfg, sheetType, ctx.month, advBal[emp.id] || 0);
+        const r = rowFor(emp, cur, sheetType, cfg);
         tr.querySelector('[data-cell="gross"]').textContent = formatInr(r.grossEarnings);
+        const subEl = tr.querySelector('[data-cell="gross-sub"]');
+        if (subEl) {
+          const bk = r.complianceBreakupEarned;
+          subEl.textContent = sheetType === "COMPLIANCE" && bk
+            ? `B ₹${fmtNum(bk.basic)} • DA ₹${fmtNum(bk.da)} • HRA ₹${fmtNum(bk.hra)} • Tea ₹${fmtNum(bk.teaCanteen)} • Conv ₹${fmtNum(bk.conveyance)} • Wash ₹${fmtNum(bk.washing)} • LWW ₹${fmtNum(bk.leaveWithWages)} • OT ₹${fmtNum(r.otPay)}`
+            : `${fmtNum(r.presentDays)}d × ₹${fmtNum(r.dailyRate)} = ${formatInr(r.basicWages)} • OT ${fmtNum(r.otHours)}h × ₹${fmtNum(r.otRate)} = ${formatInr(r.otPay)}`;
+        }
         tr.querySelector('[data-cell="stat"]').textContent = formatInr(r.pfEmp + r.esicEmp + r.ptrc + r.mlwfEmp);
         tr.querySelector('[data-cell="net"]').textContent = formatInr(r.netPay);
         const live = computeLiveRows();
@@ -959,8 +1064,8 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
         if (totEl) totEl.innerHTML = `Gross ${formatInr(tg)} • Ded ${formatInr(td)} • Net <span style="color:var(--primary)">${formatInr(tn)}</span>`;
         const aNetEl = el.querySelector("#sh-net-actual");
         const cNetEl = el.querySelector("#sh-net-comp");
-        if (aNetEl) aNetEl.textContent = formatInr(crew.reduce((s, x) => s + calculateRow(x, entryFor(x), cfgActual, "ACTUAL", ctx.month, advBal[x.id] || 0).netPay, 0));
-        if (cNetEl) cNetEl.textContent = formatInr(crew.reduce((s, x) => s + calculateRow(x, entryFor(x), cfgComp, "COMPLIANCE", ctx.month, advBal[x.id] || 0).netPay, 0));
+        if (aNetEl) aNetEl.textContent = formatInr(crew.reduce((s, x) => s + rowFor(x, entryFor(x), "ACTUAL", cfgActual).netPay, 0));
+        if (cNetEl) cNetEl.textContent = formatInr(crew.reduce((s, x) => s + rowFor(x, entryFor(x), "COMPLIANCE", cfgComp).netPay, 0));
       };
     });
     const saveAll = async () => {
@@ -985,6 +1090,11 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
           const slipId = `${ctx.month}_${sheetType}_${r.employee.id}`;
           const existingSlip = ctx.state.salary_slips.find((s) => s.id === slipId);
           const attEntry = ctx.state.attendance_entries.find((a) => a.monthYear === ctx.month && a.employeeId === r.employee.id);
+          const isCompSlip = sheetType === "COMPLIANCE";
+          const bk = isCompSlip ? r.complianceBreakupEarned : null;
+          const slipRemarks = isCompSlip && bk
+            ? appendBreakupTag(existingSlip?.remarks || "", bk)
+            : stripBreakupTag(existingSlip?.remarks || "");
           return {
             id: slipId,
             data: {
@@ -995,8 +1105,13 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
               panNumber: r.employee.panNumber || "", bankSummary: r.employee.bankAccountNumber ? `${r.employee.bankName || "Bank"} ••${r.employee.bankAccountNumber.slice(-4)}` : "",
               monthYear: ctx.month, periodLabel: monthLabel(ctx.month),
               totalWorkingDays: num(attEntry?.totalWorkingDays, 26), daysPresent: r.presentDays, otDays: r.otDays, overtimeHours: r.otHours,
-              dailyRateUsed: r.dailyRate, basicSalary: r.basicWages, hra: 0, conveyanceAllowance: 0,
-              overtimePay: r.otPay, bonus: 0, otherEarnings: r.pieceEarnings,
+              dailyRateUsed: r.dailyRate,
+              basicSalary: bk ? bk.basic : r.basicWages,
+              hra: bk ? bk.hra : 0,
+              conveyanceAllowance: bk ? bk.conveyance : 0,
+              overtimePay: r.otPay,
+              bonus: 0,
+              otherEarnings: bk ? (bk.da + bk.teaCanteen + bk.washing + bk.leaveWithWages + r.pieceEarnings) : r.pieceEarnings,
               pfDeduction: r.pfEmp, esiDeduction: r.esicEmp, ptrcDeduction: r.ptrc, mlwfDeduction: r.mlwfEmp,
               employerPf: r.pfEr, employerEsic: r.esicEr, employerMlwf: r.mlwfEr,
               advanceDeduction: r.advanceDeduction, carryForwardAdvance: r.carryForward,
@@ -1006,7 +1121,7 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
               paymentMode: existingSlip?.paymentMode || "Bank Transfer",
               paymentDate: existingSlip?.paymentDate || "",
               languageCode: existingSlip?.languageCode || "en",
-              remarks: existingSlip?.remarks || ""
+              remarks: slipRemarks
             }
           };
         });
@@ -1024,21 +1139,47 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
       }
     };
     el.querySelector("#sh-export").onclick = () => {
-      exportXlsx(`SalarySheet_${sheetType}_${ctx.site}_${ctx.month}.xlsx`, "Salary Sheet", [
-        ["Code", "Name", "Site", "Rate/d", "Days", "OT Days", "Basic", "OT Pay", "Gross", "PF", "ESIC", "PTRC", "MLWF", "Advance", "Other", "Total Ded", "Net Pay"],
-        ...rows.map((r) => [r.employee.empCode, r.employee.fullName, r.employee.siteLocation, r.dailyRate, r.presentDays, r.otDays, r.basicWages, r.otPay, r.grossEarnings, r.pfEmp, r.esicEmp, r.ptrc, r.mlwfEmp, r.advanceDeduction, r.otherDeduction, r.totalDeductions, r.netPay])
-      ]);
+      if (sheetType === "COMPLIANCE") {
+        exportXlsx(`SalarySheet_Compliance_${ctx.site}_${ctx.month}.xlsx`, "Compliance Sheet", [
+          ["Code", "Name", "Site", "UAN", "ESI No.", "Present Days", "BASIC", "DA", "HRA", "Tea/Canteen", "Conveyance", "Washing", "Leave w/ Wages", "OT Days", "OT Hours", "OT Pay", "Gross Total", "PF", "ESIC", "PT", "MLWF", "Advance", "Other Ded", "Total Ded", "Final Net Payment", "Bank / Account"],
+          ...rows.map((r) => {
+            const bk = r.complianceBreakupEarned || { basic: r.basicWages, da: 0, hra: 0, teaCanteen: 0, conveyance: 0, washing: 0, leaveWithWages: 0 };
+            const bankStr = [r.employee.bankName, r.employee.bankAccountNumber, r.employee.ifscCode].filter(Boolean).join(" / ");
+            return [r.employee.empCode, r.employee.fullName, r.employee.siteLocation, r.employee.uanNumber || "", r.employee.esiNumber || "", r.presentDays, bk.basic, bk.da, bk.hra, bk.teaCanteen, bk.conveyance, bk.washing, bk.leaveWithWages, r.otDays, r.otHours, r.otPay, r.grossEarnings, r.pfEmp, r.esicEmp, r.ptrc, r.mlwfEmp, r.advanceDeduction, r.otherDeduction, r.totalDeductions, r.netPay, bankStr];
+          })
+        ]);
+      } else {
+        exportXlsx(`SalarySheet_Actual_${ctx.site}_${ctx.month}.xlsx`, "Actual Sheet", [
+          ["Code", "Name", "Site", "Mandays", "Manday Rate", "Manday Wage", "OT Days", "OT Hours", "OT Rate/Hr", "OT Pay", "Gross Total", "PF", "ESIC", "PT", "MLWF", "Advance", "Other Ded", "Total Ded", "Final Net Salary", "Bank Name", "Account No.", "IFSC Code"],
+          ...rows.map((r) => [r.employee.empCode, r.employee.fullName, r.employee.siteLocation, r.presentDays, r.dailyRate, r.basicWages, r.otDays, r.otHours, r.otRate, r.otPay, r.grossEarnings, r.pfEmp, r.esicEmp, r.ptrc, r.mlwfEmp, r.advanceDeduction, r.otherDeduction, r.totalDeductions, r.netPay, r.employee.bankName || "", r.employee.bankAccountNumber || "", r.employee.ifscCode || ""])
+        ]);
+      }
     };
     el.querySelector("#sh-print").onclick = () => {
-      ctx.printHtml(`
-        <div class="print-sheet">
-          <h2>${esc(activeFirm?.companyName || "")} — ${sheetType} Salary Sheet (${esc(ctx.site)} • ${esc(monthLabel(ctx.month))})</h2>
-          <table style="width:100%;border-collapse:collapse">
-            <thead><tr><th>Code</th><th>Name</th><th>Site</th><th>Days</th><th>OT</th><th>Gross</th><th>Ded</th><th>Net Pay</th></tr></thead>
-            <tbody>${rows.map((r) => `<tr><td>${esc(r.employee.empCode)}</td><td>${esc(r.employee.fullName)}</td><td>${esc(r.employee.siteLocation)}</td><td>${r.presentDays}</td><td>${fmtNum(r.otDays)}</td><td>${formatInr(r.grossEarnings)}</td><td>${formatInr(r.totalDeductions)}</td><td><b>${formatInr(r.netPay)}</b></td></tr>`).join("")}</tbody>
-          </table>
-          <p style="text-align:right;font-weight:bold;margin-top:10px">Total Net Payable: ${formatInr(totNet)}</p>
-        </div>`);
+      if (sheetType === "COMPLIANCE") {
+        ctx.printHtml(`
+          <div class="print-sheet">
+            <h2>${esc(activeFirm?.companyName || "")} — Compliance Salary Sheet (${esc(ctx.site)} • ${esc(monthLabel(ctx.month))})</h2>
+            <table style="width:100%;border-collapse:collapse;font-size:10px">
+              <thead><tr><th>Code</th><th>Name</th><th>Days</th><th>BASIC</th><th>DA</th><th>HRA</th><th>Tea</th><th>Conv</th><th>Wash</th><th>LWW</th><th>OT Pay</th><th>Gross</th><th>PF</th><th>ESIC</th><th>PT</th><th>MLWF</th><th>Adv</th><th>Other</th><th>Tot Ded</th><th>Net Pay</th></tr></thead>
+              <tbody>${rows.map((r) => {
+                const bk = r.complianceBreakupEarned || { basic: r.basicWages, da: 0, hra: 0, teaCanteen: 0, conveyance: 0, washing: 0, leaveWithWages: 0 };
+                return `<tr><td>${esc(r.employee.empCode)}</td><td>${esc(r.employee.fullName)}</td><td>${r.presentDays}</td><td>${fmtNum(bk.basic)}</td><td>${fmtNum(bk.da)}</td><td>${fmtNum(bk.hra)}</td><td>${fmtNum(bk.teaCanteen)}</td><td>${fmtNum(bk.conveyance)}</td><td>${fmtNum(bk.washing)}</td><td>${fmtNum(bk.leaveWithWages)}</td><td>${fmtNum(r.otPay)}</td><td>${fmtNum(r.grossEarnings)}</td><td>${r.pfEmp}</td><td>${r.esicEmp}</td><td>${r.ptrc}</td><td>${r.mlwfEmp}</td><td>${fmtNum(r.advanceDeduction)}</td><td>${fmtNum(r.otherDeduction)}</td><td>${fmtNum(r.totalDeductions)}</td><td><b>${formatInr(r.netPay)}</b></td></tr>`;
+              }).join("")}</tbody>
+            </table>
+            <p style="text-align:right;font-weight:bold;margin-top:10px">Total Net Payable: ${formatInr(totNet)}</p>
+          </div>`);
+      } else {
+        ctx.printHtml(`
+          <div class="print-sheet">
+            <h2>${esc(activeFirm?.companyName || "")} — Actual Salary Sheet (${esc(ctx.site)} • ${esc(monthLabel(ctx.month))})</h2>
+            <table style="width:100%;border-collapse:collapse;font-size:11px">
+              <thead><tr><th>Code</th><th>Name</th><th>Site</th><th>Mandays</th><th>Rate</th><th>Manday Wage</th><th>OT Days/Hrs</th><th>OT Rate</th><th>OT Pay</th><th>Gross</th><th>PF</th><th>ESIC</th><th>PT</th><th>MLWF</th><th>Adv</th><th>Other</th><th>Tot Ded</th><th>Net Salary</th></tr></thead>
+              <tbody>${rows.map((r) => `<tr><td>${esc(r.employee.empCode)}</td><td>${esc(r.employee.fullName)}</td><td>${esc(r.employee.siteLocation)}</td><td>${r.presentDays}</td><td>${fmtNum(r.dailyRate)}</td><td>${fmtNum(r.basicWages)}</td><td>${fmtNum(r.otDays)}d / ${fmtNum(r.otHours)}h</td><td>${fmtNum(r.otRate)}</td><td>${fmtNum(r.otPay)}</td><td>${fmtNum(r.grossEarnings)}</td><td>${r.pfEmp}</td><td>${r.esicEmp}</td><td>${r.ptrc}</td><td>${r.mlwfEmp}</td><td>${fmtNum(r.advanceDeduction)}</td><td>${fmtNum(r.otherDeduction)}</td><td>${fmtNum(r.totalDeductions)}</td><td><b>${formatInr(r.netPay)}</b></td></tr>`).join("")}</tbody>
+            </table>
+            <p style="text-align:right;font-weight:bold;margin-top:10px">Total Net Payable: ${formatInr(totNet)}</p>
+          </div>`);
+      }
     };
   };
   draw();
@@ -1062,11 +1203,14 @@ export function renderSlips(el, ctx) {
     el.innerHTML = `
       <div class="card">
         <div class="row-between" style="flex-wrap:wrap;gap:8px">
-          <div class="row" style="flex-wrap:wrap;gap:6px">
+          <div class="row" style="flex-wrap:wrap;gap:8px">
             <input id="sl-search" class="input" value="${esc(search)}" placeholder="Search slips…" style="width:220px" />
-            ${[["ALL", "All Sheets"], ["ACTUAL", "Actual"], ["COMPLIANCE", "Compliance"]].map(([k, l]) => `<button class="chip ${sheetFilter === k ? "active" : ""}" data-stf="${k}">${l}</button>`).join("")}
-            <span style="width:1px;height:20px;background:var(--border);margin:0 2px"></span>
-            ${[["ALL", "All Status"], ["PENDING", "Pending"], ["PAID", "Paid"]].map(([k, l]) => `<button class="chip ${statusFilter === k ? "active" : ""}" data-sf="${k}">${l}</button>`).join("")}
+            <select id="sl-sheet-filter" class="select-compact" aria-label="Sheet Type Filter">
+              ${[["ALL", "All Sheets"], ["ACTUAL", "Actual"], ["COMPLIANCE", "Compliance"]].map(([k, l]) => `<option value="${k}" ${sheetFilter === k ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+            <select id="sl-status-filter" class="select-compact" aria-label="Payment Status Filter">
+              ${[["ALL", "All Status"], ["PENDING", "Pending"], ["PAID", "Paid"]].map(([k, l]) => `<option value="${k}" ${statusFilter === k ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
           </div>
           <div class="row">
             <span class="pill ok">Paid ${formatInr(paidSum)}</span>
@@ -1108,8 +1252,8 @@ export function renderSlips(el, ctx) {
       const s = el.querySelector("#sl-search");
       if (s) { s.focus(); s.setSelectionRange(pos, pos); }
     };
-    el.querySelectorAll("[data-stf]").forEach((b) => b.onclick = () => { sheetFilter = b.dataset.stf; draw(); });
-    el.querySelectorAll("[data-sf]").forEach((b) => b.onclick = () => { statusFilter = b.dataset.sf; draw(); });
+    el.querySelector("#sl-sheet-filter").onchange = (e) => { sheetFilter = e.target.value; draw(); };
+    el.querySelector("#sl-status-filter").onchange = (e) => { statusFilter = e.target.value; draw(); };
     el.querySelectorAll("[data-chk]").forEach((c) => c.onchange = () => { c.checked ? selected.add(c.dataset.chk) : selected.delete(c.dataset.chk); draw(); });
     const allBox = el.querySelector("#sl-all");
     if (allBox) allBox.onchange = () => { slips.forEach((s) => allBox.checked ? selected.add(s.id) : selected.delete(s.id)); draw(); };
@@ -1153,21 +1297,60 @@ export function renderSlips(el, ctx) {
         b.disabled = false;
       }
     });
-    const slipHtml = (s) => `<div class="print-sheet">
-      <div style="display:flex;justify-content:space-between;border-bottom:2px solid #142b47;padding-bottom:8px;margin-bottom:10px">
-        <div><h2 style="margin:0">${esc(s.firmName)}</h2><div>Salary Slip — ${esc(s.periodLabel)} (${esc(s.sheetType)})</div></div>
-        <div style="text-align:right"><b>${esc(s.employeeName)}</b><br/>Code: ${esc(s.empCode)} • Site: ${esc(s.siteLocation)}</div>
-      </div>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:10px">
-        <tr><th>Earnings</th><th style="text-align:right">Amount</th><th>Deductions</th><th style="text-align:right">Amount</th></tr>
-        <tr><td>Basic (${fmtNum(s.daysPresent)}d × ${formatInr(s.dailyRateUsed)})</td><td style="text-align:right">${formatInr(s.basicSalary)}</td><td>PF (Emp)</td><td style="text-align:right">${formatInr(s.pfDeduction)}</td></tr>
-        <tr><td>Overtime (${fmtNum(s.overtimeHours)}h)</td><td style="text-align:right">${formatInr(s.overtimePay)}</td><td>ESIC (Emp)</td><td style="text-align:right">${formatInr(s.esiDeduction)}</td></tr>
-        <tr><td>Piece / Other</td><td style="text-align:right">${formatInr(num(s.otherEarnings) + num(s.bonus))}</td><td>PTRC / MLWF</td><td style="text-align:right">${formatInr(num(s.ptrcDeduction) + num(s.mlwfDeduction))}</td></tr>
-        <tr><td></td><td></td><td>Advance / Other</td><td style="text-align:right">${formatInr(num(s.advanceDeduction) + num(s.otherDeductions))}</td></tr>
-        <tr><th>Gross Earnings</th><th style="text-align:right">${formatInr(s.grossEarnings)}</th><th>Total Deductions</th><th style="text-align:right">${formatInr(s.totalDeductions)}</th></tr>
-      </table>
-      <div style="font-size:16px;font-weight:bold;text-align:right">Net Payable: ${formatInr(s.netPay)} (${esc(s.paymentStatus)})</div>
-    </div>`;
+    const slipHtml = (s) => {
+      const isComp = (s.sheetType || "ACTUAL") === "COMPLIANCE";
+      const emp = ctx.state.employees.find((e) => e.id === s.employeeId);
+      const fallbackBk = isComp && emp && ctx.resolveComplianceBreakup ? ctx.resolveComplianceBreakup(emp) : null;
+      const earnRows = [];
+      if (isComp) {
+        const bk = resolveComplianceBreakupForSlip(s, fallbackBk);
+        earnRows.push(["BASIC", bk.basic]);
+        earnRows.push(["DA", bk.da]);
+        earnRows.push(["HRA", bk.hra]);
+        earnRows.push(["Tea / Canteen Allowance", bk.teaCanteen]);
+        earnRows.push(["Conveyance", bk.conveyance]);
+        earnRows.push(["Washing Allowance", bk.washing]);
+        earnRows.push(["Leave With Wages", bk.leaveWithWages]);
+        if (num(s.overtimePay) > 0) earnRows.push([`Overtime (${fmtNum(s.overtimeHours)}h / ${fmtNum(s.otDays)}d)`, s.overtimePay]);
+        if (num(s.bonus) > 0) earnRows.push(["Bonus", s.bonus]);
+      } else {
+        earnRows.push([`Mandays (${fmtNum(s.daysPresent)}d × ${formatInr(s.dailyRateUsed)})`, s.basicSalary]);
+        earnRows.push([`Overtime (${fmtNum(s.overtimeHours)}h / ${fmtNum(s.otDays)}d)`, s.overtimePay]);
+        if (num(s.bonus) > 0) earnRows.push(["Bonus", s.bonus]);
+        if (num(s.otherEarnings) > 0) earnRows.push(["Piece / Other", s.otherEarnings]);
+      }
+      const dedRows = [
+        ["PF (Employee)", s.pfDeduction],
+        ["ESIC (Employee)", s.esiDeduction],
+        ["PT (PTRC)", s.ptrcDeduction],
+        ["MLWF", s.mlwfDeduction],
+        ["Advance Deduction", s.advanceDeduction],
+        ["Other Deduction", s.otherDeductions]
+      ];
+      const maxLen = Math.max(earnRows.length, dedRows.length);
+      const cleanRem = stripBreakupTag(s.remarks);
+      const bodyRows = Array.from({ length: maxLen }, (_, i) => {
+        const er = earnRows[i] || ["", null];
+        const dr = dedRows[i] || ["", null];
+        return `<tr>
+          <td>${esc(er[0])}</td><td style="text-align:right">${er[1] !== null ? formatInr(er[1]) : ""}</td>
+          <td>${esc(dr[0])}</td><td style="text-align:right">${dr[1] !== null ? formatInr(dr[1]) : ""}</td>
+        </tr>`;
+      }).join("");
+      return `<div class="print-sheet">
+        <div style="display:flex;justify-content:space-between;border-bottom:2px solid #142b47;padding-bottom:8px;margin-bottom:10px">
+          <div><h2 style="margin:0">${esc(s.firmName)}</h2><div>${isComp ? "Compliance Salary Slip" : "Actual Salary Slip"} — ${esc(s.periodLabel)}</div></div>
+          <div style="text-align:right"><b>${esc(s.employeeName)}</b><br/>Code: ${esc(s.empCode)} • Site: ${esc(s.siteLocation)} • Days: ${fmtNum(s.daysPresent)}</div>
+        </div>
+        <table style="width:100%;border-collapse:collapse;margin-bottom:10px">
+          <tr><th style="text-align:left">Earnings</th><th style="text-align:right">Amount</th><th style="text-align:left">Deductions</th><th style="text-align:right">Amount</th></tr>
+          ${bodyRows}
+          <tr><th>Gross Earnings</th><th style="text-align:right">${formatInr(s.grossEarnings)}</th><th>Total Deductions</th><th style="text-align:right">${formatInr(s.totalDeductions)}</th></tr>
+        </table>
+        <div style="font-size:16px;font-weight:bold;text-align:right">Final Net ${isComp ? "Payment" : "Salary"}: ${formatInr(s.netPay)} (${esc(s.paymentStatus)})</div>
+        ${cleanRem ? `<div style="margin-top:8px;font-size:11px;color:#475569"><b>Remarks:</b> ${esc(cleanRem)}</div>` : ""}
+      </div>`;
+    };
     el.querySelectorAll("[data-print]").forEach((b) => b.onclick = () => {
       const s = slips.find((x) => x.id === b.dataset.print);
       ctx.printHtml(slipHtml(s));

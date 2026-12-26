@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "3.7",
+            versionCode = 25,
+            date = "26 Dec 2026",
+            changes = listOf(
+                "Clean Dropdown Filters & Active Default: Converted overflowing horizontal filter chips across Crew List (keeping Firm & Site switchers above search untouched), Salary Slips, Skill Levels, Advances, and Slip Generator into clean dropdown menus. Crew List now defaults to Active workers.",
+                "Compliance 7-Part Rate Breakup & Mismatch Guard: Added BASIC, DA, HRA, TEA/CANTEEN ALLOWANCE, CONVEYANCE, WASHING ALLOWANCE, LEAVE WITH WAGES, and live auto-sum TOTAL in Skill Levels and Employee forms (synced live with Desktop via cb_skill_registry v3). Shows an inline warning and asks for confirmation before saving whenever TOTAL differs from the previously assigned Compliance rate.",
+                "Strict Actual vs Compliance Sheet Separation: Actual Salary Sheets, Slips, Excel, and PDFs show strictly Mandays × Rate, OT Days/Hours × Rate, Gross, individual deductions (PF, ESIC, PT, MLWF, Advance, Other), Final Net Salary, and Bank/Account/IFSC details — zero Basic/DA/HRA breakup fields.",
+                "Full Compliance Bifurcation: Compliance Salary Sheets, Slips, Excel, and PDFs bifurcate all 7 wage components, OT Pay, Gross, individual deductions, Total Deductions, and Final Net Payment, with EPFO PF wage base using Basic + DA when configured.",
+                "Instant Offer / Appointment Letter & Experience Certificate Flow: Clicking Offer Letter (in New Joiners) or Experience Cert. (in Exits) immediately generates the formal PDF if profile details are complete, or opens a pre-filled popup highlighting only missing fields (Wage Rate, Designation, Site, DOJ/Exit Date, Mobile) that saves to the profile and finalizes the letter. Upgraded both templates with Ref No., boxed terms summary, 5 standard clauses, and dual signature blocks, added HR Letters dropdowns, and synced the New Joiners tab to Desktop Web."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.6",
             versionCode = 24,
             date = "25 Dec 2026",

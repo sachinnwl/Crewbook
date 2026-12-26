@@ -203,35 +203,66 @@ object XlsxEngine {
                     styleIndex = STYLE_NORMAL
                 )
             )
+            val isCompliance = sheetType == SalarySheetType.COMPLIANCE
             rows.add(
                 SheetRowData(
-                    cells = listOf(
-                        "Sr",
-                        "Emp Code",
-                        "Employee Name",
-                        "Site",
-                        "UAN",
-                        "ESI No.",
-                        "Daily Rate",
-                        "Working Days",
-                        "Present Days",
-                        "Piece Units",
-                        "Piece Pay",
-                        "OT Days",
-                        "OT Hours",
-                        "Earned Wages",
-                        "OT Pay",
-                        "Gross Pay",
-                        "PF Ded.",
-                        "ESIC Ded.",
-                        "PTRC Ded.",
-                        "Advance",
-                        "Next Mo. Adv",
-                        "Other Ded.",
-                        "Total Ded.",
-                        "Net Payable",
-                        "Bank / Account"
-                    ).map { CellVal.Text(it) },
+                    cells = if (isCompliance) {
+                        listOf(
+                            "Sr",
+                            "Emp Code",
+                            "Employee Name",
+                            "Site",
+                            "UAN",
+                            "ESI No.",
+                            "Present Days",
+                            "BASIC",
+                            "DA",
+                            "HRA",
+                            "Tea / Canteen",
+                            "Conveyance",
+                            "Washing",
+                            "Leave w/ Wages",
+                            "OT Days",
+                            "OT Hours",
+                            "OT Pay",
+                            "Gross Total",
+                            "PF",
+                            "ESIC",
+                            "PT",
+                            "MLWF",
+                            "Advance",
+                            "Other Ded",
+                            "Total Ded",
+                            "Final Net Payment",
+                            "Bank / Account"
+                        ).map { CellVal.Text(it) }
+                    } else {
+                        listOf(
+                            "Sr",
+                            "Emp Code",
+                            "Employee Name",
+                            "Site",
+                            "Mandays",
+                            "Manday Rate",
+                            "Manday Wage",
+                            "OT Days",
+                            "OT Hours",
+                            "OT Rate/Hr",
+                            "OT Pay",
+                            "Gross Total",
+                            "PF",
+                            "ESIC",
+                            "PT",
+                            "MLWF",
+                            "Advance",
+                            "Other Ded",
+                            "Total Ded",
+                            "Final Net Salary",
+                            "Bank Name",
+                            "Account No.",
+                            "IFSC Code"
+                        ).map { CellVal.Text(it) }
+                    },
                     styleIndex = STYLE_HEADER
                 )
             )
@@ -239,33 +270,64 @@ object XlsxEngine {
             rowsData.forEachIndexed { index, r ->
                 rows.add(
                     SheetRowData(
-                        cells = listOf(
-                            CellVal.Num((index + 1).toDouble()),
-                            CellVal.Text(r.employee.empCode),
-                            CellVal.Text(r.employee.fullName),
-                            CellVal.Text(r.employee.siteLocation),
-                            CellVal.Text(r.employee.uanNumber),
-                            CellVal.Text(r.employee.esiNumber),
-                            CellVal.Num(r.dailyRate),
-                            CellVal.Num(r.totalWorkingDays),
-                            CellVal.Num(r.presentDays),
-                            CellVal.Num(r.pieceUnits),
-                            CellVal.Num(r.piecePay),
-                            CellVal.Num(r.otDays),
-                            CellVal.Num(r.otHours),
-                            CellVal.Num(r.earnedWages),
-                            CellVal.Num(r.otPay),
-                            CellVal.Num(r.grossPay),
-                            CellVal.Num(r.pfDeduction),
-                            CellVal.Num(r.esicDeduction),
-                            CellVal.Num(r.ptrcDeduction),
-                            CellVal.Num(r.advanceDeduction),
-                            CellVal.Num(r.advanceCarryForward),
-                            CellVal.Num(r.otherDeduction),
-                            CellVal.Num(r.totalDeductions),
-                            CellVal.Num(r.netPay),
-                            CellVal.Text(PayrollFormatters.buildBankSummary(r.employee.bankName, r.employee.bankAccountNumber))
-                        ),
+                        cells = if (isCompliance) {
+                            val b = r.complianceBreakupEarned
+                            listOf(
+                                CellVal.Num((index + 1).toDouble()),
+                                CellVal.Text(r.employee.empCode),
+                                CellVal.Text(r.employee.fullName),
+                                CellVal.Text(r.employee.siteLocation),
+                                CellVal.Text(r.employee.uanNumber),
+                                CellVal.Text(r.employee.esiNumber),
+                                CellVal.Num(r.presentDays),
+                                CellVal.Num(b.basic),
+                                CellVal.Num(b.da),
+                                CellVal.Num(b.hra),
+                                CellVal.Num(b.teaCanteen),
+                                CellVal.Num(b.conveyance),
+                                CellVal.Num(b.washing),
+                                CellVal.Num(b.leaveWithWages),
+                                CellVal.Num(r.otDays),
+                                CellVal.Num(r.otHours),
+                                CellVal.Num(r.otPay),
+                                CellVal.Num(r.grossPay),
+                                CellVal.Num(r.pfDeduction),
+                                CellVal.Num(r.esicDeduction),
+                                CellVal.Num(r.ptrcDeduction),
+                                CellVal.Num(r.mlwfDeduction),
+                                CellVal.Num(r.advanceDeduction),
+                                CellVal.Num(r.otherDeduction),
+                                CellVal.Num(r.totalDeductions),
+                                CellVal.Num(r.netPay),
+                                CellVal.Text(PayrollFormatters.buildBankSummary(r.employee.bankName, r.employee.bankAccountNumber))
+                            )
+                        } else {
+                            listOf(
+                                CellVal.Num((index + 1).toDouble()),
+                                CellVal.Text(r.employee.empCode),
+                                CellVal.Text(r.employee.fullName),
+                                CellVal.Text(r.employee.siteLocation),
+                                CellVal.Num(r.presentDays),
+                                CellVal.Num(r.dailyRate),
+                                CellVal.Num(r.earnedWages),
+                                CellVal.Num(r.otDays),
+                                CellVal.Num(r.otHours),
+                                CellVal.Num(r.effectiveOtHourlyRate),
+                                CellVal.Num(r.otPay),
+                                CellVal.Num(r.grossPay),
+                                CellVal.Num(r.pfDeduction),
+                                CellVal.Num(r.esicDeduction),
+                                CellVal.Num(r.ptrcDeduction),
+                                CellVal.Num(r.mlwfDeduction),
+                                CellVal.Num(r.advanceDeduction),
+                                CellVal.Num(r.otherDeduction),
+                                CellVal.Num(r.totalDeductions),
+                                CellVal.Num(r.netPay),
+                                CellVal.Text(r.employee.bankName),
+                                CellVal.Text(r.employee.bankAccountNumber),
+                                CellVal.Text(r.employee.ifscCode)
+                            )
+                        },
                         styleIndex = STYLE_NORMAL
                     )
                 )
@@ -273,33 +335,63 @@ object XlsxEngine {
 
             rows.add(
                 SheetRowData(
-                    cells = listOf(
-                        CellVal.Text(""),
-                        CellVal.Text(""),
-                        CellVal.Text("TOTAL (${totals.employeeCount})"),
-                        CellVal.Text(""),
-                        CellVal.Text(""),
-                        CellVal.Text(""),
-                        CellVal.Text(""),
-                        CellVal.Text(""),
-                        CellVal.Num(totals.totalPresentDays),
-                        CellVal.Num(totals.totalPieceUnits),
-                        CellVal.Num(totals.totalPiecePay),
-                        CellVal.Num(totals.totalOtDays),
-                        CellVal.Num(totals.totalOtHours),
-                        CellVal.Num(totals.totalEarnedWages),
-                        CellVal.Num(totals.totalOtPay),
-                        CellVal.Num(totals.totalGross),
-                        CellVal.Num(totals.totalPf),
-                        CellVal.Num(totals.totalEsic),
-                        CellVal.Num(totals.totalPtrc),
-                        CellVal.Num(totals.totalAdvance),
-                        CellVal.Num(totals.totalCarryForward),
-                        CellVal.Num(totals.totalOtherDed),
-                        CellVal.Num(totals.totalDeductions),
-                        CellVal.Num(totals.totalNetPay),
-                        CellVal.Text("")
-                    ),
+                    cells = if (isCompliance) {
+                        listOf(
+                            CellVal.Text(""),
+                            CellVal.Text(""),
+                            CellVal.Text("TOTAL (${totals.employeeCount})"),
+                            CellVal.Text(""),
+                            CellVal.Text(""),
+                            CellVal.Text(""),
+                            CellVal.Num(totals.totalPresentDays),
+                            CellVal.Num(totals.totalCompBasic),
+                            CellVal.Num(totals.totalCompDa),
+                            CellVal.Num(totals.totalCompHra),
+                            CellVal.Num(totals.totalCompTeaCanteen),
+                            CellVal.Num(totals.totalCompConveyance),
+                            CellVal.Num(totals.totalCompWashing),
+                            CellVal.Num(totals.totalCompLeaveWithWages),
+                            CellVal.Num(totals.totalOtDays),
+                            CellVal.Num(totals.totalOtHours),
+                            CellVal.Num(totals.totalOtPay),
+                            CellVal.Num(totals.totalGross),
+                            CellVal.Num(totals.totalPf),
+                            CellVal.Num(totals.totalEsic),
+                            CellVal.Num(totals.totalPtrc),
+                            CellVal.Num(totals.totalMlwf),
+                            CellVal.Num(totals.totalAdvance),
+                            CellVal.Num(totals.totalOtherDed),
+                            CellVal.Num(totals.totalDeductions),
+                            CellVal.Num(totals.totalNetPay),
+                            CellVal.Text("")
+                        )
+                    } else {
+                        listOf(
+                            CellVal.Text(""),
+                            CellVal.Text(""),
+                            CellVal.Text("TOTAL (${totals.employeeCount})"),
+                            CellVal.Text(""),
+                            CellVal.Num(totals.totalPresentDays),
+                            CellVal.Text(""),
+                            CellVal.Num(totals.totalEarnedWages),
+                            CellVal.Num(totals.totalOtDays),
+                            CellVal.Num(totals.totalOtHours),
+                            CellVal.Text(""),
+                            CellVal.Num(totals.totalOtPay),
+                            CellVal.Num(totals.totalGross),
+                            CellVal.Num(totals.totalPf),
+                            CellVal.Num(totals.totalEsic),
+                            CellVal.Num(totals.totalPtrc),
+                            CellVal.Num(totals.totalMlwf),
+                            CellVal.Num(totals.totalAdvance),
+                            CellVal.Num(totals.totalOtherDed),
+                            CellVal.Num(totals.totalDeductions),
+                            CellVal.Num(totals.totalNetPay),
+                            CellVal.Text(""),
+                            CellVal.Text(""),
+                            CellVal.Text("")
+                        )
+                    },
                     styleIndex = STYLE_TOTAL
                 )
             )
@@ -369,11 +461,20 @@ object XlsxEngine {
                     WorkbookSheet(
                         name = "${sheetType.shortLabel} $monthYear",
                         rows = rows,
-                        columnWidths = listOf(
-                            6.0, 12.0, 24.0, 14.0, 15.0, 14.0, 12.0, 12.0, 12.0, 12.0, 12.0,
-                            10.0, 10.0, 14.0, 12.0, 14.0, 11.0, 11.0, 11.0, 11.0, 13.0,
-                            11.0, 12.0, 14.0, 22.0
-                        )
+                        columnWidths = if (isCompliance) {
+                            listOf(
+                                6.0, 12.0, 24.0, 14.0, 15.0, 14.0, 12.0,
+                                12.0, 11.0, 11.0, 13.0, 12.0, 11.0, 14.0,
+                                10.0, 10.0, 12.0, 14.0, 10.0, 10.0, 10.0, 10.0,
+                                11.0, 11.0, 12.0, 15.0, 22.0
+                            )
+                        } else {
+                            listOf(
+                                6.0, 12.0, 24.0, 14.0, 10.0, 12.0, 14.0,
+                                10.0, 10.0, 11.0, 12.0, 14.0, 10.0, 10.0,
+                                10.0, 10.0, 11.0, 11.0, 12.0, 15.0, 18.0, 18.0, 14.0
+                            )
+                        }
                     )
                 )
             )

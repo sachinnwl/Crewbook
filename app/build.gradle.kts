@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.crewbook.mprkvt"
     minSdk = 24
     targetSdk = 37
-    versionCode = 24
-    versionName = "3.6"
+    versionCode = 25
+    versionName = "3.7"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

@@ -1,9 +1,11 @@
 import {
-  ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate,
+  ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate, normalizeIsoDate,
   DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, skillMatchesScope, isSkillFirmSpecific, isSkillSiteSpecific,
+  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, breakupSummaryText,
   skillScopeBadge, scopedPresetSkillId, canonicalSiteName, sitesForFirm, allSitesList,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
-  validateBankForPayout, exportXlsx, exportCsv, readSpreadsheetFile, firmShort
+  validateBankForPayout, validateLetterReadiness, buildHrLetterHtml,
+  exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
 
 function siteOptionsHtml(sites, selected) {
@@ -263,6 +265,8 @@ export function renderSkillLevels(el, ctx) {
     const defaultFid = existing ? (existing.firmId || "") : (filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || ""));
     const defaultSite = existing ? (existing.siteLocation || "") : (filterSite !== ALL_SITES ? canonicalSiteName(filterSite) : "");
     const sk = existing || { name: "", shortCode: "", actualDailyRate: "", actualOtHourlyRate: "", complianceDailyRate: "", complianceOtHourlyRate: "", notes: "" };
+    const existingBk = normalizeBreakup(existing?.complianceBreakup || existing || emptyBreakup());
+    const prevCompDaily = isEdit ? Math.max(0, num(existing?.complianceDailyRate)) : 0;
     const assignedCount = isEdit ? ctx.state.employees.filter((e) => e.skillLevelId === existing.id).length : 0;
 
     ctx.openModal(`
@@ -288,8 +292,27 @@ export function renderSkillLevels(el, ctx) {
         </div>
         <div class="field"><label>Actual Daily Rate (₹)</label><input name="actualDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualDailyRate !== "" ? num(sk.actualDailyRate) : ""}" /></div>
         <div class="field"><label>Actual OT Hourly Rate (₹)</label><input name="actualOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.actualOtHourlyRate !== "" ? num(sk.actualOtHourlyRate) : ""}" /></div>
-        <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceDailyRate !== "" ? num(sk.complianceDailyRate) : ""}" /></div>
+        <div class="field"><label>Compliance Daily Rate (₹)</label><input name="complianceDailyRate" id="sk-comp-daily" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceDailyRate !== "" ? num(sk.complianceDailyRate) : ""}" /></div>
         <div class="field"><label>Compliance OT Hourly Rate (₹)</label><input name="complianceOtHourlyRate" type="number" step="0.01" min="0" class="input mono" value="${sk.complianceOtHourlyRate !== "" ? num(sk.complianceOtHourlyRate) : ""}" /></div>
+        <div class="field full" style="padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2, rgba(37,99,235,0.04))">
+          <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+            <div>
+              <div class="bold small">Compliance Daily Rate Breakup (Compliance Sheet &amp; Slips Only)</div>
+              <div class="small muted">Sum auto-fills TOTAL and updates Compliance Daily Rate. Actual sheet is unaffected.</div>
+            </div>
+            <span class="pill info mono" id="sk-bk-total">TOTAL: ₹0/d</span>
+          </div>
+          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+            <div class="field"><label>BASIC (₹/d)</label><input name="cb_basic" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.basic > 0 ? existingBk.basic : ""}" placeholder="0" /></div>
+            <div class="field"><label>DA (₹/d)</label><input name="cb_da" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.da > 0 ? existingBk.da : ""}" placeholder="0" /></div>
+            <div class="field"><label>HRA (₹/d)</label><input name="cb_hra" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.hra > 0 ? existingBk.hra : ""}" placeholder="0" /></div>
+            <div class="field"><label>TEA/CANTEEN (₹/d)</label><input name="cb_teaCanteen" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.teaCanteen > 0 ? existingBk.teaCanteen : ""}" placeholder="0" /></div>
+            <div class="field"><label>CONVEYANCE (₹/d)</label><input name="cb_conveyance" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.conveyance > 0 ? existingBk.conveyance : ""}" placeholder="0" /></div>
+            <div class="field"><label>WASHING (₹/d)</label><input name="cb_washing" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.washing > 0 ? existingBk.washing : ""}" placeholder="0" /></div>
+            <div class="field"><label>LEAVE W/ WAGES (₹/d)</label><input name="cb_leaveWithWages" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.leaveWithWages > 0 ? existingBk.leaveWithWages : ""}" placeholder="0" /></div>
+          </div>
+          <div id="sk-bk-warn" class="small" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.4);color:#b45309"></div>
+        </div>
         <div class="field full"><label>Notes</label><input name="notes" class="input" value="${esc(sk.notes || "")}" placeholder="Optional trades included (e.g. Fitter, Electrician)" /></div>
         ${isEdit && assignedCount > 0 ? `
           <div class="field full" style="padding:10px 12px;border-radius:10px;background:var(--surface-2, rgba(37,99,235,0.08));border:1px solid var(--border)">
@@ -340,8 +363,52 @@ export function renderSkillLevels(el, ctx) {
       };
     }
 
+    const readSkBk = () => normalizeBreakup({
+      basic: form.elements.cb_basic?.value,
+      da: form.elements.cb_da?.value,
+      hra: form.elements.cb_hra?.value,
+      teaCanteen: form.elements.cb_teaCanteen?.value,
+      conveyance: form.elements.cb_conveyance?.value,
+      washing: form.elements.cb_washing?.value,
+      leaveWithWages: form.elements.cb_leaveWithWages?.value
+    });
+    const updateSkBkUi = () => {
+      const bk = readSkBk();
+      const tot = breakupTotal(bk);
+      const totEl = document.querySelector("#sk-bk-total");
+      const warnEl = document.querySelector("#sk-bk-warn");
+      if (totEl) totEl.textContent = `TOTAL: ₹${fmtNum(tot)}/d`;
+      if (tot > 0 && form.elements.complianceDailyRate) {
+        form.elements.complianceDailyRate.value = tot;
+      }
+      if (warnEl) {
+        const diff = tot - prevCompDaily;
+        if (tot > 0 && prevCompDaily > 0 && Math.abs(diff) > 0.01) {
+          warnEl.style.display = "block";
+          warnEl.textContent = `Note: Breakup TOTAL (₹${fmtNum(tot)}/d) differs from previously assigned Compliance rate (₹${fmtNum(prevCompDaily)}/d) by ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d. You will be asked to confirm before saving.`;
+        } else {
+          warnEl.style.display = "none";
+        }
+      }
+    };
+    form.querySelectorAll(".sk-bk-in").forEach((inp) => inp.addEventListener("input", updateSkBkUi));
+    updateSkBkUi();
+
     form.onsubmit = async (ev) => {
       ev.preventDefault();
+      const bk = readSkBk();
+      const bkSum = breakupTotal(bk);
+      if (bkSum > 0 && prevCompDaily > 0 && Math.abs(bkSum - prevCompDaily) > 0.01) {
+        const diff = bkSum - prevCompDaily;
+        const ok = confirm(
+          `Compliance rate mismatch detected!\n\n` +
+          `Previously assigned Compliance Rate: ₹${fmtNum(prevCompDaily)}/d\n` +
+          `New Breakup TOTAL: ₹${fmtNum(bkSum)}/d\n` +
+          `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d\n\n` +
+          `Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`
+        );
+        if (!ok) return;
+      }
       const btn = form.querySelector('button[type="submit"]');
       btn.disabled = true;
       try {
@@ -353,6 +420,7 @@ export function renderSkillLevels(el, ctx) {
         const chosenSite = rawSiteVal && rawSiteVal !== "__ADD_NEW__" ? canonicalSiteName(rawSiteVal) : "";
         const slugParts = [chosenFirm, chosenSite, normSkillKey(name)].filter(Boolean).map((p) => String(p).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
         const id = existing?.id || (slugParts.join("_") || `skill_${Date.now()}`);
+        const compDailyFinal = bkSum > 0 ? bkSum : Math.max(0, num(fd.get("complianceDailyRate")));
         const payload = {
           firmId: chosenFirm,
           siteLocation: chosenSite,
@@ -360,8 +428,16 @@ export function renderSkillLevels(el, ctx) {
           shortCode: String(fd.get("shortCode") || "").trim().toUpperCase(),
           actualDailyRate: Math.max(0, num(fd.get("actualDailyRate"))),
           actualOtHourlyRate: Math.max(0, num(fd.get("actualOtHourlyRate"))),
-          complianceDailyRate: Math.max(0, num(fd.get("complianceDailyRate"))),
+          complianceDailyRate: compDailyFinal,
           complianceOtHourlyRate: Math.max(0, num(fd.get("complianceOtHourlyRate"))),
+          compBasic: bk.basic,
+          compDa: bk.da,
+          compHra: bk.hra,
+          compTeaCanteen: bk.teaCanteen,
+          compConveyance: bk.conveyance,
+          compWashing: bk.washing,
+          compLeaveWithWages: bk.leaveWithWages,
+          complianceBreakup: bk,
           sortOrder: existing?.sortOrder || (getAllSkills().length + 1),
           notes: String(fd.get("notes") || "").trim()
         };
@@ -382,6 +458,10 @@ export function renderSkillLevels(el, ctx) {
               if (payload.complianceOtHourlyRate > 0) data.complianceOtHourlyRate = payload.complianceOtHourlyRate;
               return { id: e.id, data };
             }));
+            if (isBreakupConfigured(bk) && ctx.saveBulkEmployeeComplianceBreakups) {
+              const bkMap = Object.fromEntries(assigned.map((e) => [e.id, bk]));
+              await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
+            }
             syncedCount = assigned.length;
           }
         }
@@ -473,6 +553,11 @@ export function renderSkillLevels(el, ctx) {
           return { id, data };
         });
         await ctx.batchSave("employees", items);
+        if (applyC && isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
+          const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+          const bkMap = Object.fromEntries([...chosen].map((id) => [id, skBk]));
+          await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
+        }
         ctx.closeModal();
         ctx.toast(`Assigned "${sk.name}" to ${items.length} worker(s)!`, "ok");
         draw();
@@ -510,12 +595,15 @@ export function renderSkillLevels(el, ctx) {
             <button type="button" class="btn btn-primary btn-sm" id="sk-add">+ Add Skill Level</button>
           </div>
         </div>
-        <div class="row" style="flex-wrap:wrap;gap:6px;margin-top:12px">
-          <button type="button" class="chip ${filterFirmId === ALL_FIRMS_ID ? "active" : ""}" data-skf="${ALL_FIRMS_ID}">All Firms</button>
-          ${firms.map((f) => `<button type="button" class="chip ${filterFirmId === f.id ? "active" : ""}" data-skf="${esc(f.id)}">${esc(firmShort(f))}</button>`).join("")}
-          ${filterSites.length ? `<span style="width:1px;height:20px;background:var(--border);margin:0 4px"></span>
-            <button type="button" class="chip ${filterSite === ALL_SITES ? "active" : ""}" data-sks="${ALL_SITES}">All Sites</button>
-            ${filterSites.map((s) => `<button type="button" class="chip ${filterSite.toLowerCase() === s.toLowerCase() ? "active" : ""}" data-sks="${esc(s)}">${esc(s)}</button>`).join("")}` : ""}
+        <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px">
+          <select id="sk-filter-firm" class="select-compact" aria-label="Filter by Firm">
+            <option value="${ALL_FIRMS_ID}" ${filterFirmId === ALL_FIRMS_ID ? "selected" : ""}>All Firms</option>
+            ${firms.map((f) => `<option value="${esc(f.id)}" ${filterFirmId === f.id ? "selected" : ""}>${esc(firmShort(f))}</option>`).join("")}
+          </select>
+          <select id="sk-filter-site" class="select-compact" aria-label="Filter by Site">
+            <option value="${ALL_SITES}" ${filterSite === ALL_SITES ? "selected" : ""}>All Sites</option>
+            ${filterSites.map((s) => `<option value="${esc(s)}" ${filterSite.toLowerCase() === s.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("")}
+          </select>
         </div>
         <div class="grid-3" style="margin-top:12px">
           <div class="stat-tile"><div class="stat-label">Skill Tiers Shown</div><div class="stat-value">${skills.length}</div></div>
@@ -548,6 +636,7 @@ export function renderSkillLevels(el, ctx) {
                     <div class="stat-label">Compliance (PF/ESIC)</div>
                     <div class="mono bold" style="font-size:16px">${num(sk.complianceDailyRate) > 0 ? `${formatInr(sk.complianceDailyRate)}/d` : "Not set"}</div>
                     <div class="small muted mono">OT: ${num(sk.complianceOtHourlyRate) > 0 ? `${formatInr(sk.complianceOtHourlyRate)}/hr` : "Auto"}</div>
+                    ${breakupSummaryText(sk.complianceBreakup || sk) ? `<div class="small muted" style="font-size:10px;margin-top:4px">${esc(breakupSummaryText(sk.complianceBreakup || sk))}</div>` : ""}
                   </div>
                 </div>
                 <div class="row" style="justify-content:flex-end">
@@ -568,15 +657,15 @@ export function renderSkillLevels(el, ctx) {
       `}
     `;
 
-    el.querySelectorAll("[data-skf]").forEach((b) => b.onclick = () => {
-      filterFirmId = b.dataset.skf;
+    el.querySelector("#sk-filter-firm").onchange = (e) => {
+      filterFirmId = e.target.value;
       if (filterFirmId !== ALL_FIRMS_ID) {
         const nextSites = sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
         if (filterSite !== ALL_SITES && !nextSites.some((s) => s.toLowerCase() === filterSite.toLowerCase())) filterSite = ALL_SITES;
       }
       draw();
-    });
-    el.querySelectorAll("[data-sks]").forEach((b) => b.onclick = () => { filterSite = b.dataset.sks; draw(); });
+    };
+    el.querySelector("#sk-filter-site").onchange = (e) => { filterSite = e.target.value; draw(); };
 
     const doSeed = async () => {
       try {
@@ -632,6 +721,11 @@ export function renderSkillLevels(el, ctx) {
           if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
           return { id: e.id, data };
         }));
+        if (isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
+          const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+          const bkMap = Object.fromEntries(targets.map((e) => [e.id, skBk]));
+          await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
+        }
         ctx.toast(`Synced "${sk.name}" rates to ${targets.length} worker(s)!`, "ok");
       } catch (err) {
         ctx.toast(`Sync failed: ${err.message}`, "err");
@@ -817,16 +911,172 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
   draw();
 }
 
+function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
+  if (!emp) return;
+  const mode = String(type || "OFFER").toUpperCase();
+  const findFirm = (e) => ctx.firms().find((f) => f.id === e?.firmId) || ctx.firms()[0];
+  const doPrint = (targetEmp, extraOpts = {}) => {
+    const firm = findFirm(targetEmp);
+    const html = buildHrLetterHtml(mode, firm, [targetEmp], { ...opts, ...extraOpts });
+    if (!html) return;
+    ctx.printHtml(html);
+  };
+
+  const readiness = validateLetterReadiness(emp, mode);
+  if (readiness.ready) {
+    doPrint(emp);
+    ctx.toast(mode === "EXPERIENCE" ? "Experience Certificate ready!" : "Offer / Appointment Letter ready!", "ok");
+    return;
+  }
+
+  const missingKeys = new Set(readiness.missing.map((m) => m.key));
+  const firm = findFirm(emp);
+  const siteList = sitesForFirm(firm, ctx.state.employees);
+  const isOffer = mode === "OFFER";
+  const errStyle = (key) => (missingKeys.has(key) ? "border-color:#dc2626;background:#fef2f2" : "");
+  const errNote = (key, msg) => (missingKeys.has(key) ? `<div style="color:#b91c1c;font-size:11px;margin-top:2px">${esc(msg)}</div>` : "");
+  const rateVal = num(emp.actualDailyRate) > 0 ? emp.actualDailyRate : (num(emp.complianceDailyRate) > 0 ? emp.complianceDailyRate : "");
+
+  ctx.openModal(`<div class="row-between" style="margin-bottom:10px">
+      <div>
+        <h3 style="margin:0">${isOffer ? "Complete Details — Appointment Letter" : "Complete Details — Experience Cert."}</h3>
+        <div class="muted small">${esc(emp.fullName || "Worker")} • ${esc(emp.empCode || "No code")}</div>
+      </div>
+      <button type="button" class="btn btn-sm" data-close>Close</button>
+    </div>
+    <div style="background:#fffbeb;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:10px 12px;font-size:12px;margin-bottom:12px">
+      <b>Missing ${readiness.missingCount} required field${readiness.missingCount === 1 ? "" : "s"}:</b>
+      ${readiness.missing.map((m) => esc(m.label)).join(", ")}. Complete them below to save to profile and generate the letter immediately.
+    </div>
+    <form id="hl-fill-form" class="form-grid">
+      <div class="field"><label>Full Name *</label><input name="fullName" class="input" value="${esc(emp.fullName || "")}" style="${errStyle("fullName")}" required />${errNote("fullName", "Required on letter")}</div>
+      <div class="field"><label>Employee Code *</label><input name="empCode" class="input mono" value="${esc(emp.empCode || "")}" style="${errStyle("empCode")}" required />${errNote("empCode", "Required for Ref No. & record")}</div>
+      <div class="field"><label>Designation / Trade *</label><input name="designation" class="input" value="${esc(emp.designation || "")}" placeholder="e.g. Helper, Fitter, Welder" style="${errStyle("designation")}" required />${errNote("designation", "Required designation")}</div>
+      <div class="field"><label>Contract Site *</label><select name="siteLocation" id="hl-site" style="${errStyle("siteLocation")}" required><option value="">Select site…</option>${siteOptionsHtml(siteList, emp.siteLocation || "")}</select>${errNote("siteLocation", "Select deployment site")}</div>
+      <div class="field"><label>Mobile Number (10 digits) *</label><input name="mobileNumber" type="tel" class="input mono" value="${esc(emp.mobileNumber || "")}" placeholder="10-digit mobile" style="${errStyle("mobileNumber")}" required />${errNote("mobileNumber", "Enter valid 10-digit mobile")}</div>
+      ${isOffer
+        ? `<div class="field"><label>Daily Wage Rate (₹) *</label><input name="actualDailyRate" type="number" step="0.01" min="1" class="input mono" value="${esc(rateVal)}" placeholder="e.g. 600" style="${errStyle("actualDailyRate")}" required />${errNote("actualDailyRate", "Must be > 0")}</div>`
+        : `<div class="field"><label>Date of Exit *</label><input name="dateOfExit" type="date" class="input" value="${esc(normalizeIsoDate(emp.dateOfExit || "") || todayIso())}" style="${errStyle("dateOfExit")}" required />${errNote("dateOfExit", "Required relieving date")}</div>`
+      }
+      <div class="field"><label>Date of Joining *</label><input name="dateOfJoining" type="date" class="input" value="${esc(normalizeIsoDate(emp.dateOfJoining || ""))}" style="${errStyle("dateOfJoining")}" required />${errNote("dateOfJoining", "Required joining date")}</div>
+      <div class="field"><label>Client Company (Optional)</label><input name="clientCompanyName" class="input" value="${esc(opts.clientCompanyName || "")}" placeholder="Shown beside site name" /></div>
+      <div class="field full"><label>${isOffer ? "Additional Terms (Optional)" : "Conduct / Relieving Remarks (Optional)"}</label><textarea name="customRemarks" class="input" rows="2" placeholder="${isOffer ? "Optional clause appended as #6" : "Leave blank for standard conduct paragraph"}">${esc(opts.customRemarks || "")}</textarea></div>
+      <div id="hl-err" class="field full" style="color:#b91c1c;font-size:12px;display:none"></div>
+      <div class="field full row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="submit" class="btn btn-primary" id="hl-save-btn">Save &amp; Generate</button>
+      </div>
+    </form>`);
+
+  wireSiteAddSelect(document.querySelector("#hl-site"), ctx, () => firm?.id || ctx.firms()[0]?.id);
+  document.querySelector("#hl-fill-form").onsubmit = async (ev) => {
+    ev.preventDefault();
+    const fd = new FormData(ev.target);
+    const errBox = document.querySelector("#hl-err");
+    const rawSite = String(fd.get("siteLocation") || "").trim();
+    const siteClean = rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite);
+    const patch = {
+      fullName: String(fd.get("fullName") || "").trim(),
+      empCode: String(fd.get("empCode") || "").trim(),
+      designation: String(fd.get("designation") || "").trim(),
+      siteLocation: siteClean,
+      mobileNumber: String(fd.get("mobileNumber") || "").replace(/\D/g, "").slice(-10),
+      dateOfJoining: normalizeIsoDate(String(fd.get("dateOfJoining") || "").trim())
+    };
+    if (isOffer) {
+      patch.actualDailyRate = Math.max(0, num(fd.get("actualDailyRate")));
+    } else {
+      patch.dateOfExit = normalizeIsoDate(String(fd.get("dateOfExit") || "").trim());
+    }
+    const merged = { ...emp, ...patch };
+    const recheck = validateLetterReadiness(merged, mode);
+    if (!recheck.ready) {
+      if (errBox) {
+        errBox.style.display = "block";
+        errBox.textContent = `Please complete: ${recheck.missing.map((m) => m.label).join(", ")}`;
+      }
+      return;
+    }
+    const btn = document.querySelector("#hl-save-btn");
+    if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+    try {
+      await ctx.saveDoc("employees", emp.id, patch);
+      const clientCompanyName = String(fd.get("clientCompanyName") || "").trim();
+      const customRemarks = String(fd.get("customRemarks") || "").trim();
+      ctx.closeModal();
+      ctx.toast("Profile updated & letter generated!", "ok");
+      doPrint(merged, { clientCompanyName, customRemarks });
+    } catch (err) {
+      if (errBox) { errBox.style.display = "block"; errBox.textContent = `Save failed: ${err.message}`; }
+      if (btn) { btn.disabled = false; btn.textContent = "Save & Generate"; }
+    }
+  };
+}
+
 export function renderLifecycle(el, ctx) {
-  let tab = "exits";
+  let tab = "joiners";
+  const openTransferModal = (preselectEmpId = "") => {
+    const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
+    const allSites = allSitesList(ctx.firms(), ctx.state.employees);
+    ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Transfer Worker</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
+      <form id="tr-form" class="form-grid">
+        <div class="field full"><label>Worker *</label><input id="tr-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="tr-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}" ${w.id === preselectEmpId ? "selected" : ""}>${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
+        <div class="field"><label>To Site *</label><select name="toSite" id="tr-site" required>${siteOptionsHtml(allSites, ctx.site === ALL_SITES ? (allSites[0] || "") : ctx.site)}</select></div>
+        <div class="field"><label>Date</label><input name="transferDate" type="date" class="input" value="${todayIso()}" /></div>
+        <div class="field full"><label>Reason</label><input name="reason" class="input" value="Client Requirement" /></div>
+        <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Confirm Transfer</button></div>
+      </form>`);
+    wireSiteAddSelect(document.querySelector("#tr-site"), ctx, () => {
+      const w = workers.find((x) => x.id === document.querySelector("#tr-sel")?.value);
+      return w?.firmId || ctx.firms()[0]?.id;
+    });
+    document.querySelector("#tr-q").oninput = (ev) => {
+      const f = workers.filter((w) => matchesEmployeeQuery(w, ev.target.value));
+      document.querySelector("#tr-sel").innerHTML = f.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("");
+    };
+    document.querySelector("#tr-form").onsubmit = async (ev) => {
+      ev.preventDefault(); const fd = new FormData(ev.target);
+      const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
+      const toSite = canonicalSiteName(fd.get("toSite")); if (!toSite || toSite === "__ADD_NEW__") return;
+      const dt = fd.get("transferDate") || todayIso();
+      try {
+        await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: canonicalSiteName(w.siteLocation || ""), toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
+        await ctx.saveDoc("employees", w.id, { siteLocation: toSite, lastTransferDate: dt });
+        ctx.closeModal(); ctx.toast("Worker transferred & synced!", "ok");
+      } catch (err) { ctx.toast(`Transfer failed: ${err.message}`, "err"); }
+    };
+  };
+
   const draw = () => {
-    const portalPending = ctx.state.employees.filter((e) => (e.employmentStatus === "INACTIVE" || e.dateOfExit) && ((e.uanNumber && !e.epfoExitMarked) || (e.esiNumber && !e.esicExitMarked)));
-    const transfers = [...ctx.state.worker_transfers].sort((a, b) => String(b.transferDate || "").localeCompare(String(a.transferDate || "")));
-    const fnfs = [...ctx.state.exit_settlements].sort((a, b) => String(b.dateOfExit || "").localeCompare(String(a.dateOfExit || "")));
+    const scopedEmps = ctx.state.employees.filter((e) => inScope(ctx, e));
+    const curYm = todayIso().slice(0, 7);
+    const prevDate = new Date();
+    prevDate.setMonth(prevDate.getMonth() - 1);
+    const prevYm = prevDate.toISOString().slice(0, 7);
+    const activeScoped = scopedEmps.filter((e) => e.employmentStatus !== "INACTIVE");
+    const recentJoiners = activeScoped
+      .filter((e) => {
+        const doj = normalizeIsoDate(e.dateOfJoining || "");
+        return doj.startsWith(curYm) || doj.startsWith(prevYm);
+      })
+      .sort((a, b) => normalizeIsoDate(b.dateOfJoining || "").localeCompare(normalizeIsoDate(a.dateOfJoining || "")));
+    const joiners = recentJoiners.length
+      ? recentJoiners
+      : activeScoped
+          .filter((e) => e.dateOfJoining)
+          .sort((a, b) => normalizeIsoDate(b.dateOfJoining || "").localeCompare(normalizeIsoDate(a.dateOfJoining || "")))
+          .slice(0, 15);
+    const finalJoiners = joiners.length ? joiners : activeScoped.slice(0, 15);
+
+    const portalPending = scopedEmps.filter((e) => (e.employmentStatus === "INACTIVE" || e.dateOfExit) && ((e.uanNumber && !e.epfoExitMarked) || (e.esiNumber && !e.esicExitMarked)));
+    const transfers = [...ctx.state.worker_transfers].filter((t) => ctx.firmId === ALL_FIRMS_ID || t.fromFirmId === ctx.firmId || t.toFirmId === ctx.firmId).sort((a, b) => String(b.transferDate || "").localeCompare(String(a.transferDate || "")));
+    const fnfs = [...ctx.state.exit_settlements].filter((f) => inScope(ctx, f)).sort((a, b) => String(b.dateOfExit || "").localeCompare(String(a.dateOfExit || "")));
+
     el.innerHTML = `
       <div class="card">
         <div class="row-between">
-          <div class="row">
+          <div class="row" style="flex-wrap:wrap">
+            <button class="chip ${tab === "joiners" ? "active" : ""}" data-t="joiners">New Joiners (${finalJoiners.length})</button>
             <button class="chip ${tab === "exits" ? "active" : ""}" data-t="exits">EPFO/ESIC Exits (${portalPending.length})</button>
             <button class="chip ${tab === "transfers" ? "active" : ""}" data-t="transfers">Transfers (${transfers.length})</button>
             <button class="chip ${tab === "fnf" ? "active" : ""}" data-t="fnf">F&amp;F Settlements (${fnfs.length})</button>
@@ -837,10 +1087,33 @@ export function renderLifecycle(el, ctx) {
           </div>
         </div>
       </div>
-      ${tab === "exits" ? `<div class="table-wrap"><table>
+      ${tab === "joiners" ? `<div class="table-wrap"><table>
+        <thead><tr><th>Worker</th><th>Site</th><th>DOJ</th><th class="num">Daily Rate</th><th>Letter Status</th><th>Actions</th></tr></thead>
+        <tbody>${finalJoiners.map((e) => {
+          const chk = validateLetterReadiness(e, "OFFER");
+          return `<tr>
+            <td><div class="bold">${esc(e.fullName)}</div><div class="muted small">${esc(e.empCode || "—")} • ${esc(e.designation || "No designation")}</div></td>
+            <td>${esc(e.siteLocation || "—")}</td>
+            <td class="mono small">${e.dateOfJoining ? esc(formatDisplayDate(e.dateOfJoining)) : "—"}</td>
+            <td class="num mono">${num(e.actualDailyRate) > 0 ? formatInr(e.actualDailyRate) : (num(e.complianceDailyRate) > 0 ? `${formatInr(e.complianceDailyRate)} (C)` : "—")}</td>
+            <td><span class="pill ${chk.ready ? "ok" : "warn"}">${chk.ready ? "Letter Ready" : `Missing ${chk.missingCount}`}</span></td>
+            <td class="row" style="gap:6px">
+              <button class="btn btn-primary btn-sm" data-offer="${esc(e.id)}">Offer Letter</button>
+              <button class="btn btn-sm" data-tr-emp="${esc(e.id)}">Transfer</button>
+            </td>
+          </tr>`;
+        }).join("") || `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">No active employees found in this firm/site.</td></tr>`}</tbody>
+      </table></div>` : tab === "exits" ? `<div class="table-wrap"><table>
         <thead><tr><th>Worker</th><th>Site</th><th>Exit Date</th><th>UAN</th><th>ESIC IP</th><th>Actions</th></tr></thead>
-        <tbody>${portalPending.map((e) => `<tr><td class="bold">${esc(e.fullName)}</td><td>${esc(e.siteLocation)}</td><td class="mono">${esc(e.dateOfExit || "—")}</td><td class="mono">${esc(e.uanNumber || "—")}</td><td class="mono">${esc(e.esiNumber || "—")}</td>
-          <td class="row">${e.uanNumber && !e.epfoExitMarked ? `<button class="btn btn-sm" data-epfo="${esc(e.id)}">Mark EPFO</button>` : ""}${e.esiNumber && !e.esicExitMarked ? `<button class="btn btn-sm" data-esic="${esc(e.id)}">Mark ESIC</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">All EPFO/ESIC exits are up to date!</td></tr>`}</tbody>
+        <tbody>${portalPending.map((e) => {
+          const chk = validateLetterReadiness(e, "EXPERIENCE");
+          return `<tr><td class="bold">${esc(e.fullName)}</td><td>${esc(e.siteLocation)}</td><td class="mono">${esc(e.dateOfExit || "—")}</td><td class="mono">${esc(e.uanNumber || "—")}</td><td class="mono">${esc(e.esiNumber || "—")}</td>
+            <td class="row" style="gap:6px;flex-wrap:wrap">
+              <button class="btn btn-primary btn-sm" data-exp="${esc(e.id)}">${chk.ready ? "Experience Cert." : `Exp. Cert (${chk.missingCount})`}</button>
+              ${e.uanNumber && !e.epfoExitMarked ? `<button class="btn btn-sm" data-epfo="${esc(e.id)}">Mark EPFO</button>` : ""}
+              ${e.esiNumber && !e.esicExitMarked ? `<button class="btn btn-sm" data-esic="${esc(e.id)}">Mark ESIC</button>` : ""}
+            </td></tr>`;
+        }).join("") || `<tr><td colspan="6" class="muted" style="text-align:center;padding:24px">All EPFO/ESIC exits are up to date!</td></tr>`}</tbody>
       </table></div>` : tab === "transfers" ? `<div class="table-wrap"><table>
         <thead><tr><th>Date</th><th>Worker</th><th>From</th><th>To</th><th>Reason</th></tr></thead>
         <tbody>${transfers.map((t) => `<tr><td class="mono">${esc(t.transferDate)}</td><td class="bold">${esc(t.employeeName)}</td><td>${esc(t.fromSite)}</td><td>${esc(t.toSite)}</td><td>${esc(t.reason)}</td></tr>`).join("") || `<tr><td colspan="5" class="muted" style="text-align:center;padding:24px">No transfers logged yet.</td></tr>`}</tbody>
@@ -851,6 +1124,15 @@ export function renderLifecycle(el, ctx) {
       </table></div>`}`;
 
     el.querySelectorAll("[data-t]").forEach((b) => b.onclick = () => { tab = b.dataset.t; draw(); });
+    el.querySelectorAll("[data-offer]").forEach((b) => b.onclick = () => {
+      const emp = ctx.state.employees.find((x) => x.id === b.dataset.offer);
+      openHrLetterFlow(ctx, emp, "OFFER");
+    });
+    el.querySelectorAll("[data-tr-emp]").forEach((b) => b.onclick = () => openTransferModal(b.dataset.trEmp));
+    el.querySelectorAll("[data-exp]").forEach((b) => b.onclick = () => {
+      const emp = ctx.state.employees.find((x) => x.id === b.dataset.exp);
+      openHrLetterFlow(ctx, emp, "EXPERIENCE");
+    });
     el.querySelectorAll("[data-epfo]").forEach((b) => b.onclick = async () => {
       try {
         await ctx.saveDoc("employees", b.dataset.epfo, { epfoExitMarked: true, epfoExitDate: todayIso() });
@@ -873,34 +1155,7 @@ export function renderLifecycle(el, ctx) {
       const f = fnfs.find((x) => x.id === b.dataset.nd);
       ctx.printHtml(`<div class="print-sheet"><h2>Full &amp; Final Settlement / No-Dues Voucher</h2><p><b>Worker:</b> ${esc(f.employeeName)} (${esc(f.empCode)}) • <b>Site:</b> ${esc(f.siteLocation)} • <b>Exit:</b> ${esc(f.dateOfExit)} (${esc(f.exitReason)})</p><p>Pending Wages: ${formatInr(f.pendingWages)} | OT: ${formatInr(f.otPay)} | Bonus/Arrears: ${formatInr(f.bonusOrArrears)}</p><p>Advance Recovery: -${formatInr(f.advanceDeduction)} | Unreturned PPE: -${formatInr(f.ppeDeduction)} | Statutory/Other: -${formatInr(num(f.statutoryDeduction) + num(f.otherDeduction))}</p><h3>Net Settlement Payable: ${formatInr(f.netSettlement)} (${esc(f.settlementStatus)})</h3></div>`);
     });
-    el.querySelector("#lc-transfer").onclick = () => {
-      const workers = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE").sort((a, b) => a.fullName.localeCompare(b.fullName));
-      const allSites = allSitesList(ctx.firms(), ctx.state.employees);
-      ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Transfer Worker</h3><button type="button" class="btn btn-sm" data-close>Close</button></div>
-        <form id="tr-form" class="form-grid">
-          <div class="field full"><label>Worker *</label><input id="tr-q" class="input" placeholder="Search worker…" /><select name="employeeId" id="tr-sel" size="4" required>${workers.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join("")}</select></div>
-          <div class="field"><label>To Site *</label><select name="toSite" id="tr-site" required>${siteOptionsHtml(allSites, ctx.site === ALL_SITES ? (allSites[0] || "") : ctx.site)}</select></div>
-          <div class="field"><label>Date</label><input name="transferDate" type="date" class="input" value="${todayIso()}" /></div>
-          <div class="field full"><label>Reason</label><input name="reason" class="input" value="Client Requirement" /></div>
-          <div class="field full row" style="justify-content:flex-end"><button type="submit" class="btn btn-primary">Confirm Transfer</button></div>
-        </form>`);
-      wireSiteAddSelect(document.querySelector("#tr-site"), ctx, () => {
-        const w = workers.find((x) => x.id === document.querySelector("#tr-sel")?.value);
-        return w?.firmId || ctx.firms()[0]?.id;
-      });
-      document.querySelector("#tr-q").oninput = (ev) => { const f = workers.filter((w) => matchesEmployeeQuery(w, ev.target.value)); document.querySelector("#tr-sel").innerHTML = f.map((w) => `<option value="${esc(w.id)}">${esc(w.fullName)} (${esc(w.siteLocation)})</option>`).join(""); };
-      document.querySelector("#tr-form").onsubmit = async (ev) => {
-        ev.preventDefault(); const fd = new FormData(ev.target);
-        const w = workers.find((x) => x.id === fd.get("employeeId")); if (!w) return;
-        const toSite = canonicalSiteName(fd.get("toSite")); if (!toSite || toSite === "__ADD_NEW__") return;
-        const dt = fd.get("transferDate") || todayIso();
-        try {
-          await ctx.saveDoc("worker_transfers", `tr_${Date.now()}`, { employeeId: w.id, employeeName: w.fullName, empCode: w.empCode || "", fromFirmId: w.firmId, toFirmId: w.firmId, fromSite: canonicalSiteName(w.siteLocation || ""), toSite, transferDate: dt, reason: fd.get("reason") || "", note: "" });
-          await ctx.saveDoc("employees", w.id, { siteLocation: toSite, lastTransferDate: dt });
-          ctx.closeModal(); ctx.toast("Worker transferred & synced!", "ok");
-        } catch (err) { ctx.toast(`Transfer failed: ${err.message}`, "err"); }
-      };
-    };
+    el.querySelector("#lc-transfer").onclick = () => openTransferModal();
     el.querySelector("#lc-fnf").onclick = () => {
       const workers = [...ctx.state.employees].sort((a, b) => a.fullName.localeCompare(b.fullName));
       const balances = advanceBalancesByEmployee(ctx.state.advances);
@@ -1036,21 +1291,45 @@ export function renderHiringBoard(el, ctx) {
 }
 
 export function renderHrLetters(el, ctx) {
-  let type = "OFFER", q = "";
+  let type = "OFFER", q = "", clientCompanyName = "", customRemarks = "";
   const selected = new Set();
   const draw = () => {
     const workers = ctx.state.employees.filter((e) => inScope(ctx, e) && matchesEmployeeQuery(e, q)).sort((a, b) => a.fullName.localeCompare(b.fullName));
     el.innerHTML = `<div class="card">
-      <div class="row-between">
-        <div class="row">${[["OFFER", "Offer Letter"], ["EXPERIENCE", "Experience Cert"], ["GATE_PASS", "Plant Gate Pass"]].map(([k, l]) => `<button class="chip ${type === k ? "active" : ""}" data-lt="${k}">${l}</button>`).join("")}</div>
+      <div class="row-between" style="flex-wrap:wrap;gap:10px">
+        <div class="row" style="gap:10px;flex-wrap:wrap">
+          <label class="muted small">Letter Type</label>
+          <select id="lt-type" class="select-compact">
+            <option value="OFFER" ${type === "OFFER" ? "selected" : ""}>Offer / Appointment Letter</option>
+            <option value="EXPERIENCE" ${type === "EXPERIENCE" ? "selected" : ""}>Relieving &amp; Experience Cert.</option>
+            <option value="GATE_PASS" ${type === "GATE_PASS" ? "selected" : ""}>Plant Gate Pass Request</option>
+          </select>
+        </div>
         <button class="btn btn-primary btn-sm" id="lt-print" ${selected.size ? "" : "disabled"}>Print PDF (${selected.size})</button>
+      </div>
+      <div class="form-grid" style="margin-top:10px">
+        <div class="field"><label>Client Company (Optional)</label><input id="lt-client" class="input" value="${esc(clientCompanyName)}" placeholder="Shown beside site name" /></div>
+        <div class="field"><label>${type === "EXPERIENCE" ? "Conduct / Remarks (Optional)" : type === "OFFER" ? "Additional Terms (Optional)" : "Valid Until / Note (Optional)"}</label><input id="lt-remarks" class="input" value="${esc(customRemarks)}" placeholder="${type === "EXPERIENCE" ? "Leave blank for standard conduct paragraph" : type === "OFFER" ? "Appended as clause #6" : "YYYY-MM-DD or note"}" /></div>
       </div>
       <input id="lt-q" class="input" value="${esc(q)}" placeholder="Search workers by name, code, site…" style="width:100%;margin-top:10px" />
     </div>
     <div class="card" style="max-height:460px;overflow-y:auto">
-      ${workers.map((w) => `<label class="list-row clickable"><span class="row"><input type="checkbox" data-lw="${esc(w.id)}" ${selected.has(w.id) ? "checked" : ""} /> <b>${esc(w.fullName)}</b> <span class="muted small">${esc(w.designation || "Worker")} • ${esc(w.siteLocation)}</span></span><span class="mono small">${esc(w.empCode)}</span></label>`).join("")}
+      ${workers.map((w) => {
+        const chk = type === "GATE_PASS" ? { ready: true, missingCount: 0 } : validateLetterReadiness(w, type);
+        return `<label class="list-row clickable">
+          <span class="row" style="gap:8px;flex-wrap:wrap">
+            <input type="checkbox" data-lw="${esc(w.id)}" ${selected.has(w.id) ? "checked" : ""} />
+            <b>${esc(w.fullName)}</b>
+            <span class="muted small">${esc(w.designation || "Worker")} • ${esc(w.siteLocation || "—")}</span>
+            ${type !== "GATE_PASS" ? `<span class="pill ${chk.ready ? "ok" : "warn"}">${chk.ready ? "Ready" : `Missing ${chk.missingCount}`}</span>` : ""}
+          </span>
+          <span class="mono small">${esc(w.empCode || "—")}</span>
+        </label>`;
+      }).join("") || `<p class="muted small" style="padding:12px">No matching workers found.</p>`}
     </div>`;
-    el.querySelectorAll("[data-lt]").forEach((b) => b.onclick = () => { type = b.dataset.lt; draw(); });
+    el.querySelector("#lt-type").onchange = (ev) => { type = ev.target.value; draw(); };
+    el.querySelector("#lt-client").oninput = (ev) => { clientCompanyName = ev.target.value; };
+    el.querySelector("#lt-remarks").oninput = (ev) => { customRemarks = ev.target.value; };
     el.querySelector("#lt-q").oninput = (ev) => {
       const pos = ev.target.selectionStart ?? ev.target.value.length;
       q = ev.target.value;
@@ -1066,10 +1345,14 @@ export function renderHrLetters(el, ctx) {
     el.querySelector("#lt-print").onclick = () => {
       const list = ctx.state.employees.filter((e) => selected.has(e.id));
       if (!list.length) return;
-      const html = type === "GATE_PASS"
-        ? `<div class="print-sheet"><h2>Plant Gate Pass Request — ${esc(list[0].firmName)}</h2><p>Date: ${formatDisplayDate(todayIso())}</p><table><thead><tr><th>#</th><th>Name</th><th>Code</th><th>Site</th><th>Designation</th><th>Aadhaar</th></tr></thead><tbody>${list.map((w, i) => `<tr><td>${i + 1}</td><td>${esc(w.fullName)}</td><td>${esc(w.empCode)}</td><td>${esc(w.siteLocation)}</td><td>${esc(w.designation)}</td><td>${esc(w.aadhaarNumber || "—")}</td></tr>`).join("")}</tbody></table></div>`
-        : list.map((w) => `<div class="print-sheet"><h2>${esc(w.firmName)}</h2><h3>${type === "OFFER" ? "Offer / Deployment Letter" : "Experience & Relieving Certificate"}</h3><p>Date: ${formatDisplayDate(todayIso())}</p><p>This is to certify that <b>${esc(w.fullName)}</b> (Emp Code: ${esc(w.empCode)}, Designation: ${esc(w.designation || "Worker")}) ${type === "OFFER" ? `is offered deployment at <b>${esc(w.siteLocation)}</b> at a daily wage rate of <b>${formatInr(w.actualDailyRate)}</b>.` : `worked with us at <b>${esc(w.siteLocation)}</b> from <b>${esc(w.dateOfJoining ? formatDisplayDate(w.dateOfJoining) : "—")}</b> to <b>${esc(w.dateOfExit ? formatDisplayDate(w.dateOfExit) : formatDisplayDate(todayIso()))}</b>.`}</p><p style="margin-top:40px">Authorized Signatory<br/>${esc(w.firmName)}</p></div>`).join("");
-      ctx.printHtml(html);
+      const opts = { clientCompanyName, customRemarks, validUntil: type === "GATE_PASS" ? customRemarks : "" };
+      if (type !== "GATE_PASS" && list.length === 1) {
+        openHrLetterFlow(ctx, list[0], type, opts);
+        return;
+      }
+      const firm = ctx.firms().find((f) => f.id === list[0].firmId) || ctx.firms()[0];
+      const html = buildHrLetterHtml(type, firm, list, opts);
+      if (html) ctx.printHtml(html);
     };
   };
   draw();

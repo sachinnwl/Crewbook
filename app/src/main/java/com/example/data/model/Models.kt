@@ -170,6 +170,86 @@ data class BusinessProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class ComplianceWageBreakup(
+    val basic: Double = 0.0,
+    val da: Double = 0.0,
+    val hra: Double = 0.0,
+    val teaCanteen: Double = 0.0,
+    val conveyance: Double = 0.0,
+    val washing: Double = 0.0,
+    val leaveWithWages: Double = 0.0
+) {
+    val total: Double
+        get() = listOf(basic, da, hra, teaCanteen, conveyance, washing, leaveWithWages)
+            .sumOf { if (it.isFinite() && it > 0.0) it else 0.0 }
+
+    val isConfigured: Boolean
+        get() = total > 0.0
+
+    fun sanitized(): ComplianceWageBreakup = ComplianceWageBreakup(
+        basic = if (basic.isFinite()) basic.coerceIn(0.0, 500_000.0) else 0.0,
+        da = if (da.isFinite()) da.coerceIn(0.0, 500_000.0) else 0.0,
+        hra = if (hra.isFinite()) hra.coerceIn(0.0, 500_000.0) else 0.0,
+        teaCanteen = if (teaCanteen.isFinite()) teaCanteen.coerceIn(0.0, 500_000.0) else 0.0,
+        conveyance = if (conveyance.isFinite()) conveyance.coerceIn(0.0, 500_000.0) else 0.0,
+        washing = if (washing.isFinite()) washing.coerceIn(0.0, 500_000.0) else 0.0,
+        leaveWithWages = if (leaveWithWages.isFinite()) leaveWithWages.coerceIn(0.0, 500_000.0) else 0.0
+    )
+
+    fun proRated(days: Double): ComplianceWageBreakup {
+        val d = if (days.isFinite()) days.coerceAtLeast(0.0) else 0.0
+        fun r(v: Double): Double = (v * d).let { if (it.isFinite()) kotlin.math.round(it) else 0.0 }
+        return ComplianceWageBreakup(
+            basic = r(basic),
+            da = r(da),
+            hra = r(hra),
+            teaCanteen = r(teaCanteen),
+            conveyance = r(conveyance),
+            washing = r(washing),
+            leaveWithWages = r(leaveWithWages)
+        )
+    }
+
+    fun toCompactTag(): String {
+        fun f(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+        return "[CB:${f(basic)}|${f(da)}|${f(hra)}|${f(teaCanteen)}|${f(conveyance)}|${f(washing)}|${f(leaveWithWages)}]"
+    }
+
+    companion object {
+        private val TAG_REGEX = Regex("\\[CB:([0-9.|]+)]")
+
+        fun parseCompactTag(rawRemarks: String): ComplianceWageBreakup? {
+            val match = TAG_REGEX.find(rawRemarks) ?: return null
+            val parts = match.groupValues[1].split("|")
+            if (parts.size < 7) return null
+            val vals = parts.map { it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0.0 } ?: 0.0 }
+            val bk = ComplianceWageBreakup(
+                basic = vals[0],
+                da = vals[1],
+                hra = vals[2],
+                teaCanteen = vals[3],
+                conveyance = vals[4],
+                washing = vals[5],
+                leaveWithWages = vals[6]
+            )
+            return if (bk.isConfigured) bk else null
+        }
+
+        fun stripCompactTag(rawRemarks: String): String =
+            rawRemarks.replace(TAG_REGEX, "")
+                .replace(Regex("\\s*•\\s*•\\s*"), " • ")
+                .trim(' ', '•', '|', '-')
+
+        fun resolve(explicit: ComplianceWageBreakup?, fallbackDailyRate: Double): ComplianceWageBreakup {
+            if (explicit != null && explicit.isConfigured) return explicit.sanitized()
+            val rate = if (fallbackDailyRate.isFinite() && fallbackDailyRate > 0.0) fallbackDailyRate else 0.0
+            return ComplianceWageBreakup(basic = rate)
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class SkillLevel(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -181,6 +261,7 @@ data class SkillLevel(
     val actualOtHourlyRate: Double = 0.0,
     val complianceDailyRate: Double = 0.0,
     val complianceOtHourlyRate: Double = 0.0,
+    val complianceBreakup: ComplianceWageBreakup = ComplianceWageBreakup(),
     val sortOrder: Int = 0,
     val notes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -584,6 +665,22 @@ data class SalarySlip(
 
     val sheetTypeEnum: SalarySheetType
         get() = SalarySheetType.fromRaw(sheetType)
+
+    val displayRemarks: String
+        get() = ComplianceWageBreakup.stripCompactTag(remarks)
+
+    fun complianceEarnedBreakup(fallbackDailyBreakup: ComplianceWageBreakup? = null): ComplianceWageBreakup {
+        ComplianceWageBreakup.parseCompactTag(remarks)?.let { return it }
+        if (fallbackDailyBreakup != null && fallbackDailyBreakup.isConfigured && daysPresent > 0.0) {
+            return fallbackDailyBreakup.proRated(daysPresent)
+        }
+        return ComplianceWageBreakup(
+            basic = basicSalary,
+            hra = hra,
+            conveyance = conveyanceAllowance,
+            leaveWithWages = otherEarnings
+        )
+    }
 }
 
 enum class AdvanceType(val label: String) {

@@ -97,7 +97,9 @@ export function renderRaBills(el, ctx) {
       <div class="card-header">
         <div class="row">
           <input id="ra-search" class="input" placeholder="Search bill #, site, month…" value="${esc(raState.search)}" style="min-width:220px" />
-          ${["ALL", "PENDING", "OVERDUE", "PAID"].map((f) => `<button class="chip ${raState.filter === f ? "active" : ""}" data-raf="${f}">${f}</button>`).join("")}
+          <select id="ra-status-filter" class="select-compact" aria-label="RA Bill Status Filter">
+            ${[["ALL", "All Status"], ["PENDING", "Pending"], ["OVERDUE", "Overdue"], ["PAID", "Paid"]].map(([f, lbl]) => `<option value="${f}" ${raState.filter === f ? "selected" : ""}>${lbl}</option>`).join("")}
+          </select>
         </div>
         <div class="row">
           <button class="btn" id="ra-export">Export Excel</button>
@@ -154,7 +156,7 @@ export function renderRaBills(el, ctx) {
     const s = el.querySelector("#ra-search");
     if (s) { s.focus(); s.setSelectionRange(pos, pos); }
   };
-  el.querySelectorAll("[data-raf]").forEach((btn) => { btn.onclick = () => { raState.filter = btn.dataset.raf; renderRaBills(el, ctx); }; });
+  el.querySelector("#ra-status-filter").onchange = (e) => { raState.filter = e.target.value; renderRaBills(el, ctx); };
   el.querySelector("#ra-add").onclick = () => openRaBillModal(ctx, null, () => renderRaBills(el, ctx));
   el.querySelector("#ra-export").onclick = () => {
     const aoa = [

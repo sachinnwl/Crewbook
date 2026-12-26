@@ -6,6 +6,7 @@ import {
 } from "./firebase-sync.js";
 import {
   DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG, LEGACY_FIRM_MAP, normalizeFirmId,
+  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup,
   canonicalSiteName, currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts, copyText, downloadTextFile
 } from "./engines.js";
 import {
@@ -48,36 +49,63 @@ const richnessScore = (p) =>
 
 let rawEmployeesCache = [];
 let rawSkillLevelsCache = [];
-let skillRegistryCache = { skills: [], assignments: {} };
+let skillRegistryCache = { skills: [], assignments: {}, empCompBreakups: {} };
 
 const parseSkillRegistry = (rawJson) => {
-  if (!rawJson) return { skills: [], assignments: {} };
+  if (!rawJson) return { skills: [], assignments: {}, empCompBreakups: {} };
   try {
     const parsed = JSON.parse(rawJson);
     const skills = Array.isArray(parsed?.skills)
-      ? parsed.skills.filter((s) => s && s.id && s.name).map((s) => ({
-          id: String(s.id),
-          firmId: String(s.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(s.firmId || "").trim(),
-          siteLocation: (() => {
-            const raw = String(s.siteLocation || "").trim();
-            return raw && raw.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(raw) : "";
-          })(),
-          name: String(s.name),
-          shortCode: String(s.shortCode || ""),
-          actualDailyRate: Number(s.actualDailyRate) || 0,
-          actualOtHourlyRate: Number(s.actualOtHourlyRate) || 0,
-          complianceDailyRate: Number(s.complianceDailyRate) || 0,
-          complianceOtHourlyRate: Number(s.complianceOtHourlyRate) || 0,
-          sortOrder: Number(s.sortOrder) || 0,
-          notes: String(s.notes || "")
-        }))
+      ? parsed.skills.filter((s) => s && s.id && s.name).map((s) => {
+          const bk = normalizeBreakup({
+            compBasic: s.compBasic,
+            compDa: s.compDa,
+            compHra: s.compHra,
+            compTeaCanteen: s.compTeaCanteen,
+            compConveyance: s.compConveyance,
+            compWashing: s.compWashing,
+            compLeaveWithWages: s.compLeaveWithWages
+          });
+          return {
+            id: String(s.id),
+            firmId: String(s.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(s.firmId || "").trim(),
+            siteLocation: (() => {
+              const raw = String(s.siteLocation || "").trim();
+              return raw && raw.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(raw) : "";
+            })(),
+            name: String(s.name),
+            shortCode: String(s.shortCode || ""),
+            actualDailyRate: Number(s.actualDailyRate) || 0,
+            actualOtHourlyRate: Number(s.actualOtHourlyRate) || 0,
+            complianceDailyRate: Number(s.complianceDailyRate) || 0,
+            complianceOtHourlyRate: Number(s.complianceOtHourlyRate) || 0,
+            compBasic: bk.basic,
+            compDa: bk.da,
+            compHra: bk.hra,
+            compTeaCanteen: bk.teaCanteen,
+            compConveyance: bk.conveyance,
+            compWashing: bk.washing,
+            compLeaveWithWages: bk.leaveWithWages,
+            complianceBreakup: bk,
+            sortOrder: Number(s.sortOrder) || 0,
+            notes: String(s.notes || "")
+          };
+        })
       : [];
     const assignments = parsed?.assignments && typeof parsed.assignments === "object"
       ? Object.fromEntries(Object.entries(parsed.assignments).filter(([k, v]) => k && v))
       : {};
-    return { skills, assignments };
+    const empCompBreakups = {};
+    if (parsed?.empCompBreakups && typeof parsed.empCompBreakups === "object") {
+      for (const [empId, rawBk] of Object.entries(parsed.empCompBreakups)) {
+        if (!empId) continue;
+        const clean = normalizeBreakup(rawBk);
+        if (isBreakupConfigured(clean)) empCompBreakups[empId] = clean;
+      }
+    }
+    return { skills, assignments, empCompBreakups };
   } catch {
-    return { skills: [], assignments: {} };
+    return { skills: [], assignments: {}, empCompBreakups: {} };
   }
 };
 
@@ -104,10 +132,50 @@ const rebuildMergedSkillViews = () => {
 const writeSkillRegistry = async (nextPayload) => {
   if (!user) throw new Error("Not signed in");
   const isExisting = state.profile.some((p) => p.id === SKILL_REGISTRY_ID);
+  const cleanSkills = (nextPayload.skills || []).map((s) => {
+    const bk = normalizeBreakup(s.complianceBreakup || {
+      compBasic: s.compBasic,
+      compDa: s.compDa,
+      compHra: s.compHra,
+      compTeaCanteen: s.compTeaCanteen,
+      compConveyance: s.compConveyance,
+      compWashing: s.compWashing,
+      compLeaveWithWages: s.compLeaveWithWages
+    });
+    return {
+      id: String(s.id),
+      firmId: String(s.firmId || "").trim(),
+      siteLocation: String(s.siteLocation || "").trim(),
+      name: String(s.name || ""),
+      shortCode: String(s.shortCode || ""),
+      actualDailyRate: Math.max(0, Number(s.actualDailyRate) || 0),
+      actualOtHourlyRate: Math.max(0, Number(s.actualOtHourlyRate) || 0),
+      complianceDailyRate: Math.max(0, Number(s.complianceDailyRate) || 0),
+      complianceOtHourlyRate: Math.max(0, Number(s.complianceOtHourlyRate) || 0),
+      compBasic: bk.basic,
+      compDa: bk.da,
+      compHra: bk.hra,
+      compTeaCanteen: bk.teaCanteen,
+      compConveyance: bk.conveyance,
+      compWashing: bk.washing,
+      compLeaveWithWages: bk.leaveWithWages,
+      sortOrder: Number(s.sortOrder) || 0,
+      notes: String(s.notes || "")
+    };
+  });
+  const cleanEmpBreakups = {};
+  const rawMap = nextPayload.empCompBreakups !== undefined ? nextPayload.empCompBreakups : skillRegistryCache.empCompBreakups;
+  for (const [empId, rawBk] of Object.entries(rawMap || {})) {
+    if (!empId) continue;
+    const bk = normalizeBreakup(rawBk);
+    if (isBreakupConfigured(bk)) cleanEmpBreakups[empId] = bk;
+  }
+  const cleanAssign = { ...(nextPayload.assignments !== undefined ? nextPayload.assignments : skillRegistryCache.assignments) };
   const json = JSON.stringify({
-    v: 2,
-    skills: nextPayload.skills || [],
-    assignments: nextPayload.assignments || {}
+    v: 3,
+    skills: cleanSkills,
+    assignments: cleanAssign,
+    empCompBreakups: cleanEmpBreakups
   });
   await upsertDoc(user.uid, "profile", SKILL_REGISTRY_ID, {
     companyName: "Skill Registry",
@@ -121,7 +189,14 @@ const writeSkillRegistry = async (nextPayload) => {
     sitesCsv: "",
     defaultSlipFooter: json
   }, isExisting);
-  skillRegistryCache = { skills: [...(nextPayload.skills || [])], assignments: { ...(nextPayload.assignments || {}) } };
+  skillRegistryCache = {
+    skills: cleanSkills.map((s) => ({
+      ...s,
+      complianceBreakup: normalizeBreakup(s)
+    })),
+    assignments: cleanAssign,
+    empCompBreakups: cleanEmpBreakups
+  };
   rebuildMergedSkillViews();
 };
 
@@ -134,7 +209,49 @@ const updateSkillAssignments = async (changes) => {
     if (skillId) nextAssign[empId] = skillId;
     else delete nextAssign[empId];
   }
-  await writeSkillRegistry({ skills: skillRegistryCache.skills, assignments: nextAssign });
+  await writeSkillRegistry({ skills: skillRegistryCache.skills, assignments: nextAssign, empCompBreakups: skillRegistryCache.empCompBreakups });
+};
+
+const resolveComplianceBreakup = (emp) => {
+  if (!emp) return emptyBreakup();
+  const empBk = skillRegistryCache.empCompBreakups[emp.id];
+  if (empBk && isBreakupConfigured(empBk)) return normalizeBreakup(empBk);
+  const sk = emp.skillLevelId ? state.skill_levels.find((s) => s.id === emp.skillLevelId) : null;
+  if (sk) {
+    const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+    if (isBreakupConfigured(skBk)) return skBk;
+  }
+  return emptyBreakup();
+};
+
+const saveEmployeeComplianceBreakup = async (empId, breakup) => {
+  if (!empId) return;
+  const clean = normalizeBreakup(breakup);
+  const next = { ...skillRegistryCache.empCompBreakups };
+  if (isBreakupConfigured(clean)) next[empId] = clean;
+  else delete next[empId];
+  await writeSkillRegistry({
+    skills: skillRegistryCache.skills,
+    assignments: skillRegistryCache.assignments,
+    empCompBreakups: next
+  });
+};
+
+const saveBulkEmployeeComplianceBreakups = async (changesMap) => {
+  const entries = Object.entries(changesMap || {});
+  if (!entries.length) return;
+  const next = { ...skillRegistryCache.empCompBreakups };
+  for (const [empId, rawBk] of entries) {
+    if (!empId) continue;
+    const clean = normalizeBreakup(rawBk);
+    if (isBreakupConfigured(clean)) next[empId] = clean;
+    else delete next[empId];
+  }
+  await writeSkillRegistry({
+    skills: skillRegistryCache.skills,
+    assignments: skillRegistryCache.assignments,
+    empCompBreakups: next
+  });
 };
 
 const getFirms = () => {
@@ -306,10 +423,34 @@ const saveDoc = async (col, id, data) => {
     const cleanFirm = String(normalized.firmId || "").trim() === ALL_FIRMS_ID ? "" : String(normalized.firmId || "").trim();
     const rawSite = String(normalized.siteLocation || "").trim();
     const cleanSite = rawSite && rawSite.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(rawSite) : "";
-    const skillObj = { id: targetId, ...normalized, firmId: cleanFirm, siteLocation: cleanSite };
+    const bk = normalizeBreakup(normalized.complianceBreakup || {
+      compBasic: normalized.compBasic,
+      compDa: normalized.compDa,
+      compHra: normalized.compHra,
+      compTeaCanteen: normalized.compTeaCanteen,
+      compConveyance: normalized.compConveyance,
+      compWashing: normalized.compWashing,
+      compLeaveWithWages: normalized.compLeaveWithWages
+    });
+    const derivedCompRate = isBreakupConfigured(bk) ? breakupTotal(bk) : Math.max(0, Number(normalized.complianceDailyRate) || 0);
+    const skillObj = {
+      id: targetId,
+      ...normalized,
+      firmId: cleanFirm,
+      siteLocation: cleanSite,
+      complianceDailyRate: derivedCompRate,
+      compBasic: bk.basic,
+      compDa: bk.da,
+      compHra: bk.hra,
+      compTeaCanteen: bk.teaCanteen,
+      compConveyance: bk.conveyance,
+      compWashing: bk.washing,
+      compLeaveWithWages: bk.leaveWithWages,
+      complianceBreakup: bk
+    };
     // Persist firm/site-scoped skills cleanly in cb_skill_registry so zero permission errors occur
     const nextSkills = [...skillRegistryCache.skills.filter((s) => s.id !== targetId), skillObj];
-    await writeSkillRegistry({ skills: nextSkills, assignments: skillRegistryCache.assignments });
+    await writeSkillRegistry({ skills: nextSkills, assignments: skillRegistryCache.assignments, empCompBreakups: skillRegistryCache.empCompBreakups });
     if (!cleanFirm && !cleanSite) {
       const { firmId: _f, siteLocation: _s, ...legacyData } = skillObj;
       const isExisting = rawSkillLevelsCache.some((d) => d.id === targetId);
@@ -353,7 +494,7 @@ const deleteDoc = async (col, id) => {
     const nextSkills = skillRegistryCache.skills.filter((s) => s.id !== id);
     const nextAssign = Object.fromEntries(Object.entries(skillRegistryCache.assignments).filter(([, sid]) => sid !== id));
     if (nativeErr || nextSkills.length !== skillRegistryCache.skills.length || Object.keys(nextAssign).length !== Object.keys(skillRegistryCache.assignments).length) {
-      await writeSkillRegistry({ skills: nextSkills, assignments: nextAssign });
+      await writeSkillRegistry({ skills: nextSkills, assignments: nextAssign, empCompBreakups: skillRegistryCache.empCompBreakups });
     }
     return;
   }
@@ -369,7 +510,7 @@ const batchSave = async (col, items) => {
       const cleanSite = rawSite && rawSite.toLowerCase() !== ALL_SITES.toLowerCase() ? canonicalSiteName(rawSite) : "";
       map.set(it.id, { id: it.id, ...it.data, firmId: cleanFirm, siteLocation: cleanSite });
     }
-    await writeSkillRegistry({ skills: [...map.values()], assignments: skillRegistryCache.assignments });
+    await writeSkillRegistry({ skills: [...map.values()], assignments: skillRegistryCache.assignments, empCompBreakups: skillRegistryCache.empCompBreakups });
     return;
   }
   const existingSet = new Set((col === "employees" ? rawEmployeesCache : state[col]).map((d) => d.id));
@@ -477,7 +618,7 @@ async function cleanSiteTyposAndVerifyFirms(manual = false) {
       return sk;
     });
     if (skillFixed > 0) {
-      await writeSkillRegistry({ skills: nextRegSkills, assignments: skillRegistryCache.assignments });
+      await writeSkillRegistry({ skills: nextRegSkills, assignments: skillRegistryCache.assignments, empCompBreakups: skillRegistryCache.empCompBreakups });
       fixed += skillFixed;
     }
     if (manual || fixed > 0) {
@@ -580,6 +721,10 @@ const ctx = {
   deleteDoc,
   batchSave,
   cleanSiteTypos: cleanSiteTyposAndVerifyFirms,
+  resolveComplianceBreakup,
+  getEmpCompBreakups: () => skillRegistryCache.empCompBreakups,
+  saveEmployeeComplianceBreakup,
+  saveBulkEmployeeComplianceBreakups,
   openInstallBookmark: () => openInstallBookmarkModal(),
   openModal,
   closeModal,

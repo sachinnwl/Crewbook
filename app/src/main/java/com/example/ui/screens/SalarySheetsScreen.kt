@@ -77,7 +77,9 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.MonthlyBilling
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.SalarySlip
+import com.example.data.model.SkillLevel
 import com.example.ui.components.BillingSummaryCard
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.FirmSwitcherBar
@@ -102,6 +104,8 @@ fun SalarySheetsScreen(
     monthlyBillings: List<MonthlyBilling>,
     advances: List<AdvanceEntry> = emptyList(),
     slips: List<SalarySlip> = emptyList(),
+    empCompBreakups: Map<String, ComplianceWageBreakup> = emptyMap(),
+    skillLevels: List<SkillLevel> = emptyList(),
     isSaving: Boolean,
     onSelectFirm: (String) -> Unit,
     onSelectSite: (String) -> Unit,
@@ -210,6 +214,15 @@ fun SalarySheetsScreen(
         PayrollCalculator.advanceBalancesByEmployee(advances)
     }
 
+    fun breakupFor(emp: Employee): ComplianceWageBreakup? {
+        empCompBreakups[emp.id]?.takeIf { it.isConfigured }?.let { return it }
+        if (emp.skillLevelId.isNotBlank()) {
+            skillLevels.firstOrNull { it.id == emp.skillLevelId }?.complianceBreakup
+                ?.takeIf { it.isConfigured }?.let { return it }
+        }
+        return null
+    }
+
     val computedRows = targetEmployees.map { emp ->
         PayrollCalculator.calculateRow(
             employee = emp,
@@ -217,7 +230,8 @@ fun SalarySheetsScreen(
             config = activeConfig,
             sheetType = sheetType,
             monthYear = selectedMonth,
-            pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0
+            pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0,
+            complianceBreakup = if (sheetType == SalarySheetType.COMPLIANCE) breakupFor(emp) else null
         )
     }
     val totals = PayrollCalculator.calculateTotals(computedRows)
@@ -235,7 +249,8 @@ fun SalarySheetsScreen(
                 config = otherConfig,
                 sheetType = otherSheetType,
                 monthYear = selectedMonth,
-                pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0
+                pendingAdvanceBalance = advanceBalances[emp.id] ?: 0.0,
+                complianceBreakup = if (otherSheetType == SalarySheetType.COMPLIANCE) breakupFor(emp) else null
             )
         }
     )
@@ -1168,27 +1183,92 @@ private fun AttendanceSalaryCard(
                 }
             }
 
-            // Live breakdown summary strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Gross: ${PayrollFormatters.formatInr(row.grossPay)}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Text(
-                    text = buildList {
-                        add("PF ${row.pfDeduction.toInt()}")
-                        add("ESI ${row.esicDeduction.toInt()}")
-                        add("PT ${row.ptrcDeduction.toInt()}")
-                        if (row.mlwfDeduction > 0.0) add("LW ${row.mlwfDeduction.toInt()}")
-                        if (row.advanceDeduction > 0.0) add("Adv ${row.advanceDeduction.toInt()}")
-                    }.joinToString(" • "),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                    color = MaterialTheme.colorScheme.error
-                )
+            // Live breakdown summary strip — strictly separated between Actual & Compliance
+            if (isCompliance) {
+                val b = row.complianceBreakupEarned
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = buildList {
+                            add("B ${b.basic.toInt()}")
+                            if (b.da > 0.0) add("DA ${b.da.toInt()}")
+                            if (b.hra > 0.0) add("HRA ${b.hra.toInt()}")
+                            if (b.teaCanteen > 0.0) add("Tea ${b.teaCanteen.toInt()}")
+                            if (b.conveyance > 0.0) add("Conv ${b.conveyance.toInt()}")
+                            if (b.washing > 0.0) add("Wash ${b.washing.toInt()}")
+                            if (b.leaveWithWages > 0.0) add("LWW ${b.leaveWithWages.toInt()}")
+                            if (row.otPay > 0.0) add("OT ${row.otPay.toInt()}")
+                        }.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Gross: ${PayrollFormatters.formatInr(row.grossPay)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = buildList {
+                                add("PF ${row.pfDeduction.toInt()}")
+                                add("ESI ${row.esicDeduction.toInt()}")
+                                add("PT ${row.ptrcDeduction.toInt()}")
+                                if (row.mlwfDeduction > 0.0) add("LW ${row.mlwfDeduction.toInt()}")
+                                if (row.advanceDeduction > 0.0) add("Adv ${row.advanceDeduction.toInt()}")
+                                if (row.otherDeduction > 0.0) add("Oth ${row.otherDeduction.toInt()}")
+                            }.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            } else {
+                val mandayWage = (row.presentDays * row.dailyRate)
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = buildList {
+                            add("${PayrollFormatters.formatNumber(row.presentDays)}d × ₹${PayrollFormatters.formatNumber(row.dailyRate)} = ${PayrollFormatters.formatInr(mandayWage)}")
+                            if (row.otHours > 0.0 || row.otDays > 0.0) {
+                                add("OT ${PayrollFormatters.formatNumber(row.otHours)}h × ₹${PayrollFormatters.formatNumber(row.effectiveOtHourlyRate)} = ${PayrollFormatters.formatInr(row.otPay)}")
+                            }
+                            if (row.piecePay > 0.0) add("Piece ${PayrollFormatters.formatInr(row.piecePay)}")
+                        }.joinToString(" • "),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Gross: ${PayrollFormatters.formatInr(row.grossPay)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = buildList {
+                                add("PF ${row.pfDeduction.toInt()}")
+                                add("ESI ${row.esicDeduction.toInt()}")
+                                add("PT ${row.ptrcDeduction.toInt()}")
+                                if (row.mlwfDeduction > 0.0) add("LW ${row.mlwfDeduction.toInt()}")
+                                if (row.advanceDeduction > 0.0) add("Adv ${row.advanceDeduction.toInt()}")
+                                if (row.otherDeduction > 0.0) add("Oth ${row.otherDeduction.toInt()}")
+                            }.joinToString(" • "),
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             }
 
             if (expanded) {

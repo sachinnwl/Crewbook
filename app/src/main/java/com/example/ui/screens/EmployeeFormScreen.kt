@@ -68,6 +68,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
@@ -76,8 +77,13 @@ import com.example.data.model.EmployeeDocType
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SkillLevel
+import com.example.ui.components.CompactFilterDropdown
+import com.example.ui.components.ComplianceBreakupDraft
+import com.example.ui.components.ComplianceBreakupEditorSection
+import com.example.ui.components.ComplianceRateMismatchConfirmDialog
 import com.example.ui.components.DatePickerField
 import com.example.ui.components.EmployeeAvatar
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.KycOcrReviewDialog
 import com.example.ui.components.SiteDropdownField
 import com.example.util.KycOcrEngine
@@ -85,6 +91,7 @@ import com.example.util.KycOcrResult
 import com.example.util.ParsedEcrEntry
 import com.example.util.PhotoUtils
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,11 +103,13 @@ fun EmployeeFormScreen(
     existingDocs: List<EmployeeDoc> = emptyList(),
     prefillCandidate: Candidate? = null,
     skillLevels: List<SkillLevel> = emptyList(),
+    initialComplianceBreakup: ComplianceWageBreakup? = null,
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
     onSave: (Employee) -> Unit,
     onSaveWithDocs: ((Employee, Map<EmployeeDocType, String>, Set<EmployeeDocType>) -> Unit)? = null,
+    onSaveBreakup: ((ComplianceWageBreakup) -> Unit)? = null,
     onAddSiteToFirm: ((BusinessProfile, String) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     onImportCsv: ((
@@ -201,6 +210,15 @@ fun EmployeeFormScreen(
     }
     var selectedSkillLevelId by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelId.orEmpty()) }
     var selectedSkillLevelName by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelName.orEmpty()) }
+    var breakupDraft by remember(existingEmployee?.id, initialComplianceBreakup) {
+        mutableStateOf(
+            ComplianceBreakupDraft.fromBreakup(
+                initialComplianceBreakup?.takeIf { it.isConfigured } ?: ComplianceWageBreakup()
+            )
+        )
+    }
+    var showCompMismatchDialog by remember { mutableStateOf(false) }
+    var pendingSaveEmployee by remember { mutableStateOf<Employee?>(null) }
     var pfApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.pfApplicable ?: true) }
     var esicApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.esicApplicable ?: true) }
     var ptrcApplicable by remember(existingEmployee) { mutableStateOf(existingEmployee?.ptrcApplicable ?: true) }
@@ -740,41 +758,47 @@ fun EmployeeFormScreen(
                         .sortedByDescending { it.scopeRank(selectedFirmId, siteLocation) }
                 }
                 if (scopedSkills.isNotEmpty()) {
-                    Text(
-                        text = "Skill Level (tap to auto-fill rates)",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        scopedSkills.forEach { sk ->
-                            val isSelected = selectedSkillLevelId == sk.id
-                            val siteSuffix = if (sk.isSiteSpecific) " (${DefaultSites.canonicalSiteName(sk.siteLocation)})" else ""
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
+                    val skillDropdownOptions = remember(scopedSkills) {
+                        listOf(FilterDropdownOption("", "No Skill Tier Linked")) +
+                            scopedSkills.map { sk ->
+                                val siteSuffix = if (sk.isSiteSpecific) " (${DefaultSites.canonicalSiteName(sk.siteLocation)})" else ""
+                                val rateSub = buildList {
+                                    if (sk.actualDailyRate > 0) add("Act ₹${PayrollFormatters.formatNumber(sk.actualDailyRate)}")
+                                    if (sk.complianceDailyRate > 0) add("Comp ₹${PayrollFormatters.formatNumber(sk.complianceDailyRate)}")
+                                }.joinToString(" • ").ifEmpty { null }
+                                FilterDropdownOption(
+                                    value = sk.id,
+                                    label = "${sk.name}$siteSuffix",
+                                    subtitle = rateSub
+                                )
+                            }
+                    }
+                    CompactFilterDropdown(
+                        label = "Skill Level (auto-fills rates)",
+                        selectedValue = selectedSkillLevelId,
+                        options = skillDropdownOptions,
+                        onSelect = { nextId ->
+                            if (nextId.isBlank()) {
+                                selectedSkillLevelId = ""
+                                selectedSkillLevelName = ""
+                            } else {
+                                val sk = scopedSkills.firstOrNull { it.id == nextId }
+                                if (sk != null) {
                                     selectedSkillLevelId = sk.id
                                     selectedSkillLevelName = sk.name
                                     if (sk.actualDailyRate > 0.0) actualDailyRate = PayrollFormatters.formatNumber(sk.actualDailyRate)
                                     if (sk.actualOtHourlyRate > 0.0) actualOtHourlyRate = PayrollFormatters.formatNumber(sk.actualOtHourlyRate)
                                     if (sk.complianceDailyRate > 0.0) complianceDailyRate = PayrollFormatters.formatNumber(sk.complianceDailyRate)
                                     if (sk.complianceOtHourlyRate > 0.0) complianceOtHourlyRate = PayrollFormatters.formatNumber(sk.complianceOtHourlyRate)
-                                },
-                                label = { Text("${sk.name}$siteSuffix", maxLines = 1) },
-                                modifier = Modifier.testTag("form_skill_chip_${sk.id}")
-                            )
-                        }
-                        if (selectedSkillLevelId.isNotBlank()) {
-                            TextButton(
-                                onClick = {
-                                    selectedSkillLevelId = ""
-                                    selectedSkillLevelName = ""
+                                    if (sk.complianceBreakup.isConfigured) {
+                                        breakupDraft = ComplianceBreakupDraft.fromBreakup(sk.complianceBreakup)
+                                    }
                                 }
-                            ) { Text("Clear") }
-                        }
-                    }
+                            }
+                        },
+                        isHighlighted = selectedSkillLevelId.isNotBlank(),
+                        testTag = "form_skill_dropdown"
+                    )
                     if (selectedSkillLevelName.isNotBlank()) {
                         Text(
                             text = "Rates linked to \"$selectedSkillLevelName\" — you can still adjust manually below.",
@@ -830,6 +854,18 @@ fun EmployeeFormScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                ComplianceBreakupEditorSection(
+                    draft = breakupDraft,
+                    onDraftChange = { next ->
+                        breakupDraft = next
+                        val nextTot = next.total
+                        if (nextTot > 0.0) {
+                            complianceDailyRate = PayrollFormatters.formatNumber(nextTot)
+                        }
+                    },
+                    previouslyAssignedDailyRate = existingEmployee?.complianceDailyRate?.takeIf { it > 0.0 }
+                        ?: complianceDailyRate.toDoubleOrNull() ?: 0.0
+                )
                 Text("Statutory Applicability", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1012,6 +1048,8 @@ fun EmployeeFormScreen(
                         return@Button
                     }
                     validationError = null
+                    val breakup = breakupDraft.toBreakup()
+                    val finalCompDaily = if (breakup.total > 0.0) breakup.total else (complianceDailyRate.toDoubleOrNull() ?: 0.0)
                     val model = Employee(
                         id = existingEmployee?.id.orEmpty(),
                         firmId = selectedFirm.id,
@@ -1040,7 +1078,7 @@ fun EmployeeFormScreen(
                         otherAllowance = otherAllowance.toDoubleOrNull() ?: 0.0,
                         actualDailyRate = actualDailyRate.toDoubleOrNull() ?: 0.0,
                         actualOtHourlyRate = actualOtHourlyRate.toDoubleOrNull() ?: 0.0,
-                        complianceDailyRate = complianceDailyRate.toDoubleOrNull() ?: 0.0,
+                        complianceDailyRate = finalCompDaily,
                         complianceOtHourlyRate = complianceOtHourlyRate.toDoubleOrNull() ?: 0.0,
                         skillLevelId = selectedSkillLevelId,
                         skillLevelName = selectedSkillLevelName,
@@ -1062,6 +1100,13 @@ fun EmployeeFormScreen(
                         bloodGroup = bloodGroup.trim().uppercase(),
                         fatherOrSpouseName = fatherOrSpouseName.trim()
                     )
+                    val prevCompRate = existingEmployee?.complianceDailyRate ?: 0.0
+                    if (prevCompRate > 0.0 && breakup.total > 0.0 && abs(breakup.total - prevCompRate) > 0.01) {
+                        pendingSaveEmployee = model
+                        showCompMismatchDialog = true
+                        return@Button
+                    }
+                    onSaveBreakup?.invoke(breakup)
                     if (onSaveWithDocs != null) {
                         onSaveWithDocs(model, pendingDocUploads, deletedDocTypes)
                     } else {
@@ -1126,6 +1171,31 @@ fun EmployeeFormScreen(
                 checked["ifscCode"]?.let { ifscCode = it.uppercase().take(11) }
                 checked["address"]?.let { address = it }
                 pendingOcrResult = null
+            }
+        )
+    }
+
+    if (showCompMismatchDialog && pendingSaveEmployee != null) {
+        val breakup = breakupDraft.toBreakup()
+        ComplianceRateMismatchConfirmDialog(
+            title = "Confirm Compliance Rate Change",
+            previousRate = existingEmployee?.complianceDailyRate ?: 0.0,
+            newBreakupTotal = breakup.total,
+            extraNote = "This updates the worker's Compliance rate and breakup for Compliance sheets & slips only.",
+            onDismiss = {
+                showCompMismatchDialog = false
+                pendingSaveEmployee = null
+            },
+            onConfirm = {
+                val model = pendingSaveEmployee!!
+                showCompMismatchDialog = false
+                pendingSaveEmployee = null
+                onSaveBreakup?.invoke(breakup)
+                if (onSaveWithDocs != null) {
+                    onSaveWithDocs(model, pendingDocUploads, deletedDocTypes)
+                } else {
+                    onSave(model)
+                }
             }
         )
     }

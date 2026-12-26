@@ -13,8 +13,10 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.core.content.FileProvider
 import com.example.data.model.BusinessProfile
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -44,13 +46,14 @@ object SalarySlipPdfGenerator {
     suspend fun generatePdf(
         context: Context,
         slip: SalarySlip,
-        profile: BusinessProfile?
+        profile: BusinessProfile?,
+        fallbackBreakup: ComplianceWageBreakup? = null
     ): Result<File> = withContext(Dispatchers.IO) {
         val document = PdfDocument()
         try {
             val pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create()
             val page = document.startPage(pageInfo)
-            drawSalarySlipPage(page.canvas, slip, profile)
+            drawSalarySlipPage(page.canvas, slip, profile, fallbackBreakup)
             document.finishPage(page)
 
             val outputDir = File(context.cacheDir, "salary_slips").apply { mkdirs() }
@@ -68,7 +71,12 @@ object SalarySlipPdfGenerator {
         }
     }
 
-    private fun drawSalarySlipPage(canvas: Canvas, slip: SalarySlip, profile: BusinessProfile?) {
+    private fun drawSalarySlipPage(
+        canvas: Canvas,
+        slip: SalarySlip,
+        profile: BusinessProfile?,
+        fallbackBreakup: ComplianceWageBreakup? = null
+    ) {
         val contentLeft = MARGIN
         val contentRight = PAGE_WIDTH - MARGIN
         val contentWidth = contentRight - contentLeft
@@ -258,15 +266,44 @@ object SalarySlipPdfGenerator {
 
         y += stripHeight + 18f
 
-        // Earnings & Deductions Table
-        val earnings = listOf(
-            (if (slip.dailyRateUsed > 0.0) "${lbl.basicWages} (${formatPlainRs(slip.dailyRateUsed)}/d)" else lbl.basicWages) to slip.basicSalary,
-            "House Rent Allowance (HRA)" to slip.hra,
-            "Conveyance / Site Allowance" to slip.conveyanceAllowance,
-            lbl.otPay to slip.overtimePay,
-            "Bonus / Incentive" to slip.bonus,
-            "Other Earnings" to slip.otherEarnings
-        ).filterIndexed { idx, pair -> pair.second > 0.0 || idx == 0 }
+        // Earnings & Deductions Table — strictly separated Actual vs Compliance
+        val isComplianceSlip = slip.sheetTypeEnum == SalarySheetType.COMPLIANCE
+        val earnings = if (isComplianceSlip) {
+            val bk = slip.complianceEarnedBreakup(fallbackBreakup)
+            val breakupRows = listOf(
+                "BASIC Wages" to bk.basic,
+                "Dearness Allowance (DA)" to bk.da,
+                "House Rent Allowance (HRA)" to bk.hra,
+                "Tea / Canteen Allowance" to bk.teaCanteen,
+                "Conveyance Allowance" to bk.conveyance,
+                "Washing Allowance" to bk.washing,
+                "Leave with Wages" to bk.leaveWithWages
+            ).filterIndexed { idx, p -> p.second > 0.0 || idx == 0 }
+            val extraRows = listOf(
+                lbl.otPay to slip.overtimePay,
+                "Bonus / Incentive" to slip.bonus
+            ).filter { it.second > 0.0 }
+            breakupRows + extraRows
+        } else {
+            val mandayLabel = if (slip.dailyRateUsed > 0.0) {
+                "Mandays (${formatDayValue(slip.daysPresent)}d × ${formatPlainRs(slip.dailyRateUsed)})"
+            } else "Manday Wages (${formatDayValue(slip.daysPresent)}d)"
+            val otLabel = buildList {
+                if (slip.overtimeHours > 0.0) add("${formatDayValue(slip.overtimeHours)}h")
+                if (slip.otDays > 0.0) add("${formatDayValue(slip.otDays)}d")
+            }.joinToString(" / ").let { if (it.isNotEmpty()) "${lbl.otPay} ($it)" else lbl.otPay }
+            val mandayAmount = if (slip.dailyRateUsed > 0.0 && slip.daysPresent > 0.0) {
+                slip.daysPresent * slip.dailyRateUsed
+            } else {
+                slip.basicSalary + slip.hra + slip.conveyanceAllowance
+            }
+            listOf(
+                mandayLabel to mandayAmount,
+                otLabel to slip.overtimePay,
+                "Bonus / Incentive" to slip.bonus,
+                "Piece / Other Earnings" to slip.otherEarnings
+            ).filterIndexed { idx, pair -> pair.second > 0.0 || idx == 0 }
+        }
 
         val deductions = listOf(
             lbl.pf to slip.pfDeduction,
@@ -370,9 +407,9 @@ object SalarySlipPdfGenerator {
             y += 38f
         }
 
-        if (slip.remarks.isNotBlank()) {
+        if (slip.displayRemarks.isNotBlank()) {
             canvas.drawText(lbl.remarks, contentLeft + 4f, y + 10f, labelPaint)
-            canvas.drawText(slip.remarks.take(90), contentLeft + 4f, y + 26f, valuePaint)
+            canvas.drawText(slip.displayRemarks.take(90), contentLeft + 4f, y + 26f, valuePaint)
             y += 44f
         }
 

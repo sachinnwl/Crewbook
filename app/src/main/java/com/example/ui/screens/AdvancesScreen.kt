@@ -68,7 +68,9 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
 import com.example.data.model.Employee
 import com.example.data.model.PayrollFormatters
+import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.components.StatusPill
@@ -260,41 +262,34 @@ fun AdvancesScreen(
                 }
             }
 
-            // Workers with active balance chips
+            // Workers with active balance dropdown filter
             if (workersWithBalance.isNotEmpty()) {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "Workers With Pending Balance",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = selectedEmployeeFilter.isBlank(),
-                                onClick = { selectedEmployeeFilter = "" },
-                                label = { Text("All (${filteredAdvances.size})") }
-                            )
+                    val workerOptions = remember(workersWithBalance, filteredAdvances.size) {
+                        buildList {
+                            add(FilterDropdownOption("", "All Workers (${filteredAdvances.size} entries)"))
                             workersWithBalance.forEach { (emp, bal) ->
-                                FilterChip(
-                                    selected = selectedEmployeeFilter == emp.id,
-                                    onClick = {
-                                        selectedEmployeeFilter = if (selectedEmployeeFilter == emp.id) "" else emp.id
-                                    },
-                                    label = {
-                                        Text("${emp.fullName.substringBefore(" ")} • ${PayrollFormatters.formatInr(bal)}")
-                                    }
+                                add(
+                                    FilterDropdownOption(
+                                        value = emp.id,
+                                        label = "${emp.fullName} • ${PayrollFormatters.formatInr(bal)}",
+                                        subtitle = listOfNotNull(emp.empCode.takeIf { it.isNotBlank() }, emp.siteLocation.takeIf { it.isNotBlank() }).joinToString(" • ").takeIf { it.isNotBlank() }
+                                    )
                                 )
                             }
                         }
                     }
+                    CompactFilterDropdown(
+                        label = "Pending Balance Filter (${workersWithBalance.size} crew)",
+                        selectedValue = selectedEmployeeFilter,
+                        options = workerOptions,
+                        onSelect = { selectedEmployeeFilter = it },
+                        isHighlighted = selectedEmployeeFilter.isNotBlank(),
+                        testTag = "advances_worker_filter_dropdown",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    )
                 }
             }
 

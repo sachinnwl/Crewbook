@@ -15,17 +15,42 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.Locale
 
 enum class HrLetterType(val label: String, val subtitle: String) {
     OFFER_LETTER("Offer / Appointment Letter", "Formal engagement terms & site posting"),
     EXPERIENCE_CERT("Relieving & Experience Cert.", "Service period, trade & conduct letter"),
-    GATE_PASS_REQUEST("Plant Gate Pass Request", "Single or batch worker entry authorization")
+    GATE_PASS_REQUEST("Plant Gate Pass Request", "Single or batch worker entry authorization");
+
+    companion object {
+        fun fromRaw(raw: String?): HrLetterType =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OFFER_LETTER
+    }
+}
+
+enum class HrLetterField(val label: String) {
+    FULL_NAME("Full Name"),
+    EMP_CODE("Employee Code"),
+    DESIGNATION("Designation / Trade"),
+    SITE("Contract Site"),
+    DATE_OF_JOINING("Date of Joining"),
+    DATE_OF_EXIT("Date of Exit"),
+    MOBILE("Mobile Number"),
+    DAILY_RATE("Daily Wage Rate")
+}
+
+data class HrLetterReadiness(
+    val missingFields: List<HrLetterField>,
+    val missingFirmDetails: List<String> = emptyList()
+) {
+    val isReady: Boolean get() = missingFields.isEmpty()
+    val missingCount: Int get() = missingFields.size
 }
 
 object HrLettersPdfGenerator {
     private const val PAGE_W = 595
     private const val PAGE_H = 842
-    private const val MARGIN = 42f
+    private const val MARGIN = 40f
 
     private val NAVY = Color.rgb(22, 50, 79)
     private val AMBER = Color.rgb(217, 119, 6)
@@ -40,50 +65,162 @@ object HrLettersPdfGenerator {
     private fun safeToken(raw: String, fallback: String = "Doc"): String =
         raw.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').ifEmpty { fallback }
 
-    private fun drawLetterhead(canvas: Canvas, profile: BusinessProfile?, titleBadge: String): Float {
+    fun checkReadiness(employee: Employee, type: HrLetterType, profile: BusinessProfile? = null): HrLetterReadiness {
+        val missing = mutableListOf<HrLetterField>()
+        when (type) {
+            HrLetterType.OFFER_LETTER -> {
+                if (employee.fullName.isBlank()) missing += HrLetterField.FULL_NAME
+                if (employee.empCode.isBlank()) missing += HrLetterField.EMP_CODE
+                if (employee.designation.isBlank()) missing += HrLetterField.DESIGNATION
+                if (employee.siteLocation.isBlank()) missing += HrLetterField.SITE
+                if (employee.dateOfJoining.isBlank()) missing += HrLetterField.DATE_OF_JOINING
+                if (employee.mobileNumber.filter { it.isDigit() }.length < 10) missing += HrLetterField.MOBILE
+                if (employee.actualDailyRate <= 0.0 && employee.complianceDailyRate <= 0.0) {
+                    missing += HrLetterField.DAILY_RATE
+                }
+            }
+            HrLetterType.EXPERIENCE_CERT -> {
+                if (employee.fullName.isBlank()) missing += HrLetterField.FULL_NAME
+                if (employee.empCode.isBlank()) missing += HrLetterField.EMP_CODE
+                if (employee.designation.isBlank()) missing += HrLetterField.DESIGNATION
+                if (employee.siteLocation.isBlank()) missing += HrLetterField.SITE
+                if (employee.dateOfJoining.isBlank()) missing += HrLetterField.DATE_OF_JOINING
+                if (employee.dateOfExit.isBlank()) missing += HrLetterField.DATE_OF_EXIT
+                if (employee.mobileNumber.filter { it.isDigit() }.length < 10) missing += HrLetterField.MOBILE
+            }
+            HrLetterType.GATE_PASS_REQUEST -> Unit
+        }
+        val firmMissing = buildList {
+            if (profile?.companyName.isNullOrBlank()) add("Firm Name")
+            if (profile?.address.isNullOrBlank()) add("Firm Address")
+        }
+        return HrLetterReadiness(missingFields = missing, missingFirmDetails = firmMissing)
+    }
+
+    private fun buildRefNumber(type: HrLetterType, profile: BusinessProfile?, emp: Employee?): String {
+        val firmCode = profile?.shortCode?.ifBlank { "CB" }?.uppercase(Locale.US) ?: "CB"
+        val docCode = when (type) {
+            HrLetterType.OFFER_LETTER -> "APT"
+            HrLetterType.EXPERIENCE_CERT -> "EXP"
+            HrLetterType.GATE_PASS_REQUEST -> "GPR"
+        }
+        val today = PayrollFormatters.todayIso().replace("-", "").take(6)
+        val empToken = emp?.empCode?.let { safeToken(it, "GEN").take(10).uppercase(Locale.US) } ?: "BATCH"
+        return "$firmCode/$docCode/$today/$empToken"
+    }
+
+    private fun drawLetterhead(
+        canvas: Canvas,
+        profile: BusinessProfile?,
+        titleBadge: String,
+        refNumber: String = ""
+    ): Float {
         val firmName = profile?.companyName?.ifBlank { "Manpower Contracting Firm" } ?: "Manpower Contracting Firm"
         val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = NAVY }
-        canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 96f, fill)
+        canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 92f, fill)
         fill.color = AMBER
-        canvas.drawRect(0f, 96f, PAGE_W.toFloat(), 100f, fill)
+        canvas.drawRect(0f, 92f, PAGE_W.toFloat(), 96f, fill)
 
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = Color.WHITE; textSize = 17f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(219, 234, 254); textSize = 9.5f }
-        canvas.drawText(firmName.uppercase(), MARGIN, 40f, namePaint)
+        val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(219, 234, 254); textSize = 9f }
+        canvas.drawText(firmName.uppercase(Locale.US).take(54), MARGIN, 38f, namePaint)
         val addr = profile?.address?.ifBlank { "Registered Office — Industrial Manpower Services" } ?: "Industrial Manpower Services"
-        canvas.drawText(addr.take(88), MARGIN, 58f, metaPaint)
+        canvas.drawText(addr.take(92), MARGIN, 56f, metaPaint)
         val regLine = buildList {
             if (!profile?.gstNumber.isNullOrBlank()) add("GST: ${profile!!.gstNumber}")
             if (!profile?.panNumber.isNullOrBlank()) add("PAN: ${profile!!.panNumber}")
             if (!profile?.phone.isNullOrBlank()) add("Ph: ${profile!!.phone}")
+            if (!profile?.email.isNullOrBlank()) add(profile!!.email)
         }.joinToString("  •  ")
-        if (regLine.isNotBlank()) canvas.drawText(regLine, MARGIN, 75f, metaPaint)
+        if (regLine.isNotBlank()) canvas.drawText(regLine.take(98), MARGIN, 73f, metaPaint)
 
         val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = NAVY; textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
-        val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SLATE; textSize = 9.5f }
-        canvas.drawText(titleBadge.uppercase(), MARGIN, 128f, badgePaint)
-        canvas.drawText("Date: ${PayrollFormatters.formatReadableDate(PayrollFormatters.todayIso())}", PAGE_W - MARGIN - 130f, 128f, datePaint)
+        val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE; textSize = 8.8f; textAlign = Paint.Align.RIGHT
+        }
+        canvas.drawText(titleBadge.uppercase(Locale.US), MARGIN, 122f, badgePaint)
+        val rightX = PAGE_W - MARGIN
+        if (refNumber.isNotBlank()) {
+            canvas.drawText("Ref: $refNumber", rightX, 114f, datePaint)
+            canvas.drawText("Date: ${PayrollFormatters.formatReadableDate(PayrollFormatters.todayIso())}", rightX, 127f, datePaint)
+        } else {
+            canvas.drawText("Date: ${PayrollFormatters.formatReadableDate(PayrollFormatters.todayIso())}", rightX, 122f, datePaint)
+        }
 
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BORDER; strokeWidth = 1f }
-        canvas.drawLine(MARGIN, 138f, PAGE_W - MARGIN, 138f, linePaint)
-        return 162f
+        canvas.drawLine(MARGIN, 136f, PAGE_W - MARGIN, 136f, linePaint)
+        return 154f
     }
 
-    private fun drawFooter(canvas: Canvas, profile: BusinessProfile?) {
+    private fun drawFooter(
+        canvas: Canvas,
+        profile: BusinessProfile?,
+        showAcceptanceBlock: Boolean = false,
+        employeeName: String = ""
+    ) {
+        val sigTop = PAGE_H - 118f
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = BORDER; strokeWidth = 0.8f }
-        canvas.drawLine(MARGIN, PAGE_H - 120f, PAGE_W - MARGIN, PAGE_H - 120f, linePaint)
+        canvas.drawLine(MARGIN, sigTop, PAGE_W - MARGIN, sigTop, linePaint)
+
         val bold = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = NAVY; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            color = NAVY; textSize = 9.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
         val muted = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SLATE; textSize = 8.5f }
         val firmName = profile?.companyName?.ifBlank { "Authorised Signatory" } ?: "Authorised Signatory"
-        canvas.drawText("For $firmName", MARGIN, PAGE_H - 96f, bold)
-        canvas.drawText("Authorised Signatory / Manager", MARGIN, PAGE_H - 52f, muted)
-        canvas.drawText("Generated via CrewBook • Computer-generated official document", MARGIN, PAGE_H - 26f, muted)
+
+        canvas.drawText("For ${firmName.take(40)}", MARGIN, sigTop + 20f, bold)
+        canvas.drawText("___________________________", MARGIN, sigTop + 56f, muted)
+        canvas.drawText("Authorised Signatory / Manager", MARGIN, sigTop + 70f, muted)
+
+        if (showAcceptanceBlock) {
+            val rightStart = PAGE_W - MARGIN - 190f
+            canvas.drawText("Accepted & Agreed By", rightStart, sigTop + 20f, bold)
+            canvas.drawText("___________________________", rightStart, sigTop + 56f, muted)
+            canvas.drawText(employeeName.ifBlank { "Employee Signature & Date" }.take(34), rightStart, sigTop + 70f, muted)
+        }
+
+        canvas.drawText(
+            "Generated via CrewBook • Official computer-generated HR record",
+            MARGIN,
+            PAGE_H - 22f,
+            muted
+        )
+    }
+
+    private fun drawSummaryBox(
+        canvas: Canvas,
+        startY: Float,
+        rows: List<Pair<String, String>>
+    ): Float {
+        val rowH = 19f
+        val boxH = rows.size * rowH + 8f
+        val boxTop = startY
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SURFACE }
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE; color = BORDER; strokeWidth = 0.8f
+        }
+        val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = SLATE; textSize = 9f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val valPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 9.5f }
+        canvas.drawRoundRect(RectF(MARGIN, boxTop, PAGE_W - MARGIN, boxTop + boxH), 6f, 6f, fill)
+        canvas.drawRoundRect(RectF(MARGIN, boxTop, PAGE_W - MARGIN, boxTop + boxH), 6f, 6f, stroke)
+
+        var y = boxTop + 16f
+        val valX = MARGIN + 150f
+        rows.forEachIndexed { idx, (label, value) ->
+            canvas.drawText(label, MARGIN + 12f, y, keyPaint)
+            canvas.drawText(value.take(66), valX, y, valPaint)
+            if (idx < rows.lastIndex) {
+                canvas.drawLine(MARGIN + 10f, y + 6f, PAGE_W - MARGIN - 10f, y + 6f, stroke)
+            }
+            y += rowH
+        }
+        return boxTop + boxH + 14f
     }
 
     suspend fun generateLetterPdf(
@@ -94,107 +231,190 @@ object HrLettersPdfGenerator {
         siteName: String,
         clientCompanyName: String,
         validUntilIso: String,
-        dailyRateNote: String
+        dailyRateNote: String,
+        customRemarks: String = ""
     ): Result<File> = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         try {
             val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create()
             val page = doc.startPage(pageInfo)
             val c = page.canvas
-            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 11f }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 9.8f }
+            val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 9.2f }
             val boldPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = NAVY; textSize = 11f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                color = NAVY; textSize = 10.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val sectionPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = NAVY; textSize = 9.6f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
             val maxW = PAGE_W - MARGIN * 2
+            val maxContentY = PAGE_H - 130f
 
-            var y = drawLetterhead(c, profile, type.label)
             val primaryEmp = employees.firstOrNull()
+            val refNumber = buildRefNumber(type, profile, primaryEmp)
+            var y = drawLetterhead(c, profile, type.label, refNumber)
 
             when (type) {
                 HrLetterType.OFFER_LETTER -> {
-                    val empName = primaryEmp?.fullName ?: "Employee Name"
-                    val code = primaryEmp?.empCode ?: "—"
+                    val empName = primaryEmp?.fullName?.ifBlank { "Employee Name" } ?: "Employee Name"
+                    val code = primaryEmp?.empCode?.ifBlank { "—" } ?: "—"
                     val role = primaryEmp?.designation?.ifBlank { "Site Technician / Worker" } ?: "Worker"
-                    val doj = PayrollFormatters.formatReadableDate(primaryEmp?.dateOfJoining?.ifBlank { PayrollFormatters.todayIso() } ?: "")
-                    val rate = dailyRateNote.ifBlank {
-                        if ((primaryEmp?.actualDailyRate ?: 0.0) > 0.0) "${PayrollFormatters.formatInr(primaryEmp!!.actualDailyRate)} per day"
-                        else "As per agreed contract rate card"
+                    val effSite = siteName.ifBlank { primaryEmp?.siteLocation.orEmpty() }.ifBlank { "Contract Site" }
+                    val firmName = profile?.companyName?.ifBlank { "our organization" } ?: "our organization"
+                    val dojIso = primaryEmp?.dateOfJoining?.ifBlank { PayrollFormatters.todayIso() }.orEmpty()
+                    val doj = PayrollFormatters.formatReadableDate(dojIso)
+                    val rateText = dailyRateNote.ifBlank {
+                        when {
+                            (primaryEmp?.actualDailyRate ?: 0.0) > 0.0 ->
+                                "${PayrollFormatters.formatInr(primaryEmp!!.actualDailyRate)} per day"
+                            (primaryEmp?.complianceDailyRate ?: 0.0) > 0.0 ->
+                                "${PayrollFormatters.formatInr(primaryEmp!!.complianceDailyRate)} per day (Compliance)"
+                            else -> "As per agreed contract rate card"
+                        }
                     }
+                    val statutoryParts = buildList {
+                        if (primaryEmp?.pfApplicable != false) add("EPF")
+                        if (primaryEmp?.esicApplicable != false) add("ESIC")
+                        if (primaryEmp?.ptrcApplicable != false) add("PT (PTRC)")
+                        if (primaryEmp?.mlwfApplicable != false) add("MLWF")
+                    }.ifEmpty { listOf("As applicable by law") }.joinToString(", ")
 
-                    c.drawText("To,", MARGIN, y, bodyPaint); y += 18f
-                    c.drawText("$empName  (Emp Code: $code)", MARGIN, y, boldPaint); y += 18f
+                    c.drawText("To,", MARGIN, y, bodyPaint); y += 14f
+                    c.drawText("$empName  (Emp Code: $code)", MARGIN, y, boldPaint); y += 14f
                     if (!primaryEmp?.mobileNumber.isNullOrBlank()) {
-                        c.drawText("Mobile: ${primaryEmp!!.mobileNumber}", MARGIN, y, bodyPaint); y += 18f
+                        c.drawText("Mobile: ${primaryEmp!!.mobileNumber}", MARGIN, y, smallPaint); y += 13f
                     }
-                    y += 14f
-                    c.drawText("Subject: Offer & Appointment Letter — $role", MARGIN, y, boldPaint); y += 26f
+                    if (!primaryEmp?.address.isNullOrBlank()) {
+                        y = ClraRegisterExporter.drawWrappedText(c, "Address: ${primaryEmp!!.address}", MARGIN, y, maxW, 13f, smallPaint)
+                    }
+                    y += 10f
+                    c.drawText("Subject: Offer & Appointment Letter — $role", MARGIN, y, boldPaint); y += 18f
 
-                    val p1 = "Dear $empName,\n\nWe are pleased to appoint you as $role with ${profile?.companyName?.ifBlank { "our organization" }} on a contractual basis deployed at the $siteName site${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $doj."
-                    y = ClraRegisterExporter.drawWrappedText(c, p1, MARGIN, y, maxW, 17f, bodyPaint) + 18f
+                    val intro = "Dear $empName,\nWe are pleased to offer you appointment as $role with $firmName on a contractual deployment basis at $effSite${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $doj."
+                    y = ClraRegisterExporter.drawWrappedText(c, intro, MARGIN, y, maxW, 14.5f, bodyPaint) + 12f
 
-                    val p2 = "Compensation & Statutory Terms:\n• Wage Rate: $rate\n• Working Hours: 8 hours/day standard shift; overtime payable as per approved site sheet.\n• Statutory Benefits: EPF, ESIC, PT & MLWF applicable as per statutory eligibility rules.\n• Safety Compliance: Mandatory use of issued PPE (helmet, safety shoes, jacket) at site at all times."
-                    y = ClraRegisterExporter.drawWrappedText(c, p2, MARGIN, y, maxW, 17f, bodyPaint) + 18f
+                    y = drawSummaryBox(
+                        c, y,
+                        listOf(
+                            "Designation / Trade" to role,
+                            "Place of Deployment" to (if (clientCompanyName.isNotBlank()) "$effSite ($clientCompanyName)" else effSite),
+                            "Date of Joining" to doj,
+                            "Daily Wage Rate" to rateText,
+                            "Working Hours / OT" to "8 hrs/day standard shift; OT paid as per approved site sheet",
+                            "Statutory Coverage" to statutoryParts
+                        )
+                    )
 
-                    val p3 = "You are required to carry original Aadhaar, PAN, and Bank Passbook details for verification and follow all client plant safety guidelines. This deployment is co-terminus with our site work order."
-                    y = ClraRegisterExporter.drawWrappedText(c, p3, MARGIN, y, maxW, 17f, bodyPaint) + 28f
-
-                    c.drawText("Candidate Acceptance Signature: ______________________", MARGIN, y, bodyPaint)
+                    c.drawText("STANDARD TERMS & CONDITIONS OF APPOINTMENT", MARGIN, y, sectionPaint); y += 14f
+                    val terms = buildList {
+                        add("1. Deployment & Duration: Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.")
+                        add("2. Attendance & Payment: Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.")
+                        add("3. Document Verification: This appointment is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.")
+                        add("4. Safety, PPE & Conduct: You must wear all issued PPE (helmet, safety shoes, reflective jacket, etc.) at all times, follow plant HSE rules, and maintain discipline and punctual attendance.")
+                        add("5. Notice & Exit Formalities: Either party may end this engagement with 7 days' notice (or immediate termination for serious misconduct/safety breach). Issued PPE, ID badges, and gate passes must be returned upon exit for Full & Final settlement.")
+                        if (customRemarks.isNotBlank()) add("6. Additional Terms: $customRemarks")
+                    }
+                    for (clause in terms) {
+                        if (y > maxContentY) break
+                        y = ClraRegisterExporter.drawWrappedText(c, clause, MARGIN, y, maxW, 13.5f, smallPaint) + 6f
+                    }
+                    if (y + 18f <= maxContentY) {
+                        y += 6f
+                        ClraRegisterExporter.drawWrappedText(
+                            c,
+                            "Please sign the duplicate copy of this letter as token of your acceptance of the above terms.",
+                            MARGIN, y, maxW, 13.5f, bodyPaint
+                        )
+                    }
+                    drawFooter(c, profile, showAcceptanceBlock = true, employeeName = empName)
                 }
 
                 HrLetterType.EXPERIENCE_CERT -> {
-                    val empName = primaryEmp?.fullName ?: "Employee Name"
+                    val empName = primaryEmp?.fullName?.ifBlank { "Employee Name" } ?: "Employee Name"
+                    val code = primaryEmp?.empCode?.ifBlank { "—" } ?: "—"
                     val role = primaryEmp?.designation?.ifBlank { "Site Worker" } ?: "Site Worker"
+                    val effSite = siteName.ifBlank { primaryEmp?.siteLocation.orEmpty() }.ifBlank { "Contract Site" }
+                    val firmName = profile?.companyName?.ifBlank { "our organization" } ?: "our organization"
                     val doj = PayrollFormatters.formatReadableDate(primaryEmp?.dateOfJoining.orEmpty())
-                    val doe = PayrollFormatters.formatReadableDate(primaryEmp?.dateOfExit?.ifBlank { PayrollFormatters.todayIso() } ?: "")
+                    val doe = PayrollFormatters.formatReadableDate(
+                        primaryEmp?.dateOfExit?.ifBlank { PayrollFormatters.todayIso() }.orEmpty()
+                    )
 
-                    c.drawText("TO WHOMSOEVER IT MAY CONCERN", MARGIN + 140f, y, boldPaint); y += 34f
-                    val p1 = "This is to certify that Mr./Ms. $empName (Employee Code: ${primaryEmp?.empCode ?: "—"}) was employed with ${profile?.companyName?.ifBlank { "our firm" }} as $role and was deployed at our $siteName client site from $doj to $doe."
-                    y = ClraRegisterExporter.drawWrappedText(c, p1, MARGIN, y, maxW, 18f, bodyPaint) + 20f
+                    val headingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = NAVY; textSize = 12f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        textAlign = Paint.Align.CENTER
+                    }
+                    c.drawText("TO WHOMSOEVER IT MAY CONCERN", PAGE_W / 2f, y + 10f, headingPaint)
+                    y += 32f
 
-                    val p2 = "During his/her tenure with us, we found him/her to be punctual, hardworking, and sincere in discharging assigned duties. He/She has been relieved from his/her duties upon completion of service formalities, and all dues stand settled as per company records."
-                    y = ClraRegisterExporter.drawWrappedText(c, p2, MARGIN, y, maxW, 18f, bodyPaint) + 20f
+                    val p1 = "This is to certify that Mr./Ms. $empName (Employee Code: $code) was employed with $firmName as $role and was deployed at our $effSite client site${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""} from $doj to $doe."
+                    y = ClraRegisterExporter.drawWrappedText(c, p1, MARGIN, y, maxW, 16f, bodyPaint) + 16f
 
-                    val p3 = "We wish $empName every success in all future endeavors."
-                    y = ClraRegisterExporter.drawWrappedText(c, p3, MARGIN, y, maxW, 18f, bodyPaint)
+                    val summaryRows = buildList {
+                        add("Employee Name" to empName)
+                        add("Employee Code" to code)
+                        add("Designation / Trade" to role)
+                        add("Site / Client" to (if (clientCompanyName.isNotBlank()) "$effSite ($clientCompanyName)" else effSite))
+                        add("Date of Joining" to doj)
+                        add("Date of Relieving" to doe)
+                        if (!primaryEmp?.mobileNumber.isNullOrBlank()) add("Contact Mobile" to primaryEmp!!.mobileNumber)
+                        if (!primaryEmp?.exitReason.isNullOrBlank()) add("Reason for Exit" to primaryEmp!!.exitReason)
+                    }
+                    y = drawSummaryBox(c, y, summaryRows) + 8f
+
+                    val conductText = customRemarks.ifBlank {
+                        "During his/her tenure with us, we found him/her to be punctual, hardworking, and sincere in discharging assigned duties. He/She has been relieved from his/her responsibilities upon completion of all site and exit formalities, and dues stand settled as per company records."
+                    }
+                    y = ClraRegisterExporter.drawWrappedText(c, conductText, MARGIN, y, maxW, 16f, bodyPaint) + 16f
+                    ClraRegisterExporter.drawWrappedText(
+                        c,
+                        "We thank $empName for his/her contributions and wish him/her every success in all future endeavors.",
+                        MARGIN, y, maxW, 16f, bodyPaint
+                    )
+                    drawFooter(c, profile)
                 }
 
                 HrLetterType.GATE_PASS_REQUEST -> {
-                    c.drawText("To, The Safety / HR & Security Department", MARGIN, y, boldPaint); y += 18f
-                    c.drawText("${clientCompanyName.ifBlank { siteName }} — Plant Gate Office", MARGIN, y, bodyPaint); y += 26f
-                    c.drawText("Subject: Request for Plant Gate Pass Entry Authorization (${employees.size} Worker${if (employees.size == 1) "" else "s"})", MARGIN, y, boldPaint); y += 22f
+                    c.drawText("To, The Safety / HR & Security Department", MARGIN, y, boldPaint); y += 16f
+                    c.drawText("${clientCompanyName.ifBlank { siteName }} — Plant Gate Office", MARGIN, y, bodyPaint); y += 22f
+                    c.drawText(
+                        "Subject: Request for Plant Gate Pass Entry Authorization (${employees.size} Worker${if (employees.size == 1) "" else "s"})",
+                        MARGIN, y, boldPaint
+                    ); y += 20f
                     val intro = "Dear Sir/Madam, kindly issue/renew plant entry gate passes for the below deployed personnel of ${profile?.companyName?.ifBlank { "our firm" }} at $siteName site${if (validUntilIso.isNotBlank()) " valid up to ${PayrollFormatters.formatReadableDate(validUntilIso)}" else ""}."
-                    y = ClraRegisterExporter.drawWrappedText(c, intro, MARGIN, y, maxW, 16f, bodyPaint) + 18f
+                    y = ClraRegisterExporter.drawWrappedText(c, intro, MARGIN, y, maxW, 15f, bodyPaint) + 16f
 
                     val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = SURFACE }
                     val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; color = BORDER; strokeWidth = 0.8f }
                     val hdr = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = NAVY; textSize = 9f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                        color = NAVY; textSize = 8.8f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     }
-                    val cell = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 8.5f }
+                    val cell = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = INK; textSize = 8.4f }
                     c.drawRect(MARGIN, y, PAGE_W - MARGIN, y + 22f, fill)
                     c.drawRect(MARGIN, y, PAGE_W - MARGIN, y + 22f, stroke)
                     c.drawText("Sr", MARGIN + 6f, y + 14f, hdr)
-                    c.drawText("Emp Code", MARGIN + 34f, y + 14f, hdr)
-                    c.drawText("Worker Name", MARGIN + 104f, y + 14f, hdr)
-                    c.drawText("Trade", MARGIN + 264f, y + 14f, hdr)
-                    c.drawText("Aadhaar (Last 4)", MARGIN + 364f, y + 14f, hdr)
+                    c.drawText("Emp Code", MARGIN + 32f, y + 14f, hdr)
+                    c.drawText("Worker Name", MARGIN + 100f, y + 14f, hdr)
+                    c.drawText("Trade", MARGIN + 260f, y + 14f, hdr)
+                    c.drawText("Aadhaar (Last 4)", MARGIN + 362f, y + 14f, hdr)
                     c.drawText("ESIC IP", MARGIN + 448f, y + 14f, hdr)
                     y += 22f
 
-                    employees.take(22).forEachIndexed { idx, emp ->
+                    employees.take(24).forEachIndexed { idx, emp ->
+                        if (y + 20f > maxContentY) return@forEachIndexed
                         c.drawRect(MARGIN, y, PAGE_W - MARGIN, y + 20f, stroke)
                         c.drawText("${idx + 1}", MARGIN + 6f, y + 13f, cell)
-                        c.drawText(emp.empCode.take(10), MARGIN + 34f, y + 13f, cell)
-                        c.drawText(emp.fullName.take(26), MARGIN + 104f, y + 13f, cell)
-                        c.drawText(emp.designation.take(16), MARGIN + 264f, y + 13f, cell)
-                        c.drawText(PayrollFormatters.maskAadhaar(emp.aadhaarNumber).takeLast(9), MARGIN + 364f, y + 13f, cell)
+                        c.drawText(emp.empCode.take(10), MARGIN + 32f, y + 13f, cell)
+                        c.drawText(emp.fullName.take(26), MARGIN + 100f, y + 13f, cell)
+                        c.drawText(emp.designation.take(16), MARGIN + 260f, y + 13f, cell)
+                        c.drawText(PayrollFormatters.maskAadhaar(emp.aadhaarNumber).takeLast(9), MARGIN + 362f, y + 13f, cell)
                         c.drawText(emp.esiNumber.take(12), MARGIN + 448f, y + 13f, cell)
                         y += 20f
                     }
+                    drawFooter(c, profile)
                 }
             }
 
-            drawFooter(c, profile)
             doc.finishPage(page)
 
             val label = if (employees.size == 1) safeToken(employees.first().fullName) else "${safeToken(siteName)}_Batch${employees.size}"

@@ -45,26 +45,53 @@ object SalarySheetPdfGenerator {
         val align: Paint.Align = Paint.Align.LEFT
     )
 
-    private val columns = listOf(
-        ColumnSpec("Sr", 22f, Paint.Align.CENTER),
-        ColumnSpec("Code", 46f, Paint.Align.LEFT),
-        ColumnSpec("Employee Name", 110f, Paint.Align.LEFT),
-        ColumnSpec("UAN / ESI", 68f, Paint.Align.LEFT),
-        ColumnSpec("Site", 54f, Paint.Align.LEFT),
-        ColumnSpec("Rate", 38f, Paint.Align.RIGHT),
-        ColumnSpec("P.Days", 34f, Paint.Align.RIGHT),
-        ColumnSpec("OT", 36f, Paint.Align.RIGHT),
-        ColumnSpec("Earned", 48f, Paint.Align.RIGHT),
+    private val actualColumns = listOf(
+        ColumnSpec("Sr", 20f, Paint.Align.CENTER),
+        ColumnSpec("Code", 42f, Paint.Align.LEFT),
+        ColumnSpec("Employee Name", 106f, Paint.Align.LEFT),
+        ColumnSpec("Site", 48f, Paint.Align.LEFT),
+        ColumnSpec("Days", 34f, Paint.Align.RIGHT),
+        ColumnSpec("Rate/d", 36f, Paint.Align.RIGHT),
+        ColumnSpec("Wage", 48f, Paint.Align.RIGHT),
+        ColumnSpec("OT", 34f, Paint.Align.RIGHT),
+        ColumnSpec("OT Rt", 34f, Paint.Align.RIGHT),
         ColumnSpec("OT Pay", 42f, Paint.Align.RIGHT),
         ColumnSpec("Gross", 48f, Paint.Align.RIGHT),
-        ColumnSpec("PF", 38f, Paint.Align.RIGHT),
-        ColumnSpec("ESIC", 36f, Paint.Align.RIGHT),
-        ColumnSpec("PTRC", 34f, Paint.Align.RIGHT),
-        ColumnSpec("Adv/Oth", 42f, Paint.Align.RIGHT),
-        ColumnSpec("Net Pay", 52f, Paint.Align.RIGHT),
+        ColumnSpec("PF", 34f, Paint.Align.RIGHT),
+        ColumnSpec("ESIC", 32f, Paint.Align.RIGHT),
+        ColumnSpec("PT", 30f, Paint.Align.RIGHT),
+        ColumnSpec("MLWF", 30f, Paint.Align.RIGHT),
+        ColumnSpec("Adv/Oth", 40f, Paint.Align.RIGHT),
+        ColumnSpec("Tot Ded", 40f, Paint.Align.RIGHT),
+        ColumnSpec("Net Pay", 50f, Paint.Align.RIGHT),
         ColumnSpec("Sign", 46f, Paint.Align.CENTER)
     )
-    // Sum = 794pt, fits inside 842 - 48 = 794pt exact!
+    // Sum = 794pt exact
+
+    private val complianceColumns = listOf(
+        ColumnSpec("Sr", 18f, Paint.Align.CENTER),
+        ColumnSpec("Code", 38f, Paint.Align.LEFT),
+        ColumnSpec("Employee Name", 90f, Paint.Align.LEFT),
+        ColumnSpec("Days", 28f, Paint.Align.RIGHT),
+        ColumnSpec("BASIC", 40f, Paint.Align.RIGHT),
+        ColumnSpec("DA", 36f, Paint.Align.RIGHT),
+        ColumnSpec("HRA", 36f, Paint.Align.RIGHT),
+        ColumnSpec("Tea/Cnt", 36f, Paint.Align.RIGHT),
+        ColumnSpec("Conv", 36f, Paint.Align.RIGHT),
+        ColumnSpec("Wash", 34f, Paint.Align.RIGHT),
+        ColumnSpec("LWW", 36f, Paint.Align.RIGHT),
+        ColumnSpec("OT", 36f, Paint.Align.RIGHT),
+        ColumnSpec("Gross", 44f, Paint.Align.RIGHT),
+        ColumnSpec("PF", 34f, Paint.Align.RIGHT),
+        ColumnSpec("ESIC", 32f, Paint.Align.RIGHT),
+        ColumnSpec("PT", 28f, Paint.Align.RIGHT),
+        ColumnSpec("MLWF", 28f, Paint.Align.RIGHT),
+        ColumnSpec("Adv/Oth", 38f, Paint.Align.RIGHT),
+        ColumnSpec("Tot Ded", 40f, Paint.Align.RIGHT),
+        ColumnSpec("Net Pay", 46f, Paint.Align.RIGHT),
+        ColumnSpec("Sign", 40f, Paint.Align.CENTER)
+    )
+    // Sum = 794pt exact
 
     suspend fun generatePdf(
         context: Context,
@@ -145,6 +172,9 @@ object SalarySheetPdfGenerator {
         serviceChargePercent: Double,
         clientBillAmount: Double
     ) {
+        val isCompliance = sheetType == SalarySheetType.COMPLIANCE
+        val activeColumns = if (isCompliance) complianceColumns else actualColumns
+
         canvas.drawColor(Color.WHITE)
         val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -163,7 +193,7 @@ object SalarySheetPdfGenerator {
         }
         val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = INK
-            textSize = 7f
+            textSize = if (isCompliance) 6.4f else 6.8f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
         val boldCellPaint = Paint(cellPaint).apply {
@@ -171,10 +201,10 @@ object SalarySheetPdfGenerator {
         }
         val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = 7.2f
+            textSize = if (isCompliance) 6.4f else 6.8f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        val accentColor = if (sheetType == SalarySheetType.COMPLIANCE) EMERALD else AMBER
+        val accentColor = if (isCompliance) EMERALD else AMBER
 
         // Top Header Banner
         var y = 18f
@@ -221,11 +251,11 @@ object SalarySheetPdfGenerator {
         canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + headerH, fillPaint)
 
         var x = MARGIN
-        columns.forEach { col ->
+        activeColumns.forEach { col ->
             headerPaint.textAlign = col.align
             val tx = when (col.align) {
-                Paint.Align.LEFT -> x + 3f
-                Paint.Align.RIGHT -> x + col.width - 3f
+                Paint.Align.LEFT -> x + 2.5f
+                Paint.Align.RIGHT -> x + col.width - 2.5f
                 Paint.Align.CENTER -> x + col.width / 2f
             }
             canvas.drawText(col.title, tx, y + 14f, headerPaint)
@@ -239,38 +269,67 @@ object SalarySheetPdfGenerator {
                 fillPaint.color = SURFACE
                 canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + rowH, fillPaint)
             }
-            val uanOrEsi = r.employee.uanNumber.ifBlank { r.employee.esiNumber }.ifBlank { "—" }
             val otStr = buildList {
                 if (r.otDays > 0) add("${fmtNum(r.otDays)}d")
                 if (r.otHours > 0) add("${fmtNum(r.otHours)}h")
             }.joinToString(" ").ifEmpty { "0" }
-            val values = listOf(
-                sr.toString(),
-                r.employee.empCode.ifBlank { "—" }.take(9),
-                r.employee.fullName.take(22),
-                uanOrEsi.take(13),
-                r.employee.siteLocation.ifBlank { "—" }.take(11),
-                fmtAmt(r.dailyRate),
-                fmtNum(r.presentDays),
-                otStr.take(8),
-                fmtAmt(r.earnedWages),
-                fmtAmt(r.otPay),
-                fmtAmt(r.grossPay),
-                fmtAmt(r.pfDeduction),
-                fmtAmt(r.esicDeduction),
-                fmtAmt(r.ptrcDeduction),
-                fmtAmt(r.advanceDeduction + r.otherDeduction),
-                fmtAmt(r.netPay),
-                ""
-            )
+            val values = if (isCompliance) {
+                val b = r.complianceBreakupEarned
+                listOf(
+                    sr.toString(),
+                    r.employee.empCode.ifBlank { "—" }.take(8),
+                    r.employee.fullName.take(19),
+                    fmtNum(r.presentDays),
+                    fmtAmt(b.basic),
+                    fmtAmt(b.da),
+                    fmtAmt(b.hra),
+                    fmtAmt(b.teaCanteen),
+                    fmtAmt(b.conveyance),
+                    fmtAmt(b.washing),
+                    fmtAmt(b.leaveWithWages),
+                    fmtAmt(r.otPay),
+                    fmtAmt(r.grossPay),
+                    fmtAmt(r.pfDeduction),
+                    fmtAmt(r.esicDeduction),
+                    fmtAmt(r.ptrcDeduction),
+                    fmtAmt(r.mlwfDeduction),
+                    fmtAmt(r.advanceDeduction + r.otherDeduction),
+                    fmtAmt(r.totalDeductions),
+                    fmtAmt(r.netPay),
+                    ""
+                )
+            } else {
+                listOf(
+                    sr.toString(),
+                    r.employee.empCode.ifBlank { "—" }.take(9),
+                    r.employee.fullName.take(22),
+                    r.employee.siteLocation.ifBlank { "—" }.take(10),
+                    fmtNum(r.presentDays),
+                    fmtAmt(r.dailyRate),
+                    fmtAmt(r.earnedWages),
+                    otStr.take(8),
+                    fmtAmt(r.effectiveOtHourlyRate),
+                    fmtAmt(r.otPay),
+                    fmtAmt(r.grossPay),
+                    fmtAmt(r.pfDeduction),
+                    fmtAmt(r.esicDeduction),
+                    fmtAmt(r.ptrcDeduction),
+                    fmtAmt(r.mlwfDeduction),
+                    fmtAmt(r.advanceDeduction + r.otherDeduction),
+                    fmtAmt(r.totalDeductions),
+                    fmtAmt(r.netPay),
+                    ""
+                )
+            }
 
+            val netColIdx = if (isCompliance) 19 else 17
             x = MARGIN
-            columns.forEachIndexed { cIdx, col ->
-                val p = if (cIdx == 2 || cIdx == 15) boldCellPaint else cellPaint
+            activeColumns.forEachIndexed { cIdx, col ->
+                val p = if (cIdx == 2 || cIdx == netColIdx) boldCellPaint else cellPaint
                 p.textAlign = col.align
                 val tx = when (col.align) {
-                    Paint.Align.LEFT -> x + 3f
-                    Paint.Align.RIGHT -> x + col.width - 3f
+                    Paint.Align.LEFT -> x + 2.5f
+                    Paint.Align.RIGHT -> x + col.width - 2.5f
                     Paint.Align.CENTER -> x + col.width / 2f
                 }
                 canvas.drawText(values[cIdx], tx, y + 14f, p)
@@ -287,31 +346,52 @@ object SalarySheetPdfGenerator {
             val totH = 24f
             fillPaint.color = LIGHT_BLUE
             canvas.drawRect(MARGIN, y, PAGE_WIDTH - MARGIN, y + totH, fillPaint)
-            val totValues = listOf(
-                "",
-                "",
-                "TOTAL (${totals.employeeCount})",
-                "",
-                "",
-                "",
-                fmtNum(totals.totalPresentDays),
-                fmtNum(totals.totalOtHours) + "h",
-                fmtAmt(totals.totalEarnedWages),
-                fmtAmt(totals.totalOtPay),
-                fmtAmt(totals.totalGross),
-                fmtAmt(totals.totalPf),
-                fmtAmt(totals.totalEsic),
-                fmtAmt(totals.totalPtrc),
-                fmtAmt(totals.totalAdvance + totals.totalOtherDed),
-                fmtAmt(totals.totalNetPay),
-                ""
-            )
+            val totValues = if (isCompliance) {
+                listOf(
+                    "", "", "TOTAL (${totals.employeeCount})",
+                    fmtNum(totals.totalPresentDays),
+                    fmtAmt(totals.totalCompBasic),
+                    fmtAmt(totals.totalCompDa),
+                    fmtAmt(totals.totalCompHra),
+                    fmtAmt(totals.totalCompTeaCanteen),
+                    fmtAmt(totals.totalCompConveyance),
+                    fmtAmt(totals.totalCompWashing),
+                    fmtAmt(totals.totalCompLeaveWithWages),
+                    fmtAmt(totals.totalOtPay),
+                    fmtAmt(totals.totalGross),
+                    fmtAmt(totals.totalPf),
+                    fmtAmt(totals.totalEsic),
+                    fmtAmt(totals.totalPtrc),
+                    fmtAmt(totals.totalMlwf),
+                    fmtAmt(totals.totalAdvance + totals.totalOtherDed),
+                    fmtAmt(totals.totalDeductions),
+                    fmtAmt(totals.totalNetPay),
+                    ""
+                )
+            } else {
+                listOf(
+                    "", "", "TOTAL (${totals.employeeCount})", "",
+                    fmtNum(totals.totalPresentDays), "",
+                    fmtAmt(totals.totalEarnedWages),
+                    fmtNum(totals.totalOtHours) + "h", "",
+                    fmtAmt(totals.totalOtPay),
+                    fmtAmt(totals.totalGross),
+                    fmtAmt(totals.totalPf),
+                    fmtAmt(totals.totalEsic),
+                    fmtAmt(totals.totalPtrc),
+                    fmtAmt(totals.totalMlwf),
+                    fmtAmt(totals.totalAdvance + totals.totalOtherDed),
+                    fmtAmt(totals.totalDeductions),
+                    fmtAmt(totals.totalNetPay),
+                    ""
+                )
+            }
             x = MARGIN
-            columns.forEachIndexed { cIdx, col ->
+            activeColumns.forEachIndexed { cIdx, col ->
                 boldCellPaint.textAlign = col.align
                 val tx = when (col.align) {
-                    Paint.Align.LEFT -> x + 3f
-                    Paint.Align.RIGHT -> x + col.width - 3f
+                    Paint.Align.LEFT -> x + 2.5f
+                    Paint.Align.RIGHT -> x + col.width - 2.5f
                     Paint.Align.CENTER -> x + col.width / 2f
                 }
                 canvas.drawText(totValues[cIdx], tx, y + 15f, boldCellPaint)

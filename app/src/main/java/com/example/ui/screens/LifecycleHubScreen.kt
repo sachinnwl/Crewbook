@@ -14,11 +14,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,6 +39,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
@@ -87,9 +88,13 @@ import com.example.ui.components.SiteDropdownField
 import com.example.data.model.SettlementStatus
 import com.example.data.model.WorkerTransfer
 import com.example.ui.components.CompactEmptyState
+import com.example.ui.components.CompactFilterDropdown
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.FirmBadge
+import com.example.ui.components.HrLetterCompletionDialog
 import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.HrLetterType
 import com.example.util.HrLettersPdfGenerator
 import com.example.util.LifecycleAndStatutoryEngine
 import com.example.util.SalarySlipPdfGenerator
@@ -111,7 +116,9 @@ fun LifecycleHubScreen(
     onDeleteSettlement: (String) -> Unit,
     onOpenEmployee: (String) -> Unit,
     onOpenAddEmployee: () -> Unit,
-    onOpenHrLetters: (String) -> Unit
+    onOpenHrLetters: (String, HrLetterType) -> Unit,
+    onSaveEmployee: (Employee, (String) -> Unit) -> Unit = { _, cb -> cb("") },
+    onAddSiteToFirm: (BusinessProfile, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -122,6 +129,10 @@ fun LifecycleHubScreen(
     var showFnfDialog by remember { mutableStateOf(false) }
     var fnfTarget by remember { mutableStateOf<Employee?>(null) }
     var editingSettlement by remember { mutableStateOf<ExitSettlement?>(null) }
+    var pendingLetterEmp by remember { mutableStateOf<Employee?>(null) }
+    var pendingLetterType by remember { mutableStateOf(HrLetterType.OFFER_LETTER) }
+    var generatingLetterEmpId by remember { mutableStateOf<String?>(null) }
+    var isSavingLetterProfile by remember { mutableStateOf(false) }
 
     val firmMap = remember(firms) { firms.associateBy { it.id } }
     val filteredEmployees = remember(employees, selectedFirmId) {
@@ -163,6 +174,48 @@ fun LifecycleHubScreen(
         filteredSettlements.count { it.statusEnum == SettlementStatus.PENDING }
     }
 
+    fun generateAndShareLetter(
+        emp: Employee,
+        type: HrLetterType,
+        clientCompany: String = "",
+        customNote: String = "",
+        onComplete: () -> Unit = {}
+    ) {
+        val firmProfile = firmMap[emp.firmId]
+        val siteName = emp.siteLocation.ifBlank { "Contract Site" }
+        generatingLetterEmpId = emp.id
+        scope.launch {
+            HrLettersPdfGenerator.generateLetterPdf(
+                context = context,
+                type = type,
+                profile = firmProfile,
+                employees = listOf(emp),
+                siteName = siteName,
+                clientCompanyName = clientCompany,
+                validUntilIso = "",
+                dailyRateNote = "",
+                customRemarks = customNote
+            ).onSuccess { file ->
+                SalarySlipPdfGenerator.sharePdfFile(context, file, "${type.label} — ${emp.fullName}", "")
+            }.onFailure { err ->
+                Toast.makeText(context, err.message ?: "Failed to generate letter PDF", Toast.LENGTH_SHORT).show()
+            }
+            generatingLetterEmpId = null
+            onComplete()
+        }
+    }
+
+    fun launchLetterWithCheck(emp: Employee, type: HrLetterType) {
+        if (generatingLetterEmpId != null || isSavingLetterProfile) return
+        val readiness = HrLettersPdfGenerator.checkReadiness(emp, type, firmMap[emp.firmId])
+        if (readiness.isReady) {
+            generateAndShareLetter(emp, type)
+        } else {
+            pendingLetterEmp = emp
+            pendingLetterType = type
+        }
+    }
+
     Scaffold(
         floatingActionButton = {
             when (selectedTab) {
@@ -192,25 +245,19 @@ fun LifecycleHubScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                item {
-                    FilterChip(
-                        selected = selectedFirmId == DefaultFirms.ALL_FIRMS_ID,
-                        onClick = { selectedFirmId = DefaultFirms.ALL_FIRMS_ID },
-                        label = { Text("All Firms") }
-                    )
-                }
-                items(firms, key = { it.id }) { firm ->
-                    FilterChip(
-                        selected = selectedFirmId == firm.id,
-                        onClick = { selectedFirmId = firm.id },
-                        label = { Text(DefaultFirms.shortLabelFor(firm)) }
-                    )
-                }
+            val firmOptions = remember(firms) {
+                listOf(FilterDropdownOption(DefaultFirms.ALL_FIRMS_ID, "All Firms")) +
+                    firms.map { FilterDropdownOption(it.id, DefaultFirms.shortLabelFor(it), it.companyName) }
             }
+            CompactFilterDropdown(
+                label = "Firm",
+                selectedValue = selectedFirmId,
+                options = firmOptions,
+                onSelect = { selectedFirmId = it },
+                isHighlighted = selectedFirmId != DefaultFirms.ALL_FIRMS_ID,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                testTag = "lifecycle_firm_dropdown"
+            )
 
             Row(
                 modifier = Modifier
@@ -251,10 +298,15 @@ fun LifecycleHubScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(recentJoiners, key = { it.id }) { emp ->
+                                val readiness = remember(emp, firmMap[emp.firmId]) {
+                                    HrLettersPdfGenerator.checkReadiness(emp, HrLetterType.OFFER_LETTER, firmMap[emp.firmId])
+                                }
                                 JoinerCard(
                                     employee = emp,
+                                    missingCount = readiness.missingCount,
+                                    isGenerating = generatingLetterEmpId == emp.id,
                                     onOpen = { onOpenEmployee(emp.id) },
-                                    onOfferLetter = { onOpenHrLetters(emp.id) },
+                                    onOfferLetter = { launchLetterWithCheck(emp, HrLetterType.OFFER_LETTER) },
                                     onTransfer = {
                                         transferTarget = emp
                                         showTransferDialog = true
@@ -333,8 +385,13 @@ fun LifecycleHubScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(exitedWorkers, key = { it.id }) { emp ->
+                                val expReadiness = remember(emp, firmMap[emp.firmId]) {
+                                    HrLettersPdfGenerator.checkReadiness(emp, HrLetterType.EXPERIENCE_CERT, firmMap[emp.firmId])
+                                }
                                 ExitPortalCard(
                                     employee = emp,
+                                    missingExpCount = expReadiness.missingCount,
+                                    isGenerating = generatingLetterEmpId == emp.id,
                                     onCopy = { label, value ->
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         cm.setPrimaryClip(ClipData.newPlainText(label, value))
@@ -351,7 +408,7 @@ fun LifecycleHubScreen(
                                         editingSettlement = filteredSettlements.firstOrNull { it.employeeId == emp.id }
                                         showFnfDialog = true
                                     },
-                                    onExperienceLetter = { onOpenHrLetters(emp.id) }
+                                    onExperienceLetter = { launchLetterWithCheck(emp, HrLetterType.EXPERIENCE_CERT) }
                                 )
                             }
                         }
@@ -433,6 +490,40 @@ fun LifecycleHubScreen(
             }
         )
     }
+
+    pendingLetterEmp?.let { targetEmp ->
+        val targetFirm = firmMap[targetEmp.firmId]
+        val availSites = remember(targetFirm, employees) { DefaultSites.sitesForFirm(targetFirm, employees) }
+        HrLetterCompletionDialog(
+            employee = targetEmp,
+            firm = targetFirm,
+            availableSites = availSites,
+            letterType = pendingLetterType,
+            isBusy = isSavingLetterProfile || generatingLetterEmpId == targetEmp.id,
+            onDismiss = {
+                if (!isSavingLetterProfile && generatingLetterEmpId == null) {
+                    pendingLetterEmp = null
+                }
+            },
+            onAddNewSite = { newSite ->
+                if (targetFirm != null) onAddSiteToFirm(targetFirm, newSite)
+            },
+            onSaveAndGenerate = { updatedEmp, clientCompany, customNote ->
+                isSavingLetterProfile = true
+                onSaveEmployee(updatedEmp) { _ ->
+                    isSavingLetterProfile = false
+                    val lType = pendingLetterType
+                    pendingLetterEmp = null
+                    generateAndShareLetter(
+                        emp = updatedEmp,
+                        type = lType,
+                        clientCompany = clientCompany,
+                        customNote = customNote
+                    )
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -467,10 +558,13 @@ private fun LifecycleStatCard(label: String, value: String, modifier: Modifier =
 @Composable
 private fun JoinerCard(
     employee: Employee,
+    missingCount: Int,
+    isGenerating: Boolean,
     onOpen: () -> Unit,
     onOfferLetter: () -> Unit,
     onTransfer: () -> Unit
 ) {
+    val isReady = missingCount == 0
     Card(
         onClick = onOpen,
         shape = RoundedCornerShape(16.dp),
@@ -486,7 +580,7 @@ private fun JoinerCard(
                 Column(Modifier.weight(1f)) {
                     Text(employee.fullName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "${employee.empCode} • ${employee.designation.ifBlank { "Worker" }} • ${employee.siteLocation.ifBlank { "No Site" }}",
+                        "${employee.empCode.ifBlank { "No Code" }} • ${employee.designation.ifBlank { "No Trade" }} • ${employee.siteLocation.ifBlank { "No Site" }}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -503,18 +597,43 @@ private fun JoinerCard(
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Text(
-                    if (employee.hasCompleteKyc) "KYC Complete" else "${employee.missingKycItems.size} KYC Pending",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (employee.hasCompleteKyc) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isReady) MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f)
+                    else MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+                ) {
+                    Text(
+                        text = if (isReady) "Letter Ready" else "Missing $missingCount field${if (missingCount == 1) "" else "s"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (isReady) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSecondaryContainer,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOfferLetter, modifier = Modifier.weight(1f)) {
-                    Text("Offer Letter", maxLines = 1)
+                Button(
+                    onClick = onOfferLetter,
+                    enabled = !isGenerating,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("joiner_offer_letter_${employee.id}")
+                ) {
+                    if (isGenerating) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    } else {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(if (isGenerating) "Generating…" else "Offer Letter", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                OutlinedButton(onClick = onTransfer, modifier = Modifier.weight(1f)) {
+                OutlinedButton(
+                    onClick = onTransfer,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("joiner_transfer_${employee.id}")
+                ) {
                     Icon(Icons.Rounded.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("Transfer", maxLines = 1)
@@ -527,6 +646,8 @@ private fun JoinerCard(
 @Composable
 private fun ExitPortalCard(
     employee: Employee,
+    missingExpCount: Int,
+    isGenerating: Boolean,
     onCopy: (String, String) -> Unit,
     onToggleEpfo: (Boolean) -> Unit,
     onToggleEsic: (Boolean) -> Unit,
@@ -584,11 +705,30 @@ private fun ExitPortalCard(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenFnf, modifier = Modifier.weight(1f)) {
+                Button(
+                    onClick = onOpenFnf,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("exit_fnf_${employee.id}")
+                ) {
                     Text("F&F Dues", maxLines = 1)
                 }
-                OutlinedButton(onClick = onExperienceLetter, modifier = Modifier.weight(1f)) {
-                    Text("Relieving Cert.", maxLines = 1)
+                OutlinedButton(
+                    onClick = onExperienceLetter,
+                    enabled = !isGenerating,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("exit_exp_cert_${employee.id}")
+                ) {
+                    if (isGenerating) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = when {
+                            isGenerating -> "Generating…"
+                            missingExpCount > 0 -> "Exp. Cert ($missingExpCount)"
+                            else -> "Experience Cert."
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

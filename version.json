@@ -1,14 +1,14 @@
 {
-  "versionCode": 24,
-  "versionName": "3.6",
+  "versionCode": 25,
+  "versionName": "3.7",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.6 (Build 24): Firm & Site-scoped Skill Levels, Desktop Salary Slip Paid-status preservation & Actual/Compliance filters, smarter Excel/CSV imports (auto codes & unknown-skill warnings), restored Statutory Challan & Desktop Bookmark shortcuts, and full Desktop error-handling hardening.",
+  "releaseNotes": "CrewBook v3.7 (Build 25): Clean dropdown filters (Crew defaults to Active), 7-part Compliance rate breakup with mismatch confirmation, strict Actual vs Compliance Salary Sheets/Slips, and instant Offer/Appointment Letter & Experience Certificate generation with missing-field popup across Android and Desktop.",
   "changes": [
-    "Firm & Site-Scoped Skill Levels: Skill Levels are now separate per Firm and support selecting a Firm and optional Site (or All Sites in Firm) when creating, editing, or loading starter presets across both Android and Desktop. Assigning and rate auto-overwrite apply strictly to matching Firm & Site workers.",
-    "Desktop Payroll & Slip Fixes: Regenerating Salary Slips now preserves existing PAID status, payment mode, and payment date; added All / Actual / Compliance filter chips and slip delete confirmation; Home & Site Command now count Actual slips only to avoid double-counting.",
-    "Importer Accuracy & Safety: All-in-One Excel/CSV imports now auto-generate sequential per-firm Employee Codes for blank rows, warn on unrecognized Skill Level names (instead of writing orphan labels), use each firm's hours-per-day for OT hours, and canonicalize site names.",
-    "Shortcuts & Form Parity: Restored Statutory Challans shortcut in Android More -> Billing & Compliance, added Desktop App Bookmark & Launchers card in Desktop Firms & Settings, and added Statutory Applicability flags plus Exit Date/Reason fields in the Desktop Edit Employee modal.",
-    "Compliance & Reliability Hardening: Fixed following-month and month-end statutory due dates (including MH PTRC) in Desktop Compliance Vault, guarded negative/All-Sites entries across billing & site P&L, and wrapped remaining Desktop save/delete actions in error handling."
+    "Clean Dropdown Filters & Active Default: Converted overflowing horizontal scrolling filter chips across Crew List (Firm & Site switchers above search untouched), Salary Slips, Salary Sheets, Skill Levels, Advances, and RA Bills into compact dropdown menus. Crew List defaults to Active workers.",
+    "Compliance 7-Part Rate Breakup & Mismatch Confirmation: Added BASIC, DA, HRA, TEA/CANTEEN ALLOWANCE, CONVEYANCE, WASHING ALLOWANCE, LEAVE WITH WAGES, and live auto-sum TOTAL inside Skill Levels and Employee forms (synced live Android ↔ Desktop). Compares TOTAL against previously assigned Compliance daily rate and asks for confirmation before saving if different.",
+    "Strict Actual Salary Sheet & Slip: Removed all Basic/DA/HRA breakup fields from Actual sheets, slips, Excel exports, and PDFs. Actual now shows strictly Mandays × Manday Rate, OT Days/Hours × OT Rate, Gross, individual deductions (PF, ESIC, PT, MLWF, Advance, Other), Total Deductions, Final Net Salary, plus Bank Name / Account No. / IFSC for online banking payout.",
+    "Full Compliance Bifurcation & Per-Employee Slips: Compliance sheets, slips, Excel exports, and PDFs bifurcate all 7 wage components, OT Pay, Gross, individual deductions, Total Deductions, and Final Net Payment, using Basic + DA as the EPFO PF wage base when configured.",
+    "Instant Offer / Appointment Letter & Experience Certificate Flow: Clicking Offer Letter (in New Joiners) or Experience Cert. (in Exits) immediately generates the formal PDF if profile details are complete, or opens a pre-filled popup highlighting only missing fields (Wage Rate, Designation, Site, DOJ/Exit Date, Mobile) that saves back to the profile and finalizes the letter. Added New Joiners tab on Desktop Web and upgraded both templates with Ref No., boxed terms summary, 5 standard clauses, and dual signature blocks."
   ],
-  "publishedAt": "2026-12-25"
+  "publishedAt": "2026-12-26"
 }

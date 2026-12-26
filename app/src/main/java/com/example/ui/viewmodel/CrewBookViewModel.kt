@@ -11,6 +11,7 @@ import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.CandidateStage
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -191,6 +192,32 @@ class CrewBookViewModel(
                 started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
                 initialValue = emptyList()
             )
+
+    val empCompBreakupsState: StateFlow<Map<String, ComplianceWageBreakup>> =
+        repository.observeEmployeeComplianceBreakups(currentUserId)
+            .catch { emit(emptyMap()) }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = emptyMap()
+            )
+
+    fun resolveComplianceBreakup(employee: Employee): ComplianceWageBreakup? {
+        empCompBreakupsState.value[employee.id]?.takeIf { it.isConfigured }?.let { return it }
+        if (employee.skillLevelId.isNotBlank()) {
+            skillLevelsState.value.firstOrNull { it.id == employee.skillLevelId }
+                ?.complianceBreakup?.takeIf { it.isConfigured }
+                ?.let { return it }
+        }
+        return null
+    }
+
+    fun saveEmployeeComplianceBreakup(employeeId: String, breakup: ComplianceWageBreakup) {
+        if (employeeId.isBlank()) return
+        viewModelScope.launch {
+            repository.saveEmployeeComplianceBreakup(currentUserId, employeeId, breakup)
+        }
+    }
 
     val deductionConfigsState: StateFlow<List<DeductionConfig>> =
         repository.observeDeductionConfigs(currentUserId)
@@ -416,7 +443,7 @@ class CrewBookViewModel(
     private val _employeeSearch = MutableStateFlow("")
     val employeeSearch: StateFlow<String> = _employeeSearch.asStateFlow()
 
-    private val _employeeFilter = MutableStateFlow(EmployeeFilter.ALL)
+    private val _employeeFilter = MutableStateFlow(EmployeeFilter.ACTIVE)
     val employeeFilter: StateFlow<EmployeeFilter> = _employeeFilter.asStateFlow()
 
     private val _slipMonthFilter = MutableStateFlow("ALL")
@@ -907,7 +934,12 @@ class CrewBookViewModel(
     fun exportSlipPdf(context: Context, slip: SalarySlip, action: PdfAction) {
         viewModelScope.launch {
             val profile = resolveFirmForSlip(slip)
-            val result = SalarySlipPdfGenerator.generatePdf(context, slip, profile)
+            val fallbackBreakup = if (slip.sheetTypeEnum == SalarySheetType.COMPLIANCE) {
+                val emp = (employeesState.value as? UiState.Success)?.data
+                    ?.firstOrNull { it.id == slip.employeeId }
+                emp?.let { resolveComplianceBreakup(it) }
+            } else null
+            val result = SalarySlipPdfGenerator.generatePdf(context, slip, profile, fallbackBreakup)
             result.fold(
                 onSuccess = { file ->
                     _events.emit(CrewBookEvent.PdfReady(file, slip, action))

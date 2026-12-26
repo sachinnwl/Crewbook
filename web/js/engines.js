@@ -99,7 +99,135 @@ export const lastDayOfMonthIso = (year, month1Based) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
+export const BREAKUP_FIELDS = [
+  ["basic", "compBasic", "BASIC"],
+  ["da", "compDa", "DA"],
+  ["hra", "compHra", "HRA"],
+  ["teaCanteen", "compTeaCanteen", "TEA/CANTEEN"],
+  ["conveyance", "compConveyance", "CONVEYANCE"],
+  ["washing", "compWashing", "WASHING"],
+  ["leaveWithWages", "compLeaveWithWages", "LEAVE W/ WAGES"]
+];
+
+export const emptyBreakup = () => ({
+  basic: 0, da: 0, hra: 0, teaCanteen: 0, conveyance: 0, washing: 0, leaveWithWages: 0
+});
+
+export const normalizeBreakup = (raw) => {
+  if (!raw || typeof raw !== "object") return emptyBreakup();
+  const c = (v) => {
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.min(n, 500000) : 0;
+  };
+  return {
+    basic: c(raw.basic ?? raw.compBasic),
+    da: c(raw.da ?? raw.compDa),
+    hra: c(raw.hra ?? raw.compHra),
+    teaCanteen: c(raw.teaCanteen ?? raw.compTeaCanteen),
+    conveyance: c(raw.conveyance ?? raw.compConveyance),
+    washing: c(raw.washing ?? raw.compWashing),
+    leaveWithWages: c(raw.leaveWithWages ?? raw.compLeaveWithWages)
+  };
+};
+
+export const breakupTotal = (bk) => {
+  const b = normalizeBreakup(bk);
+  return Math.round((b.basic + b.da + b.hra + b.teaCanteen + b.conveyance + b.washing + b.leaveWithWages) * 100) / 100;
+};
+
+export const isBreakupConfigured = (bk) => breakupTotal(bk) > 0;
+
+export const proRateBreakup = (bk, days) => {
+  const b = normalizeBreakup(bk);
+  const d = Math.max(0, Number(days) || 0);
+  const r = (v) => Math.round(v * d * 100) / 100;
+  return {
+    basic: r(b.basic),
+    da: r(b.da),
+    hra: r(b.hra),
+    teaCanteen: r(b.teaCanteen),
+    conveyance: r(b.conveyance),
+    washing: r(b.washing),
+    leaveWithWages: r(b.leaveWithWages)
+  };
+};
+
+export const encodeBreakupTag = (bk) => {
+  const b = normalizeBreakup(bk);
+  if (breakupTotal(b) <= 0) return "";
+  const f = (v) => {
+    const x = Math.round(v * 100) / 100;
+    return Number.isInteger(x) ? String(x) : String(x).replace(/0+$/, "").replace(/\.$/, "");
+  };
+  return `[CB:${f(b.basic)}|${f(b.da)}|${f(b.hra)}|${f(b.teaCanteen)}|${f(b.conveyance)}|${f(b.washing)}|${f(b.leaveWithWages)}]`;
+};
+
+export const parseBreakupTag = (remarks) => {
+  if (!remarks) return null;
+  const m = String(remarks).match(/\[CB:([0-9.|]+)\]/);
+  if (!m) return null;
+  const parts = m[1].split("|").map((p) => {
+    const n = Number(p);
+    return Number.isFinite(n) && n >= 0 ? n : 0;
+  });
+  if (parts.length < 7) return null;
+  const bk = {
+    basic: parts[0], da: parts[1], hra: parts[2], teaCanteen: parts[3],
+    conveyance: parts[4], washing: parts[5], leaveWithWages: parts[6]
+  };
+  return isBreakupConfigured(bk) ? bk : null;
+};
+
+export const stripBreakupTag = (remarks) =>
+  String(remarks || "").replace(/\s*\[CB:[0-9.|]+\]\s*/g, " ").replace(/\s{2,}/g, " ").trim();
+
+export const appendBreakupTag = (baseRemarks, bk) => {
+  const clean = stripBreakupTag(baseRemarks);
+  const tag = encodeBreakupTag(bk);
+  if (!tag) return clean;
+  if (!clean) return tag;
+  const maxBase = Math.max(0, 296 - tag.length - 1);
+  return `${clean.slice(0, maxBase).trim()} ${tag}`.trim();
+};
+
+export const breakupSummaryText = (bk) => {
+  const b = normalizeBreakup(bk);
+  if (breakupTotal(b) <= 0) return "";
+  const items = [];
+  if (b.basic > 0) items.push(`B ₹${fmtNum(b.basic)}`);
+  if (b.da > 0) items.push(`DA ₹${fmtNum(b.da)}`);
+  if (b.hra > 0) items.push(`HRA ₹${fmtNum(b.hra)}`);
+  if (b.teaCanteen > 0) items.push(`Tea ₹${fmtNum(b.teaCanteen)}`);
+  if (b.conveyance > 0) items.push(`Conv ₹${fmtNum(b.conveyance)}`);
+  if (b.washing > 0) items.push(`Wash ₹${fmtNum(b.washing)}`);
+  if (b.leaveWithWages > 0) items.push(`LWW ₹${fmtNum(b.leaveWithWages)}`);
+  return items.join(" • ");
+};
+
+export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) => {
+  const fromTag = parseBreakupTag(slip?.remarks);
+  if (fromTag) return fromTag;
+  const days = Math.max(0, num(slip?.daysPresent));
+  const daily = normalizeBreakup(fallbackBreakup);
+  if (isBreakupConfigured(daily) && days > 0) return proRateBreakup(daily, days);
+  const b = Math.max(0, num(slip?.basicSalary));
+  const h = Math.max(0, num(slip?.hra));
+  const c = Math.max(0, num(slip?.conveyanceAllowance));
+  const o = Math.max(0, num(slip?.otherEarnings));
+  return { basic: b, da: 0, hra: h, teaCanteen: 0, conveyance: c, washing: 0, leaveWithWages: o };
+};
+
 export const CHANGELOG = [
+  {
+    versionName: "3.7", versionCode: 25, date: "26 Dec 2026",
+    changes: [
+      "Clean Dropdown Filters & Active Default: Converted cramped horizontal scrolling filter chips across Crew Directory, Salary Slips, Salary Sheets, Skill Levels, Advances, and RA Bills into compact dropdown menus. Crew Directory defaults to Active workers.",
+      "Compliance 7-Part Rate Breakup & Mismatch Guard: Added BASIC, DA, HRA, TEA/CANTEEN ALLOWANCE, CONVEYANCE, WASHING ALLOWANCE, LEAVE WITH WAGES, and live auto-sum TOTAL inside Skill Levels and Employee forms (synced live Android ↔ Desktop via cb_skill_registry v3). Shows an inline warning and asks for confirmation before saving whenever TOTAL differs from the previously assigned Compliance rate.",
+      "Strict Actual vs Compliance Sheet Separation: Actual Salary Sheets, Slips, Excel, and Print PDFs show strictly Mandays × Rate, OT Days/Hours × Rate, Gross, individual deductions (PF, ESIC, PT, MLWF, Advance, Other), Net Salary, and Bank/Account/IFSC details — zero Basic/DA/HRA breakup fields.",
+      "Full Compliance Bifurcation: Compliance Salary Sheets, Slips, Excel, and Print PDFs bifurcate all 7 wage components, OT Pay, Gross, individual deductions, Total Deductions, and Final Net Payment, with EPFO PF wage base using Basic + DA when configured.",
+      "Instant Offer / Appointment Letter & Experience Certificate Flow: Clicking Offer Letter (in New Joiners) or Experience Cert. (in Exits) auto-generates the formal PDF immediately when profile details are complete, or opens a pre-filled popup highlighting only missing fields (Wage Rate, Designation, Site, DOJ/Exit Date, Mobile) that saves back to the profile and finalizes the letter. Added New Joiners tab on Desktop Web and upgraded both templates with Ref No., boxed terms summary, 5 standard clauses, and dual signature blocks."
+    ]
+  },
   {
     versionName: "3.6", versionCode: 24, date: "25 Dec 2026",
     changes: [
@@ -452,10 +580,13 @@ export function advanceBalancesByEmployee(advances) {
   return map;
 }
 
-export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvanceBalance = 0) {
+export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvanceBalance = 0, complianceBreakup = null) {
   const isComp = sheetType === "COMPLIANCE";
   const hoursPerDay = Math.max(1, Math.min(24, num(cfg.hoursPerDay, 8)));
-  const dailyRate = Math.max(0, dailyRateFor(emp, sheetType));
+  const dailyBk = isComp ? normalizeBreakup(complianceBreakup) : emptyBreakup();
+  const hasBk = isComp && isBreakupConfigured(dailyBk);
+  const baseDailyRate = Math.max(0, dailyRateFor(emp, sheetType));
+  const dailyRate = hasBk ? breakupTotal(dailyBk) : baseDailyRate;
   const otRate = Math.max(0, otHourlyRateFor(emp, sheetType) || (dailyRate / hoursPerDay) * Math.max(0.1, num(cfg.otMultiplier, 1)));
   const presentDays = Math.max(0, Math.min(31, num(att?.presentDays)));
   const rawOtDays = Math.max(0, Math.min(31, num(att?.otDays)));
@@ -467,16 +598,20 @@ export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvance
     ? rawOtDays * hoursPerDay
     : (hasExplicitOtDays && rawOtDays === 0 && att?.otHours === 0 ? 0 : rawOtHours);
   const pieceEarnings = Math.max(0, num(att?.pieceUnits)) * Math.max(0, num(att?.pieceRate));
-  const basicWages = presentDays * dailyRate;
+  const complianceBreakupEarned = hasBk ? proRateBreakup(dailyBk, presentDays) : null;
+  const basicWages = hasBk ? breakupTotal(complianceBreakupEarned) : presentDays * dailyRate;
   const otPay = otHours * otRate;
   const grossEarnings = Math.max(0, basicWages + otPay + pieceEarnings);
 
-  // PF (with 2026 wage cap ₹25,000)
+  // PF (with 2026 wage cap ₹25,000; on Compliance with breakup configured, EPFO base = earned Basic + DA)
   const pfPct = isComp
     ? (emp.compPfPctOverride !== undefined && emp.compPfPctOverride !== "" && num(emp.compPfPctOverride) >= 0 ? num(emp.compPfPctOverride) : num(cfg.pfPercent, 12))
     : (emp.actualPfPctOverride !== undefined && emp.actualPfPctOverride !== "" && num(emp.actualPfPctOverride) >= 0 ? num(emp.actualPfPctOverride) : num(cfg.pfPercent, 12));
-  const pfApplicable = cfg.pfEnabled && emp.pfApplicable !== false && basicWages > 0;
-  const pfBase = pfApplicable ? Math.min(basicWages, num(cfg.pfWageCap, 25000)) : 0;
+  const pfWageSource = hasBk && (complianceBreakupEarned.basic + complianceBreakupEarned.da) > 0
+    ? (complianceBreakupEarned.basic + complianceBreakupEarned.da)
+    : basicWages;
+  const pfApplicable = cfg.pfEnabled && emp.pfApplicable !== false && pfWageSource > 0;
+  const pfBase = pfApplicable ? Math.min(pfWageSource, num(cfg.pfWageCap, 25000)) : 0;
   const pfEmp = Math.round(pfBase * (pfPct / 100));
   const pfEr = pfApplicable ? Math.round(pfBase * (num(cfg.pfEmployerPercent, 12) / 100)) : 0;
 
@@ -519,7 +654,9 @@ export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvance
     employee: emp, attendance: att, dailyRate, otRate, presentDays, otDays, otHours,
     basicWages, otPay, pieceEarnings, grossEarnings, pfEmp, pfEr, esicEmp, esicEr,
     ptrc, mlwfEmp, mlwfEr, advanceDeduction, otherDeduction, carryForward,
-    pendingAdvanceBalance, totalDeductions, netPay
+    pendingAdvanceBalance, totalDeductions, netPay,
+    complianceBreakupDaily: hasBk ? dailyBk : null,
+    complianceBreakupEarned
   };
 }
 
@@ -872,4 +1009,202 @@ export function progressRingSvg(progress, size = 44, stroke = 4, color = "var(--
     </svg>
     <span class="ring-label" style="color:${textColor};font-size:${size >= 68 ? 14 : 10}px">${esc(txt)}</span>
   </div>`;
+}
+
+export function validateLetterReadiness(emp, type = "OFFER") {
+  const mode = String(type || "OFFER").toUpperCase();
+  const missing = [];
+  const digits = String(emp?.mobileNumber || "").replace(/\D/g, "");
+  if (!String(emp?.fullName || "").trim()) missing.push({ key: "fullName", label: "Full Name" });
+  if (!String(emp?.empCode || "").trim()) missing.push({ key: "empCode", label: "Employee Code" });
+  if (!String(emp?.designation || "").trim()) missing.push({ key: "designation", label: "Designation / Trade" });
+  if (!String(emp?.siteLocation || "").trim()) missing.push({ key: "siteLocation", label: "Contract Site" });
+  if (!String(emp?.dateOfJoining || "").trim()) missing.push({ key: "dateOfJoining", label: "Date of Joining" });
+  if (digits.length < 10) missing.push({ key: "mobileNumber", label: "Mobile Number" });
+  if (mode === "OFFER") {
+    if (num(emp?.actualDailyRate) <= 0 && num(emp?.complianceDailyRate) <= 0) {
+      missing.push({ key: "actualDailyRate", label: "Daily Wage Rate" });
+    }
+  } else if (mode === "EXPERIENCE") {
+    if (!String(emp?.dateOfExit || "").trim()) missing.push({ key: "dateOfExit", label: "Date of Exit" });
+  }
+  return { ready: missing.length === 0, missing, missingCount: missing.length };
+}
+
+function buildHrLetterRef(type, firm, emp) {
+  const mode = String(type || "OFFER").toUpperCase();
+  const firmCode = String(firm?.shortCode || "CB").replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || "CB";
+  const docCode = mode === "EXPERIENCE" ? "EXP" : mode === "GATE_PASS" ? "GPR" : "APT";
+  const yyyymm = todayIso().replace(/-/g, "").slice(0, 6);
+  const empTok = emp?.empCode
+    ? String(emp.empCode).replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 10).toUpperCase() || "GEN"
+    : "BATCH";
+  return `${firmCode}/${docCode}/${yyyymm}/${empTok}`;
+}
+
+export function buildHrLetterHtml(type, firm, employees, opts = {}) {
+  const mode = String(type || "OFFER").toUpperCase();
+  const list = Array.isArray(employees) ? employees.filter(Boolean) : [];
+  if (!list.length) return "";
+  const firmName = String(firm?.companyName || list[0]?.firmName || "Manpower Contracting Firm").trim();
+  const firmAddr = String(firm?.address || "Registered Office — Industrial Manpower Services").trim();
+  const regLine = [
+    firm?.gstNumber ? `GST: ${esc(firm.gstNumber)}` : "",
+    firm?.panNumber ? `PAN: ${esc(firm.panNumber)}` : "",
+    firm?.phone ? `Ph: ${esc(firm.phone)}` : "",
+    firm?.email ? esc(firm.email) : ""
+  ].filter(Boolean).join(" • ");
+  const clientName = String(opts.clientCompanyName || "").trim();
+  const customRemarks = String(opts.customRemarks || "").trim();
+  const validUntil = String(opts.validUntil || "").trim();
+  const dailyRateNote = String(opts.dailyRateNote || "").trim();
+  const siteOverride = String(opts.siteName || "").trim();
+  const issueDate = formatDisplayDate(todayIso());
+
+  const headerHtml = (titleBadge, empForRef) => `
+    <div style="background:#16324f;color:#fff;padding:18px 22px;border-bottom:4px solid #d97706;border-radius:4px 4px 0 0">
+      <div style="font-size:18px;font-weight:800;letter-spacing:.3px">${esc(firmName.toUpperCase())}</div>
+      <div style="font-size:11px;color:#dbeafe;margin-top:3px">${esc(firmAddr)}</div>
+      ${regLine ? `<div style="font-size:10.5px;color:#bfdbfe;margin-top:3px">${regLine}</div>` : ""}
+    </div>
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;padding:12px 0 8px;border-bottom:1px solid #cbd5e1;margin-bottom:16px">
+      <div style="font-size:12px;font-weight:800;color:#16324f;letter-spacing:.4px">${esc(titleBadge.toUpperCase())}</div>
+      <div style="text-align:right;font-size:10.5px;color:#475569">
+        <div>Ref: <b>${esc(buildHrLetterRef(mode, firm, empForRef))}</b></div>
+        <div>Date: ${esc(issueDate)}</div>
+      </div>
+    </div>`;
+
+  const footerHtml = (showAcceptance = false, empName = "") => `
+    <div style="margin-top:36px;padding-top:14px;border-top:1px solid #cbd5e1;display:flex;justify-content:space-between;gap:24px">
+      <div>
+        <div style="font-size:11px;font-weight:700;color:#16324f">For ${esc(firmName)}</div>
+        <div style="margin-top:34px;border-top:1px solid #94a3b8;width:200px;padding-top:4px;font-size:10.5px;color:#475569">Authorised Signatory / Manager</div>
+      </div>
+      ${showAcceptance ? `<div style="text-align:right">
+        <div style="font-size:11px;font-weight:700;color:#16324f">Accepted &amp; Agreed By</div>
+        <div style="margin-top:34px;border-top:1px solid #94a3b8;width:200px;padding-top:4px;font-size:10.5px;color:#475569;margin-left:auto">${esc(empName || "Employee Signature & Date")}</div>
+      </div>` : ""}
+    </div>
+    <div style="margin-top:14px;font-size:9.5px;color:#64748b">Generated via CrewBook • Official computer-generated HR record</div>`;
+
+  const summaryTable = (rows) => `
+    <table style="width:100%;border-collapse:collapse;background:#f8fafc;border:1px solid #cbd5e1;margin:14px 0">
+      <tbody>${rows.map(([k, v]) => `<tr>
+        <td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;font-size:11px;font-weight:700;color:#475569;width:34%">${esc(k)}</td>
+        <td style="padding:7px 12px;border-bottom:1px solid #e2e8f0;font-size:11.5px;color:#0f172a">${esc(v)}</td>
+      </tr>`).join("")}</tbody>
+    </table>`;
+
+  if (mode === "GATE_PASS") {
+    const effSite = siteOverride || list[0]?.siteLocation || "Contract Site";
+    return `<div class="print-sheet" style="font-family:Arial,sans-serif;color:#0f172a;padding:12px">
+      ${headerHtml("Plant Gate Pass Request", list.length === 1 ? list[0] : null)}
+      <div style="font-size:12px;line-height:1.5;margin-bottom:10px">
+        <div><b>To, The Safety / HR &amp; Security Department</b></div>
+        <div>${esc(clientName || effSite)} — Plant Gate Office</div>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:#16324f;margin-bottom:10px">Subject: Request for Plant Gate Pass Entry Authorization (${list.length} Worker${list.length === 1 ? "" : "s"})</div>
+      <p style="font-size:11.5px;line-height:1.55">Dear Sir/Madam, kindly issue/renew plant entry gate passes for the below deployed personnel of <b>${esc(firmName)}</b> at <b>${esc(effSite)}</b> site${validUntil ? ` valid up to <b>${esc(formatDisplayDate(validUntil))}</b>` : ""}.</p>
+      <table style="width:100%;border-collapse:collapse;margin-top:12px;font-size:10.5px">
+        <thead><tr style="background:#f1f5f9">
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">Sr</th>
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">Emp Code</th>
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">Worker Name</th>
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">Trade</th>
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">Aadhaar (Last 4)</th>
+          <th style="border:1px solid #cbd5e1;padding:6px;text-align:left">ESIC IP</th>
+        </tr></thead>
+        <tbody>${list.map((emp, idx) => `<tr>
+          <td style="border:1px solid #cbd5e1;padding:6px">${idx + 1}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px">${esc(emp.empCode || "—")}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px"><b>${esc(emp.fullName)}</b></td>
+          <td style="border:1px solid #cbd5e1;padding:6px">${esc(emp.designation || "Worker")}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px">${esc(maskAadhaar(emp.aadhaarNumber || "").slice(-9) || "—")}</td>
+          <td style="border:1px solid #cbd5e1;padding:6px">${esc(emp.esiNumber || "—")}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+      ${footerHtml(false)}
+    </div>`;
+  }
+
+  return list.map((emp, i) => {
+    const empName = String(emp.fullName || "Employee Name").trim();
+    const code = String(emp.empCode || "—").trim();
+    const role = String(emp.designation || "Site Technician / Worker").trim();
+    const effSite = siteOverride || String(emp.siteLocation || "Contract Site").trim();
+    const deployLabel = clientName ? `${effSite} (${clientName})` : effSite;
+    const doj = formatDisplayDate(emp.dateOfJoining || todayIso());
+    const pageBreak = i < list.length - 1 ? "page-break-after:always;" : "";
+
+    if (mode === "EXPERIENCE") {
+      const doe = formatDisplayDate(emp.dateOfExit || todayIso());
+      const rows = [
+        ["Employee Name", empName],
+        ["Employee Code", code],
+        ["Designation / Trade", role],
+        ["Site / Client", deployLabel],
+        ["Date of Joining", doj],
+        ["Date of Relieving", doe],
+        ...(emp.mobileNumber ? [["Contact Mobile", emp.mobileNumber]] : []),
+        ...(emp.exitReason ? [["Reason for Exit", emp.exitReason]] : [])
+      ];
+      const conduct = customRemarks || "During his/her tenure with us, we found him/her to be punctual, hardworking, and sincere in discharging assigned duties. He/She has been relieved from his/her responsibilities upon completion of all site and exit formalities, and dues stand settled as per company records.";
+      return `<div class="print-sheet" style="font-family:Arial,sans-serif;color:#0f172a;padding:12px;${pageBreak}">
+        ${headerHtml("Relieving & Experience Certificate", emp)}
+        <h3 style="text-align:center;color:#16324f;font-size:14px;letter-spacing:.5px;margin:18px 0">TO WHOMSOEVER IT MAY CONCERN</h3>
+        <p style="font-size:12px;line-height:1.65">This is to certify that Mr./Ms. <b>${esc(empName)}</b> (Employee Code: <b>${esc(code)}</b>) was employed with <b>${esc(firmName)}</b> as <b>${esc(role)}</b> and was deployed at our <b>${esc(deployLabel)}</b> client site from <b>${esc(doj)}</b> to <b>${esc(doe)}</b>.</p>
+        ${summaryTable(rows)}
+        <p style="font-size:12px;line-height:1.65">${esc(conduct)}</p>
+        <p style="font-size:12px;line-height:1.65">We thank <b>${esc(empName)}</b> for his/her contributions and wish him/her every success in all future endeavors.</p>
+        ${footerHtml(false)}
+      </div>`;
+    }
+
+    const rateText = dailyRateNote || (
+      num(emp.actualDailyRate) > 0
+        ? `${formatInr(emp.actualDailyRate)} per day`
+        : num(emp.complianceDailyRate) > 0
+          ? `${formatInr(emp.complianceDailyRate)} per day (Compliance)`
+          : "As per agreed contract rate card"
+    );
+    const statutory = [
+      emp.pfApplicable !== false ? "EPF" : "",
+      emp.esicApplicable !== false ? "ESIC" : "",
+      emp.ptrcApplicable !== false ? "PT (PTRC)" : "",
+      emp.mlwfApplicable !== false ? "MLWF" : ""
+    ].filter(Boolean).join(", ") || "As applicable by law";
+    const rows = [
+      ["Designation / Trade", role],
+      ["Place of Deployment", deployLabel],
+      ["Date of Joining", doj],
+      ["Daily Wage Rate", rateText],
+      ["Working Hours / OT", "8 hrs/day standard shift; OT paid as per approved site sheet"],
+      ["Statutory Coverage", statutory]
+    ];
+    const terms = [
+      "<b>1. Deployment &amp; Duration:</b> Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.",
+      "<b>2. Attendance &amp; Payment:</b> Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.",
+      "<b>3. Document Verification:</b> This appointment is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.",
+      "<b>4. Safety, PPE &amp; Conduct:</b> You must wear all issued PPE (helmet, safety shoes, reflective jacket, etc.) at all times, follow plant HSE rules, and maintain discipline and punctual attendance.",
+      "<b>5. Notice &amp; Exit Formalities:</b> Either party may end this engagement with 7 days' notice (or immediate termination for serious misconduct/safety breach). Issued PPE, ID badges, and gate passes must be returned upon exit for Full &amp; Final settlement.",
+      ...(customRemarks ? [`<b>6. Additional Terms:</b> ${esc(customRemarks)}`] : [])
+    ];
+    return `<div class="print-sheet" style="font-family:Arial,sans-serif;color:#0f172a;padding:12px;${pageBreak}">
+      ${headerHtml("Offer & Appointment Letter", emp)}
+      <div style="font-size:11.5px;line-height:1.5;margin-bottom:12px">
+        <div>To,</div>
+        <div style="font-weight:700;color:#16324f">${esc(empName)} (Emp Code: ${esc(code)})</div>
+        ${emp.mobileNumber ? `<div>Mobile: ${esc(emp.mobileNumber)}</div>` : ""}
+        ${emp.address ? `<div>Address: ${esc(emp.address)}</div>` : ""}
+      </div>
+      <div style="font-size:12px;font-weight:700;color:#16324f;margin-bottom:10px">Subject: Offer &amp; Appointment Letter — ${esc(role)}</div>
+      <p style="font-size:11.5px;line-height:1.55">Dear <b>${esc(empName)}</b>,<br/>We are pleased to offer you appointment as <b>${esc(role)}</b> with <b>${esc(firmName)}</b> on a contractual deployment basis at <b>${esc(deployLabel)}</b>, effective from <b>${esc(doj)}</b>.</p>
+      ${summaryTable(rows)}
+      <div style="font-size:11px;font-weight:800;color:#16324f;letter-spacing:.3px;margin:12px 0 6px">STANDARD TERMS &amp; CONDITIONS OF APPOINTMENT</div>
+      <div style="font-size:10.8px;line-height:1.5">${terms.map((t) => `<p style="margin:5px 0">${t}</p>`).join("")}</div>
+      <p style="font-size:11.2px;margin-top:10px">Please sign the duplicate copy of this letter as token of your acceptance of the above terms.</p>
+      ${footerHtml(true, empName)}
+    </div>`;
+  }).join("");
 }

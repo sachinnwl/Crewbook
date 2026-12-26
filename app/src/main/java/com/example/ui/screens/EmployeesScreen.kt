@@ -88,11 +88,13 @@ import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SkillLevel
 import com.example.data.model.UiState
+import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.EmployeeShareSheet
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.EmploymentStatusPill
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.SiteSwitcherBar
@@ -216,53 +218,60 @@ fun EmployeesScreen(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            EmployeeFilter.entries.forEach { filter ->
-                FilterChip(
-                    selected = activeFilter == filter,
-                    onClick = { onFilterChange(filter) },
-                    label = { Text(filter.label) },
-                    modifier = Modifier.testTag("filter_chip_${filter.name.lowercase()}")
-                )
-            }
-        }
-
         val scopedSkillLevels = remember(skillLevels, selectedFirmId, selectedSite) {
             skillLevels.filter { it.matchesFirmAndSite(selectedFirmId, selectedSite) }
         }
-        if (scopedSkillLevels.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        LaunchedEffect(scopedSkillLevels) {
+            if (selectedSkillFilter != "ALL" && selectedSkillFilter != "UNASSIGNED" &&
+                scopedSkillLevels.none { it.id == selectedSkillFilter }
             ) {
-                FilterChip(
-                    selected = selectedSkillFilter == "ALL",
-                    onClick = { selectedSkillFilter = "ALL" },
-                    label = { Text("All Skills") }
-                )
+                selectedSkillFilter = "ALL"
+            }
+        }
+        val statusOptions = remember {
+            EmployeeFilter.entries.map { f ->
+                FilterDropdownOption(value = f, label = f.label)
+            }
+        }
+        val skillOptions = remember(scopedSkillLevels) {
+            buildList {
+                add(FilterDropdownOption(value = "ALL", label = "All Skills"))
                 scopedSkillLevels.forEach { sk ->
-                    val labelTxt = if (sk.isSiteSpecific) "${sk.name} (${sk.siteLocation})" else sk.name
-                    FilterChip(
-                        selected = selectedSkillFilter == sk.id,
-                        onClick = { selectedSkillFilter = if (selectedSkillFilter == sk.id) "ALL" else sk.id },
-                        label = { Text(labelTxt, maxLines = 1) }
+                    add(
+                        FilterDropdownOption(
+                            value = sk.id,
+                            label = sk.name,
+                            subtitle = if (sk.isSiteSpecific) sk.siteLocation else null
+                        )
                     )
                 }
-                FilterChip(
-                    selected = selectedSkillFilter == "UNASSIGNED",
-                    onClick = { selectedSkillFilter = if (selectedSkillFilter == "UNASSIGNED") "ALL" else "UNASSIGNED" },
-                    label = { Text("No Skill") }
-                )
+                add(FilterDropdownOption(value = "UNASSIGNED", label = "No Skill Assigned"))
             }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            CompactFilterDropdown(
+                label = "Status",
+                selectedValue = activeFilter,
+                options = statusOptions,
+                onSelect = onFilterChange,
+                isHighlighted = activeFilter != EmployeeFilter.ACTIVE,
+                testTag = "employee_status_dropdown",
+                modifier = Modifier.weight(0.95f)
+            )
+            CompactFilterDropdown(
+                label = "Skill Level",
+                selectedValue = selectedSkillFilter,
+                options = skillOptions,
+                onSelect = { selectedSkillFilter = it },
+                isHighlighted = selectedSkillFilter != "ALL",
+                testTag = "employee_skill_dropdown",
+                modifier = Modifier.weight(1.25f)
+            )
         }
 
         Spacer(modifier = Modifier.height(6.dp))

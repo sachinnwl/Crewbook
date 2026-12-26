@@ -70,8 +70,10 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySlip
 import com.example.data.model.UiState
+import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.FirmSwitcherBar
 import com.example.ui.components.PaymentStatusPill
@@ -220,46 +222,49 @@ fun SalarySlipsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("ALL" to "All Types", "ACTUAL" to "Actual", "COMPLIANCE" to "Compliance").forEach { (key, label) ->
-                            FilterChip(
-                                selected = sheetTypeFilter == key,
-                                onClick = { sheetTypeFilter = key },
-                                label = { Text(label) }
-                            )
-                        }
-                        listOf("ALL" to "All Status", "PENDING" to "Pending", "PAID" to "Paid").forEach { (key, label) ->
-                            FilterChip(
-                                selected = statusFilter == key,
-                                onClick = { statusFilter = key },
-                                label = { Text(label) },
-                                modifier = Modifier.testTag("slips_status_${key.lowercase()}")
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = 16.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        monthKeys.forEach { key ->
-                            FilterChip(
-                                selected = monthFilter == key,
-                                onClick = { onMonthFilterChange(key) },
-                                label = {
-                                    Text(
-                                        if (key == "ALL") "All Months"
-                                        else PayrollFormatters.monthLabelFromKey(key)
-                                    )
-                                }
-                            )
-                        }
+                        CompactFilterDropdown(
+                            label = "Sheet",
+                            selectedValue = sheetTypeFilter,
+                            options = listOf(
+                                FilterDropdownOption("ALL", "All"),
+                                FilterDropdownOption("ACTUAL", "Actual"),
+                                FilterDropdownOption("COMPLIANCE", "Compliance")
+                            ),
+                            onSelect = { sheetTypeFilter = it },
+                            isHighlighted = sheetTypeFilter != "ALL",
+                            testTag = "slips_sheet_dropdown",
+                            modifier = Modifier.weight(1f)
+                        )
+                        CompactFilterDropdown(
+                            label = "Status",
+                            selectedValue = statusFilter,
+                            options = listOf(
+                                FilterDropdownOption("ALL", "All"),
+                                FilterDropdownOption("PENDING", "Pending"),
+                                FilterDropdownOption("PAID", "Paid")
+                            ),
+                            onSelect = { statusFilter = it },
+                            isHighlighted = statusFilter != "ALL",
+                            testTag = "slips_status_dropdown",
+                            modifier = Modifier.weight(0.95f)
+                        )
+                        CompactFilterDropdown(
+                            label = "Month",
+                            selectedValue = monthFilter,
+                            options = monthKeys.map { key ->
+                                FilterDropdownOption(
+                                    value = key,
+                                    label = if (key == "ALL") "All Months" else PayrollFormatters.monthLabelFromKey(key)
+                                )
+                            },
+                            onSelect = onMonthFilterChange,
+                            isHighlighted = monthFilter != "ALL",
+                            testTag = "slips_month_dropdown",
+                            modifier = Modifier.weight(1.2f)
+                        )
                     }
 
                     Surface(

@@ -67,16 +67,23 @@ import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MenuAnchorType
 import com.example.data.model.BusinessProfile
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SkillLevel
+import com.example.ui.components.CompactFilterDropdown
+import com.example.ui.components.ComplianceBreakupDraft
+import com.example.ui.components.ComplianceBreakupEditorSection
+import com.example.ui.components.ComplianceRateMismatchConfirmDialog
 import com.example.ui.components.CrewBookSearchField
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.matchesEmployeeQuery
 import com.example.ui.theme.JetBrainsMono
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -254,56 +261,54 @@ fun SkillLevelsScreen(
                     }
                 }
 
-                // Firm & Site Filter Bar
+                // Firm & Site Filter Bar (Clean Dropdown Menus)
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            FilterChip(
-                                selected = filterFirmId == DefaultFirms.ALL_FIRMS_ID,
-                                onClick = {
-                                    filterFirmId = DefaultFirms.ALL_FIRMS_ID
-                                    filterSite = DefaultSites.ALL_SITES
-                                },
-                                label = { Text("All Firms") },
-                                modifier = Modifier.testTag("skill_filter_firm_all")
-                            )
-                            availableFirms.forEach { firm ->
-                                FilterChip(
-                                    selected = filterFirmId == firm.id,
-                                    onClick = {
-                                        filterFirmId = firm.id
-                                        val nextSites = DefaultSites.sitesForFirm(firm, employees)
-                                        if (filterSite != DefaultSites.ALL_SITES && nextSites.none { it.equals(filterSite, true) }) {
-                                            filterSite = DefaultSites.ALL_SITES
-                                        }
-                                    },
-                                    label = { Text(firm.shortCode.ifBlank { firm.companyName.take(14) }, maxLines = 1) },
-                                    modifier = Modifier.testTag("skill_filter_firm_${firm.id}")
+                    val firmOptions = remember(availableFirms) {
+                        listOf(FilterDropdownOption(DefaultFirms.ALL_FIRMS_ID, "All Firms")) +
+                            availableFirms.map { f ->
+                                FilterDropdownOption(
+                                    value = f.id,
+                                    label = f.shortCode.ifBlank { f.companyName.take(16) },
+                                    subtitle = f.companyName
                                 )
                             }
-                        }
-                        if (filterSites.size > 1) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                filterSites.forEach { site ->
-                                    FilterChip(
-                                        selected = filterSite.equals(site, ignoreCase = true),
-                                        onClick = { filterSite = site },
-                                        label = { Text(site, maxLines = 1) },
-                                        modifier = Modifier.testTag("skill_filter_site_${site.lowercase().replace(" ", "_")}")
-                                    )
+                    }
+                    val siteOptions = remember(filterSites) {
+                        filterSites.map { s -> FilterDropdownOption(s, s) }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CompactFilterDropdown(
+                            label = "Firm",
+                            selectedValue = filterFirmId,
+                            options = firmOptions,
+                            onSelect = { nextFirmId ->
+                                filterFirmId = nextFirmId
+                                if (nextFirmId == DefaultFirms.ALL_FIRMS_ID) {
+                                    filterSite = DefaultSites.ALL_SITES
+                                } else {
+                                    val f = availableFirms.firstOrNull { it.id == nextFirmId }
+                                    val nextSites = if (f != null) DefaultSites.sitesForFirm(f, employees) else emptyList()
+                                    if (filterSite != DefaultSites.ALL_SITES && nextSites.none { it.equals(filterSite, true) }) {
+                                        filterSite = DefaultSites.ALL_SITES
+                                    }
                                 }
-                            }
-                        }
+                            },
+                            isHighlighted = filterFirmId != DefaultFirms.ALL_FIRMS_ID,
+                            modifier = Modifier.weight(1f),
+                            testTag = "skill_filter_firm_dropdown"
+                        )
+                        CompactFilterDropdown(
+                            label = "Site",
+                            selectedValue = filterSite,
+                            options = siteOptions,
+                            onSelect = { filterSite = it },
+                            isHighlighted = filterSite != DefaultSites.ALL_SITES,
+                            modifier = Modifier.weight(1f),
+                            testTag = "skill_filter_site_dropdown"
+                        )
                     }
                 }
 
@@ -543,6 +548,16 @@ private fun SkillLevelCard(
                     otHourly = skill.complianceOtHourlyRate,
                     container = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.65f),
                     accent = MaterialTheme.colorScheme.onTertiaryContainer,
+                    breakupSummary = if (skill.complianceBreakup.isConfigured) {
+                        val b = skill.complianceBreakup
+                        buildList {
+                            if (b.basic > 0) add("B:${PayrollFormatters.formatNumber(b.basic)}")
+                            if (b.da > 0) add("DA:${PayrollFormatters.formatNumber(b.da)}")
+                            if (b.hra > 0) add("HRA:${PayrollFormatters.formatNumber(b.hra)}")
+                            val others = listOf(b.teaCanteen, b.conveyance, b.washing, b.leaveWithWages).count { it > 0 }
+                            if (others > 0) add("+$others more")
+                        }.joinToString(" ")
+                    } else null,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -595,6 +610,7 @@ private fun RateBox(
     otHourly: Double,
     container: androidx.compose.ui.graphics.Color,
     accent: androidx.compose.ui.graphics.Color,
+    breakupSummary: String? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -624,6 +640,15 @@ private fun RateBox(
                 fontFamily = JetBrainsMono,
                 color = accent.copy(alpha = 0.85f)
             )
+            if (!breakupSummary.isNullOrBlank()) {
+                Text(
+                    text = breakupSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = accent.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -675,10 +700,16 @@ private fun SkillLevelEditDialog(
     var compOt by remember(existing) {
         mutableStateOf(existing?.complianceOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
     }
+    var breakupDraft by remember(existing) {
+        mutableStateOf(ComplianceBreakupDraft.fromBreakup(existing?.complianceBreakup ?: ComplianceWageBreakup()))
+    }
+    var showMismatchConfirm by remember { mutableStateOf(false) }
     var notes by remember(existing) { mutableStateOf(existing?.notes.orEmpty()) }
     var applyActual by remember { mutableStateOf(true) }
     var applyComp by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val previousCompRate = existing?.complianceDailyRate?.takeIf { it > 0.0 } ?: compDaily.toDoubleOrNull() ?: 0.0
 
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId }
     val firmSites = remember(selectedFirm, employees) {
@@ -873,6 +904,18 @@ private fun SkillLevelEditDialog(
                     )
                 }
 
+                ComplianceBreakupEditorSection(
+                    draft = breakupDraft,
+                    onDraftChange = { next ->
+                        breakupDraft = next
+                        val nextTot = next.total
+                        if (nextTot > 0.0) {
+                            compDaily = PayrollFormatters.formatNumber(nextTot)
+                        }
+                    },
+                    previouslyAssignedDailyRate = previousCompRate
+                )
+
                 OutlinedTextField(
                     value = notes,
                     onValueChange = { notes = it.take(250) },
@@ -920,6 +963,14 @@ private fun SkillLevelEditDialog(
                         error = "Enter a skill level name"
                         return@Button
                     }
+                    val breakup = breakupDraft.toBreakup()
+                    val breakupTotal = breakup.total
+                    val compareBase = existing?.complianceDailyRate?.takeIf { it > 0.0 } ?: 0.0
+                    if (compareBase > 0.0 && breakupTotal > 0.0 && abs(breakupTotal - compareBase) > 0.01) {
+                        showMismatchConfirm = true
+                        return@Button
+                    }
+                    val finalCompDaily = if (breakupTotal > 0.0) breakupTotal else (compDaily.toDoubleOrNull() ?: 0.0)
                     onSave(
                         SkillLevel(
                             id = existing?.id.orEmpty(),
@@ -930,10 +981,11 @@ private fun SkillLevelEditDialog(
                             shortCode = shortCode.trim().uppercase(),
                             actualDailyRate = actualDaily.toDoubleOrNull() ?: 0.0,
                             actualOtHourlyRate = actualOt.toDoubleOrNull() ?: 0.0,
-                            complianceDailyRate = compDaily.toDoubleOrNull() ?: 0.0,
+                            complianceDailyRate = finalCompDaily,
                             complianceOtHourlyRate = compOt.toDoubleOrNull() ?: 0.0,
                             sortOrder = existing?.sortOrder ?: nextSortOrder,
-                            notes = notes.trim()
+                            notes = notes.trim(),
+                            complianceBreakup = breakup
                         ),
                         existing != null && assignedCount > 0,
                         applyActual,
@@ -949,6 +1001,42 @@ private fun SkillLevelEditDialog(
             TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
         }
     )
+
+    if (showMismatchConfirm) {
+        val breakup = breakupDraft.toBreakup()
+        ComplianceRateMismatchConfirmDialog(
+            title = "Confirm Compliance Rate Change",
+            previousRate = existing?.complianceDailyRate ?: 0.0,
+            newBreakupTotal = breakup.total,
+            extraNote = if (assignedCount > 0) {
+                "Saving will overwrite the Compliance daily rate and breakup for $assignedCount assigned worker(s)."
+            } else null,
+            onDismiss = { showMismatchConfirm = false },
+            onConfirm = {
+                showMismatchConfirm = false
+                onSave(
+                    SkillLevel(
+                        id = existing?.id.orEmpty(),
+                        userId = existing?.userId.orEmpty(),
+                        firmId = selectedFirmId.trim(),
+                        siteLocation = selectedSite.trim().takeIf { it.isNotEmpty() }?.let { DefaultSites.canonicalSiteName(it) }.orEmpty(),
+                        name = name.trim(),
+                        shortCode = shortCode.trim().uppercase(),
+                        actualDailyRate = actualDaily.toDoubleOrNull() ?: 0.0,
+                        actualOtHourlyRate = actualOt.toDoubleOrNull() ?: 0.0,
+                        complianceDailyRate = breakup.total,
+                        complianceOtHourlyRate = compOt.toDoubleOrNull() ?: 0.0,
+                        sortOrder = existing?.sortOrder ?: nextSortOrder,
+                        notes = notes.trim(),
+                        complianceBreakup = breakup
+                    ),
+                    existing != null && assignedCount > 0,
+                    applyActual,
+                    applyComp
+                )
+            }
+        )
+    }
 }
 
 @Composable

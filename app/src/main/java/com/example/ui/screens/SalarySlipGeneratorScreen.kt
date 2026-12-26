@@ -64,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import com.example.data.model.AdvanceEntry
 import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -72,7 +73,10 @@ import com.example.data.model.PaymentStatus
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.SalarySheetType
 import com.example.data.model.SalarySlip
+import com.example.data.model.SkillLevel
+import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.SearchableEmployeePickerField
 import com.example.ui.theme.DarkTertiaryContainer
 import com.example.ui.theme.JetBrainsMono
@@ -98,6 +102,8 @@ fun SalarySlipGeneratorScreen(
     deductionConfigs: List<DeductionConfig> = emptyList(),
     attendanceRecords: List<AttendanceEntry> = emptyList(),
     advances: List<AdvanceEntry> = emptyList(),
+    empCompBreakups: Map<String, ComplianceWageBreakup> = emptyMap(),
+    skillLevels: List<SkillLevel> = emptyList(),
     isSaving: Boolean,
     onBack: () -> Unit,
     onAddEmployeeFirst: () -> Unit,
@@ -283,28 +289,44 @@ fun SalarySlipGeneratorScreen(
     val dailyRateVal = (dailyRateText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
     val otRatePerHourVal = (otHourlyRateText.toDoubleOrNull() ?: 0.0).coerceAtLeast(0.0)
 
-    val autoEarnedBasic = pDays * dailyRateVal
+    val isComplianceSlip = sheetType == SalarySheetType.COMPLIANCE
+    val resolvedCompBreakupDaily = remember(selectedEmployee, empCompBreakups, skillLevels, dailyRateVal) {
+        val emp = selectedEmployee
+        val explicit = emp?.let { e ->
+            empCompBreakups[e.id]?.takeIf { it.isConfigured }
+                ?: skillLevels.firstOrNull { it.id == e.skillLevelId }?.complianceBreakup?.takeIf { it.isConfigured }
+        }
+        explicit?.sanitized() ?: ComplianceWageBreakup(basic = dailyRateVal)
+    }
+    val earnedCompBreakup = remember(isComplianceSlip, resolvedCompBreakupDaily, pDays) {
+        if (isComplianceSlip) resolvedCompBreakupDaily.proRated(pDays) else ComplianceWageBreakup()
+    }
+
+    val autoEarnedBasic = if (isComplianceSlip && resolvedCompBreakupDaily.isConfigured) {
+        earnedCompBreakup.total
+    } else pDays * dailyRateVal
     val autoOtPay = effectiveOtHours * otRatePerHourVal
 
     val earnedBasic = basicOverride?.toDoubleOrNull() ?: autoEarnedBasic
     val otPayVal = otPayOverride?.toDoubleOrNull() ?: autoOtPay
 
     val standardMonthDays = remember(selectedMonthPair.first) { daysInMonth(selectedMonthPair.first).toDouble() }
-    val empHasMonthlyHraOrConv = (hraText.toDoubleOrNull() ?: 0.0) > 0.0 || (conveyanceText.toDoubleOrNull() ?: 0.0) > 0.0
-    val proRataScale = if (empHasMonthlyHraOrConv && standardMonthDays > 0.0) {
-        (pDays / standardMonthDays).coerceIn(0.0, 1.5)
-    } else 1.0
-
-    val earnedHra = (hraText.toDoubleOrNull() ?: 0.0) * proRataScale
-    val earnedConv = (conveyanceText.toDoubleOrNull() ?: 0.0) * proRataScale
     val bonusVal = bonus.toDoubleOrNull() ?: 0.0
     val otherEarnVal = otherEarnings.toDoubleOrNull() ?: 0.0
-    val grossEarnings = earnedBasic + earnedHra + earnedConv + otPayVal + bonusVal + otherEarnVal
+    val grossEarnings = if (isComplianceSlip) {
+        earnedBasic + otPayVal + bonusVal + otherEarnVal
+    } else {
+        earnedBasic + otPayVal + bonusVal + otherEarnVal
+    }
+
+    val pfWageBase = if (isComplianceSlip && (earnedCompBreakup.basic + earnedCompBreakup.da) > 0.0) {
+        earnedCompBreakup.basic + earnedCompBreakup.da
+    } else earnedBasic
 
     // Live 2026 Indian & Maharashtra statutory auto-calculation (BOTH Actual & Compliance sheets)
     val autoStatutory = remember(
         selectedEmployee, activeConfig, sheetType, selectedMonthPair.first,
-        earnedBasic, grossEarnings, dailyRateVal
+        pfWageBase, grossEarnings, dailyRateVal
     ) {
         val emp = selectedEmployee
         if (emp == null) com.example.util.StatutoryBreakdown()
@@ -313,7 +335,7 @@ fun SalarySlipGeneratorScreen(
             config = activeConfig,
             sheetType = sheetType,
             monthYear = selectedMonthPair.first,
-            earnedBasicWages = earnedBasic,
+            earnedBasicWages = pfWageBase,
             grossPay = grossEarnings,
             effectiveDailyRate = dailyRateVal
         )
@@ -346,6 +368,18 @@ fun SalarySlipGeneratorScreen(
             return null
         }
         validationError = null
+        val finalRemarks = if (isComplianceSlip && earnedCompBreakup.isConfigured) {
+            val tag = earnedCompBreakup.toCompactTag()
+            val cleanBase = ComplianceWageBreakup.stripCompactTag(remarks.trim())
+            val maxBase = (296 - tag.length).coerceAtLeast(0)
+            listOf(cleanBase.take(maxBase).trim(' ', '•'), tag).filter { it.isNotEmpty() }.joinToString(" ")
+        } else remarks.trim().take(295)
+        val outBasic = if (isComplianceSlip && earnedCompBreakup.isConfigured) earnedCompBreakup.basic else earnedBasic
+        val outHra = if (isComplianceSlip && earnedCompBreakup.isConfigured) earnedCompBreakup.hra else 0.0
+        val outConv = if (isComplianceSlip && earnedCompBreakup.isConfigured) earnedCompBreakup.conveyance else 0.0
+        val outOtherEarn = if (isComplianceSlip && earnedCompBreakup.isConfigured) {
+            earnedCompBreakup.da + earnedCompBreakup.teaCanteen + earnedCompBreakup.washing + earnedCompBreakup.leaveWithWages + otherEarnVal
+        } else otherEarnVal
         return SalarySlip(
             firmId = emp.firmId,
             firmName = emp.firmName,
@@ -366,12 +400,12 @@ fun SalarySlipGeneratorScreen(
             otDays = effectiveOtDays,
             overtimeHours = effectiveOtHours,
             dailyRateUsed = dailyRateVal,
-            basicSalary = earnedBasic,
-            hra = earnedHra,
-            conveyanceAllowance = earnedConv,
+            basicSalary = outBasic,
+            hra = outHra,
+            conveyanceAllowance = outConv,
             overtimePay = otPayVal,
             bonus = bonusVal,
-            otherEarnings = otherEarnVal,
+            otherEarnings = outOtherEarn,
             pfDeduction = pfVal,
             esiDeduction = esiVal,
             ptrcDeduction = ptrcVal,
@@ -389,7 +423,7 @@ fun SalarySlipGeneratorScreen(
             paymentMode = paymentMode,
             paymentDate = paymentDate,
             languageCode = slipLanguage.code,
-            remarks = remarks.trim()
+            remarks = finalRemarks
         )
     }
 
@@ -513,56 +547,48 @@ fun SalarySlipGeneratorScreen(
 
             // Employee, Month & Sheet Type
             GeneratorCard("Employee & Period") {
-                if (firmOptions.size > 1) {
+                if (firmOptions.size > 1 || availableSites.isNotEmpty()) {
+                    val firmDropdownOptions = remember(firmOptions) {
+                        listOf(FilterDropdownOption(DefaultFirms.ALL_FIRMS_ID, "All Firms")) +
+                            firmOptions.map { f -> FilterDropdownOption(f.id, DefaultFirms.shortLabelFor(f), f.companyName) }
+                    }
+                    val siteDropdownOptions = remember(availableSites) {
+                        listOf(FilterDropdownOption(DefaultSites.ALL_SITES, "All Sites")) +
+                            availableSites.map { s -> FilterDropdownOption(s, s) }
+                    }
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        FilterChip(
-                            selected = filterFirmId == DefaultFirms.ALL_FIRMS_ID,
-                            onClick = { filterFirmId = DefaultFirms.ALL_FIRMS_ID },
-                            label = { Text("All Firms", maxLines = 1) },
-                            modifier = Modifier.testTag("slip_filter_firm_all")
-                        )
-                        firmOptions.forEach { firm ->
-                            FilterChip(
-                                selected = filterFirmId == firm.id,
-                                onClick = {
-                                    filterFirmId = firm.id
-                                    val nextSites = DefaultSites.sitesForFirm(firm, employees)
-                                    if (filterSite != DefaultSites.ALL_SITES &&
-                                        nextSites.none { it.equals(filterSite, ignoreCase = true) }
-                                    ) {
-                                        filterSite = DefaultSites.ALL_SITES
+                        if (firmOptions.size > 1) {
+                            CompactFilterDropdown(
+                                label = "Firm",
+                                selectedValue = filterFirmId,
+                                options = firmDropdownOptions,
+                                onSelect = { nextId ->
+                                    filterFirmId = nextId
+                                    if (nextId != DefaultFirms.ALL_FIRMS_ID) {
+                                        val f = firmOptions.firstOrNull { it.id == nextId }
+                                        val nextSites = if (f != null) DefaultSites.sitesForFirm(f, employees) else emptyList()
+                                        if (filterSite != DefaultSites.ALL_SITES && nextSites.none { it.equals(filterSite, true) }) {
+                                            filterSite = DefaultSites.ALL_SITES
+                                        }
                                     }
                                 },
-                                label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
-                                modifier = Modifier.testTag("slip_filter_firm_${firm.id}")
+                                isHighlighted = filterFirmId != DefaultFirms.ALL_FIRMS_ID,
+                                modifier = Modifier.weight(1f),
+                                testTag = "slip_filter_firm_dropdown"
                             )
                         }
-                    }
-                }
-                if (availableSites.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = effectiveFilterSite == DefaultSites.ALL_SITES,
-                            onClick = { filterSite = DefaultSites.ALL_SITES },
-                            label = { Text("All Sites", maxLines = 1) },
-                            modifier = Modifier.testTag("slip_filter_site_all")
-                        )
-                        availableSites.forEach { site ->
-                            FilterChip(
-                                selected = effectiveFilterSite.equals(site, ignoreCase = true),
-                                onClick = { filterSite = site },
-                                label = { Text(site, maxLines = 1) },
-                                modifier = Modifier.testTag("slip_filter_site_${site.lowercase(Locale.US).replace(" ", "_")}")
+                        if (availableSites.isNotEmpty()) {
+                            CompactFilterDropdown(
+                                label = "Site",
+                                selectedValue = effectiveFilterSite,
+                                options = siteDropdownOptions,
+                                onSelect = { filterSite = it },
+                                isHighlighted = effectiveFilterSite != DefaultSites.ALL_SITES,
+                                modifier = Modifier.weight(1f),
+                                testTag = "slip_filter_site_dropdown"
                             )
                         }
                     }
@@ -804,7 +830,7 @@ fun SalarySlipGeneratorScreen(
             }
 
             // Rates & Auto-Calculated Earnings
-            GeneratorCard("Rates & Earnings (INR)") {
+            GeneratorCard(if (isComplianceSlip) "Compliance Wage Breakup (INR)" else "Mandays & OT Calculation (INR)") {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberField(
                         label = "Daily Rate (₹)",
@@ -831,7 +857,7 @@ fun SalarySlipGeneratorScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberField(
-                        label = "Basic Wage (Auto)",
+                        label = if (isComplianceSlip) "Total Wage Breakup (Auto)" else "Manday Wage (Auto)",
                         value = basicOverride ?: formatCompactDecimal(autoEarnedBasic),
                         onValueChange = { basicOverride = it },
                         modifier = Modifier
@@ -846,6 +872,38 @@ fun SalarySlipGeneratorScreen(
                             .weight(1f)
                             .testTag("slip_ot_pay_input")
                     )
+                }
+                if (isComplianceSlip) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Earned Compliance Breakup (${formatCompactDecimal(pDays)} days)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                            Text(
+                                text = buildList {
+                                    add("BASIC ₹${earnedCompBreakup.basic.roundToLong()}")
+                                    if (earnedCompBreakup.da > 0.0) add("DA ₹${earnedCompBreakup.da.roundToLong()}")
+                                    if (earnedCompBreakup.hra > 0.0) add("HRA ₹${earnedCompBreakup.hra.roundToLong()}")
+                                    if (earnedCompBreakup.teaCanteen > 0.0) add("Tea/Cnt ₹${earnedCompBreakup.teaCanteen.roundToLong()}")
+                                    if (earnedCompBreakup.conveyance > 0.0) add("Conv ₹${earnedCompBreakup.conveyance.roundToLong()}")
+                                    if (earnedCompBreakup.washing > 0.0) add("Wash ₹${earnedCompBreakup.washing.roundToLong()}")
+                                    if (earnedCompBreakup.leaveWithWages > 0.0) add("LWW ₹${earnedCompBreakup.leaveWithWages.roundToLong()}")
+                                }.joinToString(" • "),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     NumberField("Bonus / Inc.", bonus, { bonus = it }, Modifier.weight(1f))

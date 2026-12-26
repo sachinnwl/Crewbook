@@ -3,6 +3,7 @@ package com.example.util
 import com.example.data.model.AdvanceEntry
 import com.example.data.model.AdvanceType
 import com.example.data.model.AttendanceEntry
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DeductionConfig
 import com.example.data.model.Employee
 import com.example.data.model.PaymentStatus
@@ -59,7 +60,9 @@ data class SalarySheetRow(
     val otherDeduction: Double,
     val advanceCarryForward: Double,
     val totalDeductions: Double,
-    val netPay: Double
+    val netPay: Double,
+    val complianceBreakupDaily: ComplianceWageBreakup = ComplianceWageBreakup(),
+    val complianceBreakupEarned: ComplianceWageBreakup = ComplianceWageBreakup()
 ) {
     fun toSalarySlip(
         monthYear: String,
@@ -67,13 +70,27 @@ data class SalarySheetRow(
         languageCode: String = "EN"
     ): SalarySlip {
         val periodLabel = PayrollFormatters.monthLabelFromKey(monthYear)
-        val remarkText = buildList {
+        val isCompliance = sheetType == SalarySheetType.COMPLIANCE
+        val baseRemarkText = buildList {
             add("${sheetType.shortLabel} Sheet")
             if (employee.siteLocation.isNotBlank()) add("Site: ${employee.siteLocation}")
             if (piecePay > 0.0) add("Piece: ${PayrollFormatters.formatNumber(pieceUnits)} × ₹${PayrollFormatters.formatNumber(pieceRate)}")
             if (advanceCarryForward > 0.0) add("Next Mo. Adv: ₹${advanceCarryForward.roundToLong()}")
-            if (attendance.remarks.isNotBlank()) add(attendance.remarks)
+            if (attendance.remarks.isNotBlank()) add(ComplianceWageBreakup.stripCompactTag(attendance.remarks))
         }.joinToString(" • ")
+        val finalRemarks = if (isCompliance && complianceBreakupEarned.isConfigured) {
+            val tag = complianceBreakupEarned.toCompactTag()
+            val maxBase = (296 - tag.length).coerceAtLeast(0)
+            listOf(baseRemarkText.take(maxBase).trim(' ', '•'), tag).filter { it.isNotEmpty() }.joinToString(" ")
+        } else baseRemarkText.take(295)
+
+        val earnedBasicOut = if (isCompliance && complianceBreakupEarned.isConfigured) complianceBreakupEarned.basic else earnedWages
+        val earnedHraOut = if (isCompliance && complianceBreakupEarned.isConfigured) complianceBreakupEarned.hra else 0.0
+        val earnedConvOut = if (isCompliance && complianceBreakupEarned.isConfigured) complianceBreakupEarned.conveyance else 0.0
+        val otherEarnOut = if (isCompliance && complianceBreakupEarned.isConfigured) {
+            complianceBreakupEarned.da + complianceBreakupEarned.teaCanteen +
+                complianceBreakupEarned.washing + complianceBreakupEarned.leaveWithWages + piecePay
+        } else 0.0
 
         return SalarySlip(
             firmId = employee.firmId,
@@ -95,12 +112,12 @@ data class SalarySheetRow(
             otDays = otDays,
             overtimeHours = otHours,
             dailyRateUsed = dailyRate,
-            basicSalary = earnedWages,
-            hra = 0.0,
-            conveyanceAllowance = 0.0,
+            basicSalary = earnedBasicOut,
+            hra = earnedHraOut,
+            conveyanceAllowance = earnedConvOut,
             overtimePay = otPay,
             bonus = 0.0,
-            otherEarnings = 0.0,
+            otherEarnings = otherEarnOut,
             pfDeduction = pfDeduction,
             esiDeduction = esicDeduction,
             ptrcDeduction = ptrcDeduction,
@@ -118,7 +135,7 @@ data class SalarySheetRow(
             paymentMode = "Bank Transfer",
             paymentDate = paymentDate,
             languageCode = languageCode,
-            remarks = remarkText
+            remarks = finalRemarks
         )
     }
 }
@@ -144,7 +161,14 @@ data class SalarySheetTotals(
     val totalOtherDed: Double = 0.0,
     val totalCarryForward: Double = 0.0,
     val totalDeductions: Double = 0.0,
-    val totalNetPay: Double = 0.0
+    val totalNetPay: Double = 0.0,
+    val totalCompBasic: Double = 0.0,
+    val totalCompDa: Double = 0.0,
+    val totalCompHra: Double = 0.0,
+    val totalCompTeaCanteen: Double = 0.0,
+    val totalCompConveyance: Double = 0.0,
+    val totalCompWashing: Double = 0.0,
+    val totalCompLeaveWithWages: Double = 0.0
 )
 
 data class BillingSummary(
@@ -355,7 +379,8 @@ object PayrollCalculator {
         config: DeductionConfig,
         sheetType: SalarySheetType,
         monthYear: String = attendance.monthYear.ifBlank { PayrollFormatters.currentMonthYear() },
-        pendingAdvanceBalance: Double = 0.0
+        pendingAdvanceBalance: Double = 0.0,
+        complianceBreakup: ComplianceWageBreakup? = null
     ): SalarySheetRow {
         fun safeNonNeg(v: Double, max: Double = Double.MAX_VALUE): Double =
             if (v.isFinite()) v.coerceIn(0.0, max) else 0.0
@@ -363,7 +388,20 @@ object PayrollCalculator {
         val hoursPerDay = if (config.hoursPerDay.isFinite()) config.hoursPerDay.coerceIn(1.0, 24.0) else 8.0
         val otMultiplier = if (config.otMultiplier.isFinite()) config.otMultiplier.coerceIn(0.1, 10.0) else 1.0
 
-        val configuredDaily = safeNonNeg(employee.dailyRateFor(sheetType), 500_000.0)
+        val isCompliance = sheetType == SalarySheetType.COMPLIANCE
+        val activeCompBreakupDaily = if (isCompliance && complianceBreakup != null && complianceBreakup.isConfigured) {
+            complianceBreakup.sanitized()
+        } else if (isCompliance) {
+            val baseRate = safeNonNeg(employee.dailyRateFor(sheetType), 500_000.0).takeIf { it > 0.0 }
+                ?: if (safeNonNeg(employee.baseMonthlySalary) > 0.0) round2(safeNonNeg(employee.baseMonthlySalary) / 26.0) else 0.0
+            ComplianceWageBreakup(basic = baseRate)
+        } else ComplianceWageBreakup()
+
+        val configuredDaily = if (isCompliance && complianceBreakup != null && complianceBreakup.isConfigured) {
+            activeCompBreakupDaily.total
+        } else {
+            safeNonNeg(employee.dailyRateFor(sheetType), 500_000.0)
+        }
         val dailyRate = when {
             configuredDaily > 0.0 -> configuredDaily
             safeNonNeg(employee.baseMonthlySalary) > 0.0 -> round2(safeNonNeg(employee.baseMonthlySalary) / 26.0)
@@ -392,7 +430,12 @@ object PayrollCalculator {
             roundRupee(pieceUnits * effectivePieceRate)
         } else 0.0
 
-        val earnedWages = roundRupee(presentDays * dailyRate) + piecePay
+        val earnedBreakup = if (isCompliance) activeCompBreakupDaily.proRated(presentDays) else ComplianceWageBreakup()
+        val earnedWages = if (isCompliance && complianceBreakup != null && complianceBreakup.isConfigured) {
+            earnedBreakup.total + piecePay
+        } else {
+            roundRupee(presentDays * dailyRate) + piecePay
+        }
         val otPay = when {
             configuredOtHourly > 0.0 && otHours > 0.0 -> roundRupee(otHours * configuredOtHourly)
             otDays > 0.0 && otHours > 0.0 && kotlin.math.abs(otHours - otDays * hoursPerDay) <= 0.08 ->
@@ -403,12 +446,16 @@ object PayrollCalculator {
         }
         val grossPay = (earnedWages + otPay).let { if (it.isFinite()) it else 0.0 }
 
+        val pfWageBase = if (isCompliance && (earnedBreakup.basic + earnedBreakup.da) > 0.0) {
+            earnedBreakup.basic + earnedBreakup.da
+        } else earnedWages
+
         val statutory = calculateStatutory(
             employee = employee,
             config = config,
             sheetType = sheetType,
             monthYear = monthYear,
-            earnedBasicWages = earnedWages,
+            earnedBasicWages = pfWageBase,
             grossPay = grossPay,
             effectiveDailyRate = dailyRate
         )
@@ -462,7 +509,9 @@ object PayrollCalculator {
             otherDeduction = otherDed,
             advanceCarryForward = roundRupee(carryForward),
             totalDeductions = totalDeductions,
-            netPay = netPay
+            netPay = netPay,
+            complianceBreakupDaily = activeCompBreakupDaily,
+            complianceBreakupEarned = earnedBreakup
         )
     }
 
@@ -488,7 +537,14 @@ object PayrollCalculator {
             totalOtherDed = rows.sumOf { it.otherDeduction },
             totalCarryForward = rows.sumOf { it.advanceCarryForward },
             totalDeductions = rows.sumOf { it.totalDeductions },
-            totalNetPay = rows.sumOf { it.netPay }
+            totalNetPay = rows.sumOf { it.netPay },
+            totalCompBasic = rows.sumOf { it.complianceBreakupEarned.basic },
+            totalCompDa = rows.sumOf { it.complianceBreakupEarned.da },
+            totalCompHra = rows.sumOf { it.complianceBreakupEarned.hra },
+            totalCompTeaCanteen = rows.sumOf { it.complianceBreakupEarned.teaCanteen },
+            totalCompConveyance = rows.sumOf { it.complianceBreakupEarned.conveyance },
+            totalCompWashing = rows.sumOf { it.complianceBreakupEarned.washing },
+            totalCompLeaveWithWages = rows.sumOf { it.complianceBreakupEarned.leaveWithWages }
         )
 
     fun calculateBillingSummary(

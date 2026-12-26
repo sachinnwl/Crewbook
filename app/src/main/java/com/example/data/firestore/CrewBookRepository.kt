@@ -8,6 +8,7 @@ import com.example.data.model.AttendanceEntry
 import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.CandidateStage
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
@@ -2405,8 +2406,36 @@ class CrewBookRepository(
     // ---- Worker Skill Levels & Standard Rate Cards (with Live Permission-Free Cloud Registry Fallback) ----
     private data class SkillRegistryPayload(
         val skills: List<SkillLevel> = emptyList(),
-        val assignments: Map<String, String> = emptyMap()
+        val assignments: Map<String, String> = emptyMap(),
+        val empCompBreakups: Map<String, ComplianceWageBreakup> = emptyMap()
     )
+
+    private fun parseBreakupJson(obj: JSONObject?): ComplianceWageBreakup {
+        if (obj == null) return ComplianceWageBreakup()
+        fun d(k: String): Double = obj.optDouble(k, 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        return ComplianceWageBreakup(
+            basic = d("basic"),
+            da = d("da"),
+            hra = d("hra"),
+            teaCanteen = d("teaCanteen"),
+            conveyance = d("conveyance"),
+            washing = d("washing"),
+            leaveWithWages = d("leaveWithWages")
+        ).sanitized()
+    }
+
+    private fun breakupToJson(bk: ComplianceWageBreakup): JSONObject {
+        val s = bk.sanitized()
+        return JSONObject().apply {
+            put("basic", s.basic)
+            put("da", s.da)
+            put("hra", s.hra)
+            put("teaCanteen", s.teaCanteen)
+            put("conveyance", s.conveyance)
+            put("washing", s.washing)
+            put("leaveWithWages", s.leaveWithWages)
+        }
+    }
 
     private fun parseSkillRegistryJson(rawJson: String): SkillRegistryPayload {
         if (rawJson.isBlank()) return SkillRegistryPayload()
@@ -2419,6 +2448,17 @@ class CrewBookRepository(
                     val id = obj.optString("id", "").trim()
                     val name = obj.optString("name", "").trim()
                     if (id.isEmpty() || name.isEmpty()) continue
+                    val nestedBreakup = obj.optJSONObject("complianceBreakup")?.let { parseBreakupJson(it) }
+                    val flatBreakup = ComplianceWageBreakup(
+                        basic = obj.optDouble("compBasic", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        da = obj.optDouble("compDa", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        hra = obj.optDouble("compHra", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        teaCanteen = obj.optDouble("compTeaCanteen", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        conveyance = obj.optDouble("compConveyance", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        washing = obj.optDouble("compWashing", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        leaveWithWages = obj.optDouble("compLeaveWithWages", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                    ).sanitized()
+                    val finalBreakup = if (nestedBreakup != null && nestedBreakup.isConfigured) nestedBreakup else flatBreakup
                     add(
                         SkillLevel(
                             id = id,
@@ -2432,6 +2472,7 @@ class CrewBookRepository(
                             actualOtHourlyRate = obj.optDouble("actualOtHourlyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
                             complianceDailyRate = obj.optDouble("complianceDailyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
                             complianceOtHourlyRate = obj.optDouble("complianceOtHourlyRate", 0.0).takeIf { it.isFinite() } ?: 0.0,
+                            complianceBreakup = finalBreakup,
                             sortOrder = obj.optInt("sortOrder", 0),
                             notes = obj.optString("notes", "").trim()
                         )
@@ -2448,15 +2489,26 @@ class CrewBookRepository(
                     assignments[empId] = skillId
                 }
             }
-            SkillRegistryPayload(skills = skills, assignments = assignments)
+            val empBkObj = root.optJSONObject("empCompBreakups") ?: JSONObject()
+            val empCompBreakups = mutableMapOf<String, ComplianceWageBreakup>()
+            val bkKeys = empBkObj.keys()
+            while (bkKeys.hasNext()) {
+                val empId = bkKeys.next()
+                val bk = parseBreakupJson(empBkObj.optJSONObject(empId))
+                if (empId.isNotBlank() && bk.isConfigured) {
+                    empCompBreakups[empId] = bk
+                }
+            }
+            SkillRegistryPayload(skills = skills, assignments = assignments, empCompBreakups = empCompBreakups)
         }.getOrElse { SkillRegistryPayload() }
     }
 
     private fun serializeSkillRegistry(payload: SkillRegistryPayload): String {
         val root = JSONObject()
-        root.put("v", 2)
+        root.put("v", 3)
         val arr = JSONArray()
         payload.skills.sortedWith(compareBy({ it.firmId }, { it.siteLocation }, { it.sortOrder }, { it.name.lowercase(Locale.US) })).forEach { sk ->
+            val bk = sk.complianceBreakup.sanitized()
             arr.put(
                 JSONObject().apply {
                     put("id", sk.id)
@@ -2468,6 +2520,13 @@ class CrewBookRepository(
                     put("actualOtHourlyRate", sk.actualOtHourlyRate.coerceIn(0.0, 100_000.0))
                     put("complianceDailyRate", sk.complianceDailyRate.coerceIn(0.0, 500_000.0))
                     put("complianceOtHourlyRate", sk.complianceOtHourlyRate.coerceIn(0.0, 100_000.0))
+                    put("compBasic", bk.basic)
+                    put("compDa", bk.da)
+                    put("compHra", bk.hra)
+                    put("compTeaCanteen", bk.teaCanteen)
+                    put("compConveyance", bk.conveyance)
+                    put("compWashing", bk.washing)
+                    put("compLeaveWithWages", bk.leaveWithWages)
                     put("sortOrder", sk.sortOrder)
                     put("notes", sk.notes)
                 }
@@ -2479,7 +2538,39 @@ class CrewBookRepository(
             if (empId.isNotBlank() && skillId.isNotBlank()) assignObj.put(empId, skillId)
         }
         root.put("assignments", assignObj)
+        val empBkObj = JSONObject()
+        payload.empCompBreakups.forEach { (empId, bk) ->
+            val clean = bk.sanitized()
+            if (empId.isNotBlank() && clean.isConfigured) {
+                empBkObj.put(empId, breakupToJson(clean))
+            }
+        }
+        root.put("empCompBreakups", empBkObj)
         return root.toString()
+    }
+
+    fun observeEmployeeComplianceBreakups(userId: String): Flow<Map<String, ComplianceWageBreakup>> =
+        observeSkillRegistry(userId).map { it.empCompBreakups }
+
+    suspend fun saveEmployeeComplianceBreakup(
+        userId: String,
+        employeeId: String,
+        breakup: ComplianceWageBreakup
+    ): Result<Unit> = try {
+        val uid = requireMatchingUid(userId)
+        val cleanId = employeeId.trim()
+        require(cleanId.isNotEmpty()) { "Employee ID is required." }
+        val current = readSkillRegistry(uid)
+        val next = current.empCompBreakups.toMutableMap()
+        val sanitized = breakup.sanitized()
+        if (sanitized.isConfigured) next[cleanId] = sanitized else next.remove(cleanId)
+        writeSkillRegistry(uid, current.copy(empCompBreakups = next))
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "users/$userId/profile/$SKILL_REGISTRY_PROFILE_ID")
+        Result.failure(e)
     }
 
     private fun observeSkillRegistry(userId: String): Flow<SkillRegistryPayload> =
@@ -2588,6 +2679,8 @@ class CrewBookRepository(
             val cleanSite = skill.siteLocation.trim()
                 .takeIf { it.isNotEmpty() && !it.equals(DefaultSites.ALL_SITES, true) }
                 ?.let { DefaultSites.canonicalSiteName(it) }.orEmpty()
+            val cleanBreakup = skill.complianceBreakup.sanitized()
+            val resolvedCompDaily = if (cleanBreakup.isConfigured) cleanBreakup.total else skill.complianceDailyRate.coerceIn(0.0, 500_000.0)
             val normalizedSkill = skill.copy(
                 id = resolvedId,
                 firmId = cleanFirmId,
@@ -2596,8 +2689,9 @@ class CrewBookRepository(
                 shortCode = skill.shortCode.trim().uppercase(Locale.US).take(12),
                 actualDailyRate = skill.actualDailyRate.coerceIn(0.0, 500_000.0),
                 actualOtHourlyRate = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0),
-                complianceDailyRate = skill.complianceDailyRate.coerceIn(0.0, 500_000.0),
+                complianceDailyRate = resolvedCompDaily,
                 complianceOtHourlyRate = skill.complianceOtHourlyRate.coerceIn(0.0, 100_000.0),
+                complianceBreakup = cleanBreakup,
                 sortOrder = skill.sortOrder.coerceIn(0, 10_000),
                 notes = skill.notes.trim().take(250)
             )
@@ -2754,7 +2848,18 @@ class CrewBookRepository(
                 }
             }
             runCatching {
-                updateSkillRegistryAssignments(uid, uniqueIds.associateWith { skill.id.trim() })
+                val cur = readSkillRegistry(uid)
+                val nextAssign = cur.assignments.toMutableMap()
+                val nextEmpBk = cur.empCompBreakups.toMutableMap()
+                val skillBk = skill.complianceBreakup.sanitized()
+                uniqueIds.forEach { empId ->
+                    nextAssign[empId] = skill.id.trim()
+                    if (applyComplianceRates) {
+                        if (skillBk.isConfigured) nextEmpBk[empId] = skillBk
+                        else nextEmpBk.remove(empId)
+                    }
+                }
+                writeSkillRegistry(uid, cur.copy(assignments = nextAssign, empCompBreakups = nextEmpBk))
             }
             Result.success(uniqueIds.size)
         } catch (e: CancellationException) {
