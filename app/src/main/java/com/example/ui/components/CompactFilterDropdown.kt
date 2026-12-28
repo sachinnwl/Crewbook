@@ -59,15 +59,15 @@ fun <T> CompactFilterDropdown(
 
     Box(modifier = modifier) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(10.dp),
             color = if (isHighlighted) {
-                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f)
+                MaterialTheme.colorScheme.primaryContainer
             } else {
                 MaterialTheme.colorScheme.surface
             },
             border = BorderStroke(
                 1.dp,
-                if (isHighlighted) MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
+                if (isHighlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
                 else MaterialTheme.colorScheme.outlineVariant
             ),
             modifier = Modifier
@@ -96,7 +96,7 @@ fun <T> CompactFilterDropdown(
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (isHighlighted) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
+                            MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
                             MaterialTheme.colorScheme.onSurface
                         },

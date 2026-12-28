@@ -45,13 +45,22 @@ data class UpdateConfig(
         get() = normalizedRepo != null
 }
 
+data class ReleaseChangelogSection(
+    val title: String,
+    val items: List<String>
+)
+
 data class UpdateMetadata(
     val versionCode: Int,
     val versionName: String,
     val apkUrl: String,
     val releaseNotes: String,
     val publishedAt: String,
-    val changes: List<String> = emptyList()
+    val changes: List<String> = emptyList(),
+    val sourceLabel: String = "Branch Manifest",
+    val releaseTag: String = "",
+    val assetApiUrl: String = "",
+    val changelogSections: List<ReleaseChangelogSection> = emptyList()
 )
 
 sealed interface UpdateState {
@@ -61,7 +70,8 @@ sealed interface UpdateState {
     data class UpToDate(
         val currentVersionName: String,
         val currentVersionCode: Int,
-        val checkedAtMs: Long
+        val checkedAtMs: Long,
+        val sourceLabel: String = "GitHub"
     ) : UpdateState
     data class UpdateAvailable(
         val metadata: UpdateMetadata,
@@ -100,7 +110,7 @@ object AppUpdater {
     private const val READ_TIMEOUT_MS = 30_000
     private const val MANIFEST_CONNECT_TIMEOUT_MS = 10_000
     private const val MANIFEST_READ_TIMEOUT_MS = 12_000
-    private const val MANIFEST_TOTAL_TIMEOUT_MS = 24_000L
+    private const val MANIFEST_TOTAL_TIMEOUT_MS = 28_000L
 
     private val GITHUB_AUTH_HOSTS = setOf(
         "raw.githubusercontent.com",
@@ -178,6 +188,11 @@ object AppUpdater {
         return "$owner/$repo"
     }
 
+    fun latestReleaseApiUrl(config: UpdateConfig): String? {
+        val repo = config.normalizedRepo ?: return null
+        return "https://api.github.com/repos/$repo/releases/latest"
+    }
+
     fun apiVersionManifestUrl(config: UpdateConfig): String? {
         val repo = config.normalizedRepo ?: return null
         val branch = Uri.encode(config.cleanBranch)
@@ -212,6 +227,208 @@ object AppUpdater {
         }
     }
 
+    /**
+     * Parses version name and build code from CrewBook release tags like:
+     * "v3.7-b25", "v4.0-b26-a1b2c3d", "v4.0-build26".
+     */
+    fun parseTagVersion(tagName: String): Pair<String, Int>? {
+        val clean = tagName.trim()
+        if (clean.isEmpty()) return null
+        val match = Regex("^v?([0-9]+(?:\\.[0-9]+)*)[-_](?:b|build)([0-9]+)(?:[-_].*)?$", RegexOption.IGNORE_CASE)
+            .matchEntire(clean)
+            ?: return null
+        val versionName = match.groupValues[1]
+        val versionCode = match.groupValues[2].toIntOrNull() ?: return null
+        return if (versionCode > 0) versionName to versionCode else null
+    }
+
+    private fun stripInlineMarkdown(raw: String): String {
+        return raw
+            .replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+            .replace(Regex("`([^`]+)`"), "$1")
+            .replace(Regex("\\[([^\\]]+)\\]\\([^)]+\\)"), "$1")
+            .trim()
+    }
+
+    /**
+     * Converts GitHub Release markdown changelog bodies produced by release.yml into
+     * structured sections (Highlights, New Features, Bug Fixes, Improvements & Maintenance).
+     */
+    fun parseMarkdownChangelogSections(markdown: String): List<ReleaseChangelogSection> {
+        if (markdown.isBlank()) return emptyList()
+        val sections = mutableListOf<ReleaseChangelogSection>()
+        var currentTitle: String? = null
+        var currentItems = mutableListOf<String>()
+
+        fun flush() {
+            val title = currentTitle
+            if (!title.isNullOrBlank() && currentItems.isNotEmpty()) {
+                sections += ReleaseChangelogSection(title = title, items = currentItems.toList())
+            }
+            currentItems = mutableListOf()
+        }
+
+        markdown.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+            if (line.startsWith("|") || line.startsWith("---")) return@forEach
+            if (line.startsWith("**Full Changelog:**", ignoreCase = true) ||
+                line.startsWith("Full Changelog:", ignoreCase = true) ||
+                line.startsWith("**Downloads:**", ignoreCase = true)
+            ) {
+                flush()
+                currentTitle = null
+                return@forEach
+            }
+            if (line.startsWith("### ")) {
+                flush()
+                currentTitle = stripInlineMarkdown(line.removePrefix("### ").trim())
+                return@forEach
+            }
+            if (line.startsWith("## ")) {
+                flush()
+                currentTitle = null
+                return@forEach
+            }
+            if (currentTitle != null && (line.startsWith("- ") || line.startsWith("* "))) {
+                val clean = stripInlineMarkdown(line.substring(2))
+                if (clean.isNotEmpty()) currentItems += clean
+            }
+        }
+        flush()
+        return sections
+    }
+
+    fun parseVersionJson(
+        body: String,
+        sourceLabel: String = "Branch Manifest",
+        releaseTag: String = "",
+        assetApiUrl: String = "",
+        changelogSections: List<ReleaseChangelogSection> = emptyList(),
+        apkUrlOverride: String? = null
+    ): Result<UpdateMetadata> {
+        return try {
+            val json = JSONObject(body)
+            val versionCode = json.optInt("versionCode", -1)
+            val versionName = json.optString("versionName", "").trim()
+            val apkUrl = (apkUrlOverride ?: json.optString("apkUrl", "CrewBook.apk")).trim()
+            val releaseNotes = json.optString("releaseNotes", "").trim()
+            val publishedAt = json.optString("publishedAt", "").trim()
+            val changesArray = json.optJSONArray("changes")
+            val changes = buildList {
+                if (changesArray != null) {
+                    for (i in 0 until changesArray.length()) {
+                        val item = changesArray.optString(i, "").trim()
+                        if (item.isNotEmpty()) add(item)
+                    }
+                }
+            }
+            if (versionCode <= 0 || versionName.isEmpty()) {
+                return Result.failure(IllegalStateException("Invalid version.json format on GitHub."))
+            }
+            Result.success(
+                UpdateMetadata(
+                    versionCode = versionCode,
+                    versionName = versionName,
+                    apkUrl = apkUrl,
+                    releaseNotes = releaseNotes,
+                    publishedAt = publishedAt,
+                    changes = changes,
+                    sourceLabel = sourceLabel,
+                    releaseTag = releaseTag,
+                    assetApiUrl = assetApiUrl,
+                    changelogSections = changelogSections
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Invalid version.json format on GitHub."))
+        }
+    }
+
+    /**
+     * Parses GitHub's `/releases/latest` JSON payload. Prefers `version.json` asset for exact
+     * build numbers, falling back to `tag_name` (`v<name>-b<code>`). Requires an `.apk` asset.
+     */
+    fun parseReleaseJson(
+        releaseJson: String,
+        config: UpdateConfig,
+        versionJsonFromAsset: String? = null
+    ): Result<UpdateMetadata> {
+        return try {
+            val json = JSONObject(releaseJson)
+            val tagName = json.optString("tag_name", "").trim()
+            val publishedAt = json.optString("published_at", "").take(10).trim()
+            val bodyMd = json.optString("body", "")
+            val assets = json.optJSONArray("assets")
+                ?: return Result.failure(IllegalStateException("Latest GitHub Release has no attached APK."))
+
+            var apkBrowserUrl = ""
+            var apkApiUrl = ""
+            var exactMatchFound = false
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name", "").trim()
+                if (!name.endsWith(".apk", ignoreCase = true)) continue
+                val isExact = name.equals("CrewBook.apk", ignoreCase = true)
+                if (isExact || !exactMatchFound) {
+                    apkBrowserUrl = asset.optString("browser_download_url", "").trim()
+                    apkApiUrl = asset.optString("url", "").trim()
+                    if (isExact) exactMatchFound = true
+                }
+            }
+
+            if (apkBrowserUrl.isBlank() && apkApiUrl.isBlank()) {
+                return Result.failure(IllegalStateException("Latest GitHub Release has no APK asset."))
+            }
+
+            val useApiAsset = config.githubToken.isNotBlank() && apkApiUrl.isNotBlank()
+            val chosenApkUrl = if (useApiAsset) apkApiUrl else apkBrowserUrl.ifBlank { apkApiUrl }
+            val sections = parseMarkdownChangelogSections(bodyMd)
+            val flatBullets = sections.flatMap { s -> s.items }
+
+            if (!versionJsonFromAsset.isNullOrBlank()) {
+                val parsed = parseVersionJson(
+                    body = versionJsonFromAsset,
+                    sourceLabel = "GitHub Release",
+                    releaseTag = tagName,
+                    assetApiUrl = apkApiUrl,
+                    changelogSections = sections,
+                    apkUrlOverride = chosenApkUrl
+                )
+                if (parsed.isSuccess) {
+                    val m = parsed.getOrThrow()
+                    return Result.success(
+                        m.copy(
+                            publishedAt = m.publishedAt.ifBlank { publishedAt },
+                            changes = m.changes.ifEmpty { flatBullets },
+                            releaseNotes = m.releaseNotes.ifBlank { bodyMd.take(600).trim() }
+                        )
+                    )
+                }
+            }
+
+            val tagVersion = parseTagVersion(tagName)
+                ?: return Result.failure(IllegalStateException("Release tag \"$tagName\" missing version/build info."))
+
+            Result.success(
+                UpdateMetadata(
+                    versionCode = tagVersion.second,
+                    versionName = tagVersion.first,
+                    apkUrl = chosenApkUrl,
+                    releaseNotes = bodyMd.take(600).trim(),
+                    publishedAt = publishedAt,
+                    changes = flatBullets,
+                    sourceLabel = "GitHub Release",
+                    releaseTag = tagName,
+                    assetApiUrl = apkApiUrl,
+                    changelogSections = sections
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("Could not parse GitHub Release metadata."))
+        }
+    }
+
     private fun withCacheBusterIfRawGitHub(urlString: String): String {
         return try {
             val host = URL(urlString).host.lowercase(Locale.US)
@@ -229,21 +446,49 @@ object AppUpdater {
     suspend fun checkForUpdates(config: UpdateConfig): Result<UpdateMetadata> =
         withContext(Dispatchers.IO) {
             try {
-                val apiUrl = apiVersionManifestUrl(config)
+                val releaseUrl = latestReleaseApiUrl(config)
                     ?: return@withContext Result.failure(
                         IllegalArgumentException("Enter a valid GitHub repository (e.g., username/CrewBook).")
                     )
+                val apiUrl = apiVersionManifestUrl(config)!!
                 val rawUrl = versionManifestUrl(config)!!
 
-                // Try GitHub Contents API first (no 5-minute CDN cache), fall back to raw.githubusercontent.com
-                val body = withTimeout(MANIFEST_TOTAL_TIMEOUT_MS) {
+                withTimeout(MANIFEST_TOTAL_TIMEOUT_MS) {
+                    // 1. Try GitHub Releases (Latest) first so CI-built APKs & categorized changelogs sync directly.
+                    val relRes = fetchManifestJson(
+                        urlString = releaseUrl,
+                        token = config.githubToken,
+                        acceptHeader = "application/vnd.github+json",
+                        branch = config.cleanBranch
+                    )
+                    if (relRes.isSuccess) {
+                        val relBody = relRes.getOrThrow()
+                        val versionAssetBody = fetchReleaseVersionJsonAsset(relBody, config)
+                        val parsedRelease = parseReleaseJson(relBody, config, versionAssetBody)
+                        if (parsedRelease.isSuccess) {
+                            return@withTimeout parsedRelease
+                        }
+                    } else if (relRes.exceptionOrNull()?.message?.contains("Access denied", ignoreCase = true) == true) {
+                        // Only abort immediately on explicit auth errors if raw fallback would also fail.
+                        val fallbackCheck = fetchManifestJson(
+                            urlString = rawUrl,
+                            token = config.githubToken,
+                            acceptHeader = "*/*",
+                            branch = config.cleanBranch
+                        )
+                        if (fallbackCheck.isFailure) {
+                            return@withTimeout Result.failure(relRes.exceptionOrNull()!!)
+                        }
+                    }
+
+                    // 2. Fallback to branch version.json (Contents API -> raw.githubusercontent.com)
                     val apiResult = fetchManifestJson(
                         urlString = apiUrl,
                         token = config.githubToken,
                         acceptHeader = "application/vnd.github.raw+json",
                         branch = config.cleanBranch
                     )
-                    if (apiResult.isSuccess) {
+                    val body = if (apiResult.isSuccess) {
                         apiResult.getOrThrow()
                     } else {
                         val rawResult = fetchManifestJson(
@@ -265,38 +510,8 @@ object AppUpdater {
                             throw preferred ?: IllegalStateException("Could not reach GitHub.")
                         }
                     }
+                    parseVersionJson(body, sourceLabel = "Branch (${config.cleanBranch})")
                 }
-
-                val json = JSONObject(body)
-                val versionCode = json.optInt("versionCode", -1)
-                val versionName = json.optString("versionName", "").trim()
-                val apkUrl = json.optString("apkUrl", "CrewBook.apk").trim()
-                val releaseNotes = json.optString("releaseNotes", "").trim()
-                val publishedAt = json.optString("publishedAt", "").trim()
-                val changesArray = json.optJSONArray("changes")
-                val changes = buildList {
-                    if (changesArray != null) {
-                        for (i in 0 until changesArray.length()) {
-                            val item = changesArray.optString(i, "").trim()
-                            if (item.isNotEmpty()) add(item)
-                        }
-                    }
-                }
-                if (versionCode <= 0 || versionName.isEmpty()) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Invalid version.json format on GitHub.")
-                    )
-                }
-                Result.success(
-                    UpdateMetadata(
-                        versionCode = versionCode,
-                        versionName = versionName,
-                        apkUrl = apkUrl,
-                        releaseNotes = releaseNotes,
-                        publishedAt = publishedAt,
-                        changes = changes
-                    )
-                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -308,6 +523,26 @@ object AppUpdater {
                 )
             }
         }
+
+    private fun fetchReleaseVersionJsonAsset(releaseJson: String, config: UpdateConfig): String? {
+        return try {
+            val assets = JSONObject(releaseJson).optJSONArray("assets") ?: return null
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                if (!asset.optString("name", "").equals("version.json", ignoreCase = true)) continue
+                val apiUrl = asset.optString("url", "").trim()
+                val browserUrl = asset.optString("browser_download_url", "").trim()
+                val target = if (config.githubToken.isNotBlank() && apiUrl.isNotBlank()) apiUrl else browserUrl
+                if (target.isBlank()) continue
+                val accept = if (target == apiUrl && config.githubToken.isNotBlank()) "application/octet-stream" else "*/*"
+                val res = fetchManifestJson(target, config.githubToken, accept, config.cleanBranch)
+                if (res.isSuccess) return res.getOrThrow()
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     private fun fetchManifestJson(
         urlString: String,
@@ -360,20 +595,17 @@ object AppUpdater {
         val finalFile = File(updatesDir, UPDATE_APK_NAME)
         if (partFile.exists()) partFile.delete()
 
-        try {
-            val freshApkUrl = withCacheBusterIfRawGitHub(apkUrl)
+        fun attemptStream(urlToFetch: String, useOctetStream: Boolean): Int {
+            val freshUrl = withCacheBusterIfRawGitHub(urlToFetch)
             val conn = openHttpsConnection(
-                urlString = freshApkUrl,
+                urlString = freshUrl,
                 token = config.githubToken,
-                noCache = true
+                noCache = true,
+                acceptHeader = if (useOctetStream) "application/octet-stream" else "*/*"
             )
-            try {
+            return try {
                 val code = conn.responseCode
-                if (code !in 200..299) {
-                    return@withContext Result.failure(
-                        IllegalStateException("Download failed (HTTP $code). Verify CrewBook.apk is pushed to GitHub.")
-                    )
-                }
+                if (code !in 200..299) return code
                 val totalBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                     conn.contentLengthLong
                 } else {
@@ -399,8 +631,28 @@ object AppUpdater {
                     }
                 }
                 onProgress(downloaded, totalBytes)
+                code
             } finally {
                 conn.disconnect()
+            }
+        }
+
+        try {
+            val isApiAssetUrl = metadata.assetApiUrl.isNotBlank() && apkUrl == metadata.assetApiUrl
+            var httpCode = attemptStream(apkUrl, useOctetStream = isApiAssetUrl)
+            // Retry via GitHub API asset endpoint for private repos if browser_download_url was blocked.
+            if (httpCode in listOf(401, 403, 404) &&
+                config.githubToken.isNotBlank() &&
+                metadata.assetApiUrl.isNotBlank() &&
+                !isApiAssetUrl
+            ) {
+                if (partFile.exists()) partFile.delete()
+                httpCode = attemptStream(metadata.assetApiUrl, useOctetStream = true)
+            }
+            if (httpCode !in 200..299) {
+                return@withContext Result.failure(
+                    IllegalStateException("Download failed (HTTP $httpCode). Verify CrewBook.apk is published on GitHub.")
+                )
             }
 
             if (!partFile.exists() || partFile.length() < 10_000L) {
@@ -420,9 +672,9 @@ object AppUpdater {
                 }.getOrDefault("")
                 partFile.delete()
                 val msg = if (snippet.contains("git-lfs.github.com", ignoreCase = true)) {
-                    "CrewBook.apk is stored as a Git LFS pointer. Commit the binary APK directly to GitHub (without LFS)."
+                    "CrewBook.apk is stored as a Git LFS pointer. Attach the binary APK directly to the GitHub Release."
                 } else {
-                    "Downloaded file is not a valid APK. Make sure CrewBook.apk is committed directly on GitHub."
+                    "Downloaded file is not a valid APK. Make sure CrewBook.apk is attached to the GitHub Release."
                 }
                 return@withContext Result.failure(IllegalStateException(msg))
             }
@@ -493,6 +745,7 @@ object AppUpdater {
                     useCaches = false
                 }
                 val cleanToken = token.trim()
+                // Never forward GitHub tokens to third-party/CDN redirect targets.
                 if (cleanToken.isNotEmpty() && url.host.lowercase(Locale.US) in GITHUB_AUTH_HOSTS) {
                     setRequestProperty("Authorization", "Bearer $cleanToken")
                 }
@@ -706,7 +959,6 @@ class AppUpdaterController(
             }
             return
         }
-        // Never interrupt an active APK download. For checks, allow a manual check to cancel & retry.
         if (_state.value is UpdateState.Downloading) return
         if (!manual && _state.value is UpdateState.Checking) return
 
@@ -726,7 +978,7 @@ class AppUpdaterController(
                             val resolvedUrl = AppUpdater.resolveApkUrl(stampedCfg, metadata.apkUrl)
                             if (resolvedUrl == null) {
                                 _state.value = UpdateState.Error(
-                                    "version.json has an invalid APK download URL.",
+                                    "Release has an invalid APK download URL.",
                                     manual = manual
                                 )
                             } else {
@@ -737,7 +989,8 @@ class AppUpdaterController(
                             _state.value = UpdateState.UpToDate(
                                 currentVersionName = AppUpdater.currentVersionName,
                                 currentVersionCode = AppUpdater.currentVersionCode,
-                                checkedAtMs = nowMs
+                                checkedAtMs = nowMs,
+                                sourceLabel = metadata.sourceLabel
                             )
                         }
                     },

@@ -39,21 +39,21 @@ private val LightColorScheme = lightColorScheme(
 
 private val DarkColorScheme = darkColorScheme(
     primary = DarkPrimary,
-    onPrimary = SlateNavyDark,
+    onPrimary = Color(0xFF022C22),
     primaryContainer = DarkPrimaryContainer,
-    onPrimaryContainer = Color(0xFFE0EEFC),
+    onPrimaryContainer = Color(0xFFA7F3D0),
     secondary = DarkSecondary,
-    onSecondary = Color(0xFF422006),
+    onSecondary = Color(0xFF451A03),
     secondaryContainer = DarkSecondaryContainer,
     onSecondaryContainer = Color(0xFFFDE68A),
     tertiary = DarkTertiary,
     onTertiary = Color(0xFF042F2E),
     tertiaryContainer = DarkTertiaryContainer,
     onTertiaryContainer = Color(0xFFCCFBF1),
-    error = Color(0xFFFCA5A5),
-    onError = Color(0xFF450A0A),
-    errorContainer = Color(0xFF7F1D1D),
-    onErrorContainer = Color(0xFFFEE2E2),
+    error = Color(0xFFFB7185),
+    onError = Color(0xFF4C0519),
+    errorContainer = Color(0xFF4C0519),
+    onErrorContainer = Color(0xFFFFE4E6),
     background = DarkBackground,
     onBackground = DarkOnBackground,
     surface = DarkSurface,
@@ -64,11 +64,12 @@ private val DarkColorScheme = darkColorScheme(
     outlineVariant = DarkOutlineVariant
 )
 
+// Precision fintech shape hierarchy (crisper corners, refined card feel)
 private val CrewBookShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp),
+    extraLarge = RoundedCornerShape(22.dp)
 )
 
 @Composable

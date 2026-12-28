@@ -1,14 +1,14 @@
 {
-  "versionCode": 25,
-  "versionName": "3.7",
+  "versionCode": 26,
+  "versionName": "4.0",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v3.7 (Build 25): Clean dropdown filters (Crew defaults to Active), 7-part Compliance rate breakup with mismatch confirmation, strict Actual vs Compliance Salary Sheets/Slips, and instant Offer/Appointment Letter & Experience Certificate generation with missing-field popup across Android and Desktop.",
+  "releaseNotes": "CrewBook v4.0 (Build 26): Executive Fintech-Grade overhaul (Crisp Slate & Emerald) across Android and Desktop Web, collapsible Desktop sidebar with SVG icon rail, Ctrl+K/Cmd+K Quick Jump command palette, high-density sticky payroll tables, and GitHub Releases in-app updater with categorized changelogs.",
   "changes": [
-    "Clean Dropdown Filters & Active Default: Converted overflowing horizontal scrolling filter chips across Crew List (Firm & Site switchers above search untouched), Salary Slips, Salary Sheets, Skill Levels, Advances, and RA Bills into compact dropdown menus. Crew List defaults to Active workers.",
-    "Compliance 7-Part Rate Breakup & Mismatch Confirmation: Added BASIC, DA, HRA, TEA/CANTEEN ALLOWANCE, CONVEYANCE, WASHING ALLOWANCE, LEAVE WITH WAGES, and live auto-sum TOTAL inside Skill Levels and Employee forms (synced live Android ↔ Desktop). Compares TOTAL against previously assigned Compliance daily rate and asks for confirmation before saving if different.",
-    "Strict Actual Salary Sheet & Slip: Removed all Basic/DA/HRA breakup fields from Actual sheets, slips, Excel exports, and PDFs. Actual now shows strictly Mandays × Manday Rate, OT Days/Hours × OT Rate, Gross, individual deductions (PF, ESIC, PT, MLWF, Advance, Other), Total Deductions, Final Net Salary, plus Bank Name / Account No. / IFSC for online banking payout.",
-    "Full Compliance Bifurcation & Per-Employee Slips: Compliance sheets, slips, Excel exports, and PDFs bifurcate all 7 wage components, OT Pay, Gross, individual deductions, Total Deductions, and Final Net Payment, using Basic + DA as the EPFO PF wage base when configured.",
-    "Instant Offer / Appointment Letter & Experience Certificate Flow: Clicking Offer Letter (in New Joiners) or Experience Cert. (in Exits) immediately generates the formal PDF if profile details are complete, or opens a pre-filled popup highlighting only missing fields (Wage Rate, Designation, Site, DOJ/Exit Date, Mobile) that saves back to the profile and finalizes the letter. Added New Joiners tab on Desktop Web and upgraded both templates with Ref No., boxed terms summary, 5 standard clauses, and dual signature blocks."
+    "Executive Fintech Design System (Crisp Slate & Emerald): Unified light & dark surfaces, hairline borders, flat tonal cards, Plus Jakarta Sans + JetBrains Mono tabular numerals, and Deep Slate-to-Emerald hero headers across Android and Desktop.",
+    "Desktop Collapsible Sidebar & SVG Icon Rail: Collapse the Desktop sidebar to a 68px icon rail with hover tooltips (persisted in localStorage) and crisp inline SVG navigation icons across every module.",
+    "Command Palette Quick Jump (Ctrl+K / Cmd+K): Jump instantaneously to any payroll module or open any worker profile by name, code, site, or mobile anywhere on Desktop.",
+    "High-Density Sticky Payroll Tables: Tighter executive table rows, sticky headers, emerald row hover states, and right-aligned tabular INR numerals across sheets, slips, and registers.",
+    "GitHub Releases In-App Updater: Android checks /releases/latest first with categorized markdown changelogs and private-repo asset support, automatically falling back to main/version.json when unavailable."
   ],
-  "publishedAt": "2026-12-26"
+  "publishedAt": "2026-12-28"
 }

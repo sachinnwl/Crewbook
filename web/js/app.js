@@ -770,6 +770,37 @@ const ROUTE_META = {
   settings: { title: "Firms & Settings", render: (el) => renderSettings(el, ctx) }
 };
 
+const NAV_ICONS = {
+  home: `<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>`,
+  site_command: `<circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z"/>`,
+  crew: `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`,
+  skills: `<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>`,
+  sheets_actual: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>`,
+  sheets_compliance: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>`,
+  slips: `<path d="M14 2H6a2 2 0 0 0-2 2v16l3-2 2 2 3-2 3 2 2-2 3 2V8z"/><path d="M8 10h8M8 14h5"/>`,
+  lifecycle: `<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>`,
+  hr_letters: `<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>`,
+  hiring: `<rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>`,
+  ppe: `<path d="M12 3a7 7 0 0 0-7 7v4H3v3h18v-3h-2v-4a7 7 0 0 0-7-7z"/><path d="M12 3v7"/>`,
+  advances: `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/>`,
+  bank: `<path d="M3 10h18M5 10v8M9 10v8M15 10v8M19 10v8M2 18h20M12 3l10 5H2z"/>`,
+  importer: `<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>`,
+  rates_actual: `<path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>`,
+  rates_compliance: `<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
+  uploads: `<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 14v5M9.5 16.5L12 14l2.5 2.5"/>`,
+  ra_bills: `<path d="M4 2h16v20l-4-2-4 2-4-2-4 2z"/><path d="M8 8h8M8 12h8M8 16h5"/>`,
+  profit: `<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>`,
+  rules: `<path d="M12 3v18M4 7h16M6 7l-2 6h4zm12 0l-2 6h4z"/>`,
+  challan: `<path d="M3 21h18M5 21V7l7-4 7 4v14"/><path d="M9 12h6M9 16h6"/>`,
+  clra: `<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>`,
+  compliance: `<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>`,
+  incidents: `<path d="M10.3 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.7 3.86a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>`,
+  bonus: `<path d="M20 12v10H4V12M2 7h20v5H2zM12 22V7"/><path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z"/>`,
+  settings: `<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>`
+};
+const navIconSvg = (id) =>
+  `<svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[id] || NAV_ICONS.home}</svg>`;
+
 function renderSidebar() {
   const today = new Date().toISOString().slice(0, 10);
   const limit30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
@@ -842,8 +873,8 @@ function renderSidebar() {
   nav.innerHTML = groups.map((g) => `
     <div class="nav-group-label">${esc(g.label)}</div>
     ${g.items.map(([id, label, badge, bcls]) => `
-      <button class="nav-item ${route === id ? "active" : ""}" data-nav="${id}">
-        <span>${esc(label)}</span>
+      <button class="nav-item ${route === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">
+        <span class="nav-item-main">${navIconSvg(id)}<span class="nav-label">${esc(label)}</span></span>
         ${badge ? `<span class="nav-badge ${bcls}">${esc(badge)}</span>` : ""}
       </button>
     `).join("")}
@@ -907,6 +938,134 @@ function renderRoute() {
 
 // Boot
 applyTheme(theme);
+const sidebarEl = document.querySelector("#sidebar");
+const collapseBtn = document.querySelector("#btn-sidebar-collapse");
+const setSidebarCollapsed = (collapsed) => {
+  if (!sidebarEl) return;
+  sidebarEl.classList.toggle("collapsed", collapsed);
+  if (collapseBtn) collapseBtn.title = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  localStorage.setItem("crewbook_sidebar_collapsed", collapsed ? "1" : "0");
+};
+if (localStorage.getItem("crewbook_sidebar_collapsed") === "1") setSidebarCollapsed(true);
+collapseBtn?.addEventListener("click", () => {
+  setSidebarCollapsed(!sidebarEl.classList.contains("collapsed"));
+});
+
+// Quick Jump Command Palette (Ctrl+K / Cmd+K)
+const qjRoot = document.querySelector("#quick-jump-root");
+const qjInput = document.querySelector("#qj-input");
+const qjList = document.querySelector("#qj-list");
+let qjItems = [];
+let qjActiveIdx = 0;
+
+const renderQuickJumpList = (query = "") => {
+  if (!qjList) return;
+  const q = String(query || "").trim().toLowerCase();
+  const routeHits = Object.entries(ROUTE_META)
+    .filter(([id, meta]) => !q || meta.title.toLowerCase().includes(q) || id.toLowerCase().includes(q))
+    .slice(0, q ? 12 : 10)
+    .map(([id, meta]) => ({ kind: "route", id, title: meta.title, sub: `#${id}` }));
+
+  const workerHits = (state.employees || [])
+    .filter((e) => {
+      if (!q) return false;
+      const hay = `${e.fullName || ""} ${e.empCode || ""} ${e.siteLocation || ""} ${e.mobile || ""} ${e.designation || ""}`.toLowerCase();
+      return hay.includes(q);
+    })
+    .slice(0, 10)
+    .map((e) => ({
+      kind: "worker",
+      id: e.id,
+      title: e.fullName || "Worker",
+      sub: [e.empCode, e.siteLocation, e.designation].filter(Boolean).join(" • ")
+    }));
+
+  qjItems = [...routeHits, ...workerHits];
+  qjActiveIdx = 0;
+
+  if (!qjItems.length) {
+    qjList.innerHTML = `<div class="small muted" style="padding:18px;text-align:center">No matching modules or workers for "${esc(query)}"</div>`;
+    return;
+  }
+
+  let html = "";
+  if (routeHits.length) {
+    html += `<div class="qj-group">Modules</div>`;
+    html += routeHits.map((it, i) => `
+      <button type="button" class="qj-item ${i === qjActiveIdx ? "active" : ""}" data-qj-idx="${i}">
+        <div><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub mono">${esc(it.sub)}</div></div>
+        <span class="pill">Open</span>
+      </button>
+    `).join("");
+  }
+  if (workerHits.length) {
+    const offset = routeHits.length;
+    html += `<div class="qj-group">Crew Directory</div>`;
+    html += workerHits.map((it, i) => `
+      <button type="button" class="qj-item ${offset + i === qjActiveIdx ? "active" : ""}" data-qj-idx="${offset + i}">
+        <div><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub">${esc(it.sub || "Profile")}</div></div>
+        <span class="pill ok">Worker</span>
+      </button>
+    `).join("");
+  }
+  qjList.innerHTML = html;
+  qjList.querySelectorAll("[data-qj-idx]").forEach((btn) => {
+    btn.onclick = () => executeQuickJump(Number(btn.dataset.qjIdx));
+  });
+};
+
+const closeQuickJump = () => {
+  if (!qjRoot) return;
+  qjRoot.classList.add("hidden");
+  if (qjInput) qjInput.value = "";
+};
+
+const executeQuickJump = (idx) => {
+  const item = qjItems[idx];
+  if (!item) return;
+  closeQuickJump();
+  if (item.kind === "route") navigate(item.id);
+  else if (item.kind === "worker") openEmployeeDetail(ctx, item.id);
+};
+
+const openQuickJump = () => {
+  if (!qjRoot || !dataSyncActive) return;
+  qjRoot.classList.remove("hidden");
+  renderQuickJumpList("");
+  requestAnimationFrame(() => qjInput?.focus());
+};
+
+document.querySelector("#btn-quick-jump")?.addEventListener("click", openQuickJump);
+qjRoot?.addEventListener("click", (e) => { if (e.target === qjRoot) closeQuickJump(); });
+qjInput?.addEventListener("input", (e) => renderQuickJumpList(e.target.value));
+qjInput?.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" && qjItems.length) {
+    e.preventDefault();
+    qjActiveIdx = (qjActiveIdx + 1) % qjItems.length;
+    qjList.querySelectorAll(".qj-item").forEach((el, i) => el.classList.toggle("active", i === qjActiveIdx));
+    qjList.querySelectorAll(".qj-item")[qjActiveIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "ArrowUp" && qjItems.length) {
+    e.preventDefault();
+    qjActiveIdx = (qjActiveIdx - 1 + qjItems.length) % qjItems.length;
+    qjList.querySelectorAll(".qj-item").forEach((el, i) => el.classList.toggle("active", i === qjActiveIdx));
+    qjList.querySelectorAll(".qj-item")[qjActiveIdx]?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && qjItems.length) {
+    e.preventDefault();
+    executeQuickJump(qjActiveIdx);
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    if (qjRoot && !qjRoot.classList.contains("hidden")) closeQuickJump();
+    else openQuickJump();
+  } else if (e.key === "Escape" && qjRoot && !qjRoot.classList.contains("hidden")) {
+    e.preventDefault();
+    closeQuickJump();
+  }
+});
+
 document.querySelector("#btn-theme-cycle").onclick = () => {
   const order = ["system", "light", "dark"];
   applyTheme(order[(order.indexOf(theme) + 1) % order.length]);

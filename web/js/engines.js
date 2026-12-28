@@ -219,6 +219,16 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.0", versionCode: 26, date: "28 Dec 2026",
+    changes: [
+      "Executive Fintech Design System (Crisp Slate & Emerald): Unified light & dark surfaces, hairline borders, Plus Jakarta Sans + JetBrains Mono tabular numerals, and Deep Slate-to-Emerald hero headers across Android & Desktop.",
+      "Collapsible Desktop Sidebar & SVG Icon Rail: Collapse the sidebar to a clean 68px icon rail with hover tooltips (saved in localStorage) and crisp inline SVG navigation icons across every module.",
+      "Command Palette Quick Jump (Ctrl+K / Cmd+K): Press Ctrl+K or Cmd+K anywhere on Desktop to jump instantaneously to any payroll module or open any worker profile by name, code, site, or mobile.",
+      "High-Density Sticky Payroll Tables: Tighter executive row density, sticky column headers, emerald row hover states, and aligned tabular INR figures across sheets, slips, and registers.",
+      "GitHub Releases In-App Updater: Android checks /releases/latest first with categorized markdown changelogs and private-repo asset support, automatically falling back to main/version.json if unavailable."
+    ]
+  },
+  {
     versionName: "3.7", versionCode: 25, date: "26 Dec 2026",
     changes: [
       "Clean Dropdown Filters & Active Default: Converted cramped horizontal scrolling filter chips across Crew Directory, Salary Slips, Salary Sheets, Skill Levels, Advances, and RA Bills into compact dropdown menus. Crew Directory defaults to Active workers.",

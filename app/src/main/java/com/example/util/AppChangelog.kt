@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.0",
+            versionCode = 26,
+            date = "28 Dec 2026",
+            changes = listOf(
+                "Executive Fintech Design System (Crisp Slate & Emerald): Unified light & dark color tokens, hairline borders, flat tonal cards, Plus Jakarta Sans + JetBrains Mono tabular numerals, and Deep Slate-to-Emerald hero headers across Android & Desktop.",
+                "Desktop Collapsible Sidebar & SVG Icon Rail: Collapse the sidebar down to a clean 68px icon rail with hover tooltips (saved locally) and inline SVG navigation icons across every payroll module.",
+                "Quick Jump Command Palette (Ctrl+K / Cmd+K): Jump instantaneously to any module or open any worker profile by name, code, site, or mobile from anywhere on Desktop.",
+                "High-Density Sticky Payroll Tables: Compact executive table density, sticky column headers, emerald row hover states, and aligned tabular INR figures on Desktop and Android.",
+                "GitHub Releases In-App Updater: Checks /releases/latest first with categorized markdown changelogs and private-repo asset support, automatically falling back to main/version.json when needed."
+            )
+        ),
+        AppReleaseNote(
             versionName = "3.7",
             versionCode = 25,
             date = "26 Dec 2026",

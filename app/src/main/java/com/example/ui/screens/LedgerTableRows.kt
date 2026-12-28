@@ -59,8 +59,8 @@ internal fun SheetLedgerHeader() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+        shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
@@ -191,7 +191,7 @@ internal fun SheetLedgerRow(
             }
             Text(
                 text = PayrollFormatters.formatNumber(row.presentDays),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                 fontWeight = if (row.presentDays <= 0.0) FontWeight.Bold else FontWeight.Medium,
                 color = if (row.presentDays <= 0.0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.End,
@@ -199,14 +199,14 @@ internal fun SheetLedgerRow(
             )
             Text(
                 text = if (row.otDays > 0.0) PayrollFormatters.formatNumber(row.otDays) else "—",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                 color = if (row.otDays > 10.0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(0.6f)
             )
             Text(
                 text = if (row.advanceDeduction > 0.0) PayrollFormatters.formatInr(row.advanceDeduction) else "—",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
                 maxLines = 1,
@@ -219,7 +219,7 @@ internal fun SheetLedgerRow(
             ) {
                 Text(
                     text = PayrollFormatters.formatInr(row.netPay),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
@@ -318,8 +318,8 @@ internal fun SlipLedgerHeader() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp),
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+        shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
@@ -434,14 +434,14 @@ internal fun SlipLedgerRow(
                     append(PayrollFormatters.formatNumber(slip.daysPresent))
                     if (slip.otDays > 0.0) append("+${PayrollFormatters.formatNumber(slip.otDays)}")
                 },
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
                 modifier = Modifier.weight(0.85f)
             )
             Text(
                 text = PayrollFormatters.formatInr(slip.netPay),
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontFeatureSettings = "tnum"),
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.End,

@@ -43,10 +43,12 @@ import com.example.data.model.PayrollFormatters
 import com.example.ui.components.FirmBadge
 import com.example.ui.components.ProgressRing
 import com.example.ui.components.StatusDot
+import com.example.ui.theme.DarkPrimary
+import com.example.ui.theme.DarkSecondary
+import com.example.ui.theme.ExecutiveSlateInk
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.SlateNavy
 import com.example.ui.theme.SlateNavyDark
-import com.example.ui.theme.SlateNavyLight
 import com.example.util.AnomalySeverity
 import com.example.util.PayrollAnomaly
 import com.example.util.PayrollCloseStep
@@ -71,15 +73,16 @@ internal fun ExecutiveProgressHero(
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .clickable(onClick = onOpenSheets),
-        shape = RoundedCornerShape(22.dp),
-        color = Color.Transparent
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, DarkPrimary.copy(alpha = 0.22f))
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
-                    brush = Brush.linearGradient(listOf(SlateNavyDark, SlateNavy, SlateNavyLight)),
-                    shape = RoundedCornerShape(22.dp)
+                    brush = Brush.linearGradient(listOf(ExecutiveSlateInk, SlateNavyDark, SlateNavy)),
+                    shape = RoundedCornerShape(18.dp)
                 )
                 .padding(18.dp)
         ) {
@@ -97,11 +100,11 @@ internal fun ExecutiveProgressHero(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StatusDot(
-                            color = if (isOnline) Color(0xFF34D399) else Color(0xFFFBBF24),
+                            color = if (isOnline) DarkPrimary else DarkSecondary,
                             size = 7.dp
                         )
                         Text(
-                            text = "${if (isOnline) "Synced" else "Offline"} • $monthLabel",
+                            text = "${if (isOnline) "Synced live" else "Offline"} • $monthLabel",
                             style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.82f)
                         )
@@ -116,7 +119,10 @@ internal fun ExecutiveProgressHero(
                     )
                     Text(
                         text = PayrollFormatters.formatInr(payrollTotal),
-                        style = MaterialTheme.typography.headlineMedium.copy(fontFamily = JetBrainsMono),
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontFamily = JetBrainsMono,
+                            fontFeatureSettings = "tnum"
+                        ),
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
                         maxLines = 1
@@ -139,8 +145,8 @@ internal fun ExecutiveProgressHero(
                     progress = closeProgress,
                     size = 74.dp,
                     strokeWidth = 6.dp,
-                    activeColor = if (closeProgress >= 0.99f) Color(0xFF5EEAD4) else Color(0xFFFBBF24),
-                    trackColor = Color.White.copy(alpha = 0.2f),
+                    activeColor = if (closeProgress >= 0.99f) DarkPrimary else DarkSecondary,
+                    trackColor = Color.White.copy(alpha = 0.18f),
                     centerText = "${(closeProgress * 100).toInt()}%",
                     centerTextColor = Color.White,
                     subtitle = null
@@ -178,7 +184,7 @@ internal fun PayrollCloseFlowStrip(
                     modifier = Modifier
                         .width(96.dp)
                         .testTag("home_step_${step.key.name.lowercase()}"),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surface,
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     onClick = { onStepClick(step) }
@@ -287,7 +293,7 @@ internal fun ActionInboxSection(
             val visible = if (expanded) anomalies else anomalies.take(3)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
@@ -365,7 +371,7 @@ internal fun ContractSitesHub(
         )
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
         ) {

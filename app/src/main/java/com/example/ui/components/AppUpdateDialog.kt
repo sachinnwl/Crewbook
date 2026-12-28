@@ -67,6 +67,7 @@ import com.example.ui.theme.JetBrainsMono
 import com.example.util.AppChangelog
 import com.example.util.AppReleaseNote
 import com.example.util.AppUpdater
+import com.example.util.ReleaseChangelogSection
 import com.example.util.UpdateConfig
 import com.example.util.UpdateState
 
@@ -150,15 +151,15 @@ fun VersionChangelogDialog(
                 when (state) {
                     is UpdateState.UpToDate -> StatusStrip(
                         icon = Icons.Rounded.CheckCircle,
-                        text = "Latest version installed (checked ${AppUpdater.formatTimestamp(state.checkedAtMs)}).",
-                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                        text = "Latest version installed via ${state.sourceLabel} (${AppUpdater.formatTimestamp(state.checkedAtMs)}).",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     is UpdateState.UpdateAvailable -> StatusStrip(
                         icon = Icons.Rounded.SystemUpdate,
-                        text = "Update available: v${state.metadata.versionName} (Build ${state.metadata.versionCode})!",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        text = "Update available: v${state.metadata.versionName} (Build ${state.metadata.versionCode}) • ${state.metadata.sourceLabel}",
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                     is UpdateState.ReadyToInstall -> StatusStrip(
                         icon = Icons.Rounded.InstallMobile,
@@ -188,18 +189,28 @@ fun VersionChangelogDialog(
                 }
 
                 if (state is UpdateState.UpdateAvailable) {
-                    val bullets = state.metadata.changes.ifEmpty {
-                        listOfNotNull(state.metadata.releaseNotes.takeIf { it.isNotBlank() })
-                    }
-                    if (bullets.isNotEmpty()) {
-                        ReleaseBlock(
+                    if (state.metadata.changelogSections.isNotEmpty()) {
+                        CategorizedChangelogView(
                             versionName = state.metadata.versionName,
                             versionCode = state.metadata.versionCode,
                             date = state.metadata.publishedAt.ifBlank { "New Release" },
-                            badge = "New",
-                            changes = bullets
+                            sections = state.metadata.changelogSections
                         )
                         HorizontalDivider()
+                    } else {
+                        val bullets = state.metadata.changes.ifEmpty {
+                            listOfNotNull(state.metadata.releaseNotes.takeIf { it.isNotBlank() })
+                        }
+                        if (bullets.isNotEmpty()) {
+                            ReleaseBlock(
+                                versionName = state.metadata.versionName,
+                                versionCode = state.metadata.versionCode,
+                                date = state.metadata.publishedAt.ifBlank { "New Release" },
+                                badge = "New",
+                                changes = bullets
+                            )
+                            HorizontalDivider()
+                        }
                     }
                 }
 
@@ -299,10 +310,21 @@ fun AppUpdateDialog(
                     ) {
                         Text(
                             text = "Installed: v${AppUpdater.currentVersionName} (build ${AppUpdater.currentVersionCode}) → New: v${state.metadata.versionName} (build ${state.metadata.versionCode})",
-                            style = MaterialTheme.typography.labelMedium,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.primary
                         )
-                        if (bullets.isNotEmpty()) {
+                        StatusPill(
+                            text = if (state.metadata.releaseTag.isNotBlank()) {
+                                "${state.metadata.sourceLabel} • ${state.metadata.releaseTag}"
+                            } else {
+                                state.metadata.sourceLabel
+                            },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        if (state.metadata.changelogSections.isNotEmpty()) {
+                            CategorizedChangelogSections(sections = state.metadata.changelogSections)
+                        } else if (bullets.isNotEmpty()) {
                             Text(
                                 text = "What's new in v${state.metadata.versionName}:",
                                 style = MaterialTheme.typography.labelLarge,
@@ -846,6 +868,82 @@ fun AppUpdateSettingsCard(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategorizedChangelogView(
+    versionName: String,
+    versionCode: Int,
+    date: String,
+    sections: List<ReleaseChangelogSection>
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "v$versionName (Build $versionCode)",
+                    style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                StatusPill(
+                    text = "New",
+                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                )
+            }
+            Text(
+                text = date,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        CategorizedChangelogSections(sections = sections)
+    }
+}
+
+@Composable
+private fun CategorizedChangelogSections(sections: List<ReleaseChangelogSection>) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        sections.forEach { section ->
+            val accent = when {
+                section.title.contains("Feature", ignoreCase = true) ||
+                    section.title.contains("Highlight", ignoreCase = true) -> MaterialTheme.colorScheme.primary
+                section.title.contains("Fix", ignoreCase = true) -> MaterialTheme.colorScheme.secondary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = section.title.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+                section.items.forEach { item ->
+                    Row(verticalAlignment = Alignment.Top) {
+                        Text(
+                            text = "• ",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = accent
+                        )
+                        Text(
+                            text = item,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }

@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CrewBook Desktop — Live Synced Manpower &amp; Payroll</title>
-  <meta name="theme-color" content="#142b47" />
+  <meta name="theme-color" content="#047857" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-title" content="CrewBook" />
   <link rel="manifest" href="manifest.json" />
@@ -75,15 +75,20 @@
   <div id="app-shell" class="app-shell hidden">
     <aside id="sidebar" class="sidebar">
       <div class="sidebar-brand">
-        <div class="brand-mark sm">CB</div>
-        <div>
-          <div class="brand-title">CrewBook</div>
-          <div class="brand-sub">v3.7 Desktop Sync</div>
+        <div class="brand-link">
+          <div class="brand-mark sm">CB</div>
+          <div class="brand-text">
+            <div class="brand-title">CrewBook</div>
+            <div class="brand-sub">v4.0 Desktop Sync</div>
+          </div>
         </div>
+        <button id="btn-sidebar-collapse" class="sidebar-collapse-btn" type="button" title="Collapse sidebar" aria-label="Toggle sidebar">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
       </div>
       <nav id="sidebar-nav" class="sidebar-nav" aria-label="Primary"></nav>
       <div class="sidebar-footer">
-        <div id="sync-indicator" class="sync-pill"><span class="dot"></span><span>Connecting…</span></div>
+        <div id="sync-indicator" class="sync-pill" title="Live Firestore sync status"><span class="dot"></span><span class="sync-label">Connecting…</span></div>
         <button id="btn-theme-cycle" class="btn btn-ghost btn-sm" title="Switch Theme">Theme: System</button>
       </div>
     </aside>
@@ -95,16 +100,36 @@
           <h2 id="page-title" class="page-title">Home</h2>
         </div>
         <div class="topbar-controls">
+          <button id="btn-quick-jump" class="quick-jump-btn" type="button" title="Quick Jump to any module or worker (Ctrl+K / Cmd+K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+            <span class="quick-jump-label">Jump…</span>
+            <span class="kbd">⌘K</span>
+          </button>
           <select id="global-firm" class="select-compact" aria-label="Firm"></select>
           <select id="global-site" class="select-compact" aria-label="Site"></select>
           <input id="global-month" type="month" class="select-compact mono" aria-label="Month" />
-          <button id="btn-install-app" class="btn btn-sm" type="button" title="Install as Chrome App or Bookmark">Install / Bookmark</button>
+          <button id="btn-install-app" class="btn btn-sm" type="button" title="Install as Chrome App or Bookmark">Install</button>
           <button id="btn-lock-pc" class="btn btn-sm" type="button" title="Lock this PC session">Lock PC</button>
-          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v3.7</button>
+          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v4.0</button>
         </div>
       </header>
 
       <main id="page-content" class="page-content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <div id="quick-jump-root" class="qj-backdrop hidden" role="dialog" aria-modal="true" aria-label="Quick Jump">
+    <div class="qj-panel">
+      <div class="qj-input-wrap">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/></svg>
+        <input id="qj-input" class="qj-input" type="text" placeholder="Jump to module, sheet, or search worker…" autocomplete="off" />
+        <span class="kbd">ESC</span>
+      </div>
+      <div id="qj-list" class="qj-list"></div>
+      <div class="qj-footer">
+        <span>↑↓ Navigate &nbsp; ↵ Open</span>
+        <span class="mono">CrewBook v4.0</span>
+      </div>
     </div>
   </div>
 
