@@ -1,0 +1,339 @@
+name: Build & Publish CrewBook Release
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "app/**"
+      - "gradle/**"
+      - "web/**"
+      - "build.gradle.kts"
+      - "version.json"
+      - ".github/workflows/release.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build APK & Publish GitHub Release
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch existing tags
+        run: git fetch --tags --force
+
+      - name: Resolve version, build number & unique tag
+        id: meta
+        env:
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          def run(cmd):
+              return subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip()
+
+          version_name = ""
+          version_code = ""
+
+          vj = Path("version.json")
+          if vj.exists():
+              try:
+                  data = json.loads(vj.read_text(encoding="utf-8"))
+                  version_name = str(data.get("versionName", "")).strip()
+                  raw_code = data.get("versionCode", "")
+                  if raw_code != "" and raw_code is not None:
+                      version_code = str(raw_code).strip()
+              except Exception as exc:
+                  print(f"::warning::Failed to parse version.json ({exc}); falling back to app/build.gradle.kts")
+
+          gradle_file = Path("app/build.gradle.kts")
+          gradle_text = gradle_file.read_text(encoding="utf-8") if gradle_file.exists() else ""
+
+          if not version_name:
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+              version_name = m.group(1).strip() if m else "0.0.0"
+
+          if not version_code:
+              m = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
+              version_code = m.group(1).strip() if m else "0"
+
+          safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", version_name).strip("-.") or "0.0.0"
+          safe_code = re.sub(r"[^0-9]+", "", version_code) or "0"
+          short_sha = (os.environ.get("COMMIT_SHA") or run(["git", "rev-parse", "HEAD"]))[:7]
+
+          base_tag = f"v{safe_name}-b{safe_code}"
+          existing_tags = set(line.strip() for line in run(["git", "tag", "--list"]).splitlines() if line.strip())
+
+          tag = base_tag
+          if tag in existing_tags:
+              tag = f"{base_tag}-{short_sha}"
+              suffix = 2
+              while tag in existing_tags:
+                  tag = f"{base_tag}-{short_sha}-{suffix}"
+                  suffix += 1
+
+          prev_tag = ""
+          try:
+              prev_tag = run(["git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD~1"])
+          except subprocess.CalledProcessError:
+              # Fallback: latest tag sorted by creator date that is not our target tag
+              try:
+                  tags_by_date = [
+                      t.strip()
+                      for t in run(["git", "tag", "--sort=-creatordate", "--list", "v*"]).splitlines()
+                      if t.strip() and t.strip() != tag
+                  ]
+                  if tags_by_date:
+                      prev_tag = tags_by_date[0]
+              except subprocess.CalledProcessError:
+                  prev_tag = ""
+
+          out_path = os.environ["GITHUB_OUTPUT"]
+          with open(out_path, "a", encoding="utf-8") as out:
+              out.write(f"version_name={version_name}\n")
+              out.write(f"version_code={safe_code}\n")
+              out.write(f"short_sha={short_sha}\n")
+              out.write(f"tag={tag}\n")
+              out.write(f"prev_tag={prev_tag}\n")
+
+          print(f"Resolved version={version_name} build={safe_code} tag={tag} prev_tag={prev_tag or '(none)'}")
+          PY
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Prepare Android signing config
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PATH_SECRET: ${{ secrets.KEYSTORE_PATH }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          RESOLVED_KEYSTORE_PATH="${KEYSTORE_PATH_SECRET:-${GITHUB_WORKSPACE}/my-upload-key.jks}"
+
+          if [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ]; then
+            if [ -n "$KEYSTORE_BASE64" ]; then
+              mkdir -p "$(dirname "$RESOLVED_KEYSTORE_PATH")"
+              printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > "$RESOLVED_KEYSTORE_PATH"
+            fi
+          fi
+
+          if [ -n "$STORE_PASSWORD" ] && [ -n "$KEY_PASSWORD" ] && [ -f "$RESOLVED_KEYSTORE_PATH" ]; then
+            echo "mode=release" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=$RESOLVED_KEYSTORE_PATH" >> "$GITHUB_OUTPUT"
+            echo "gradle_task=:app:assembleRelease" >> "$GITHUB_OUTPUT"
+            echo "apk_source=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_OUTPUT"
+            echo "label=Release (upload keystore)" >> "$GITHUB_OUTPUT"
+            echo "Using release signing keystore at $RESOLVED_KEYSTORE_PATH"
+          else
+            echo "::notice::Release signing secrets not fully configured; falling back to debug APK build."
+            if [ -f "debug.keystore.base64" ]; then
+              tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+              echo "Decoded debug.keystore from debug.keystore.base64"
+            elif [ ! -f "debug.keystore" ]; then
+              keytool -genkeypair -v \
+                -keystore debug.keystore \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+              echo "Generated fallback debug.keystore"
+            fi
+            echo "mode=debug" >> "$GITHUB_OUTPUT"
+            echo "keystore_path=" >> "$GITHUB_OUTPUT"
+            echo "gradle_task=:app:assembleDebug" >> "$GITHUB_OUTPUT"
+            echo "apk_source=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
+            echo "label=Debug (fallback signing)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build Android APK
+        env:
+          RESOLVED_KEYSTORE: ${{ steps.signing.outputs.keystore_path }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$RESOLVED_KEYSTORE" ]; then
+            export KEYSTORE_PATH="$RESOLVED_KEYSTORE"
+          else
+            unset KEYSTORE_PATH
+          fi
+          chmod +x gradlew
+          ./gradlew ${{ steps.signing.outputs.gradle_task }} --no-daemon
+
+      - name: Stage release assets
+        run: |
+          rm -rf release-assets
+          mkdir -p release-assets
+          test -s "${{ steps.signing.outputs.apk_source }}"
+          cp "${{ steps.signing.outputs.apk_source }}" release-assets/CrewBook.apk
+          cp version.json release-assets/version.json
+          ls -lh release-assets/
+
+      - name: Generate categorized changelog
+        env:
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          SIGNING_LABEL: ${{ steps.signing.outputs.label }}
+          REPO: ${{ github.repository }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          version_name = os.environ["VERSION_NAME"]
+          version_code = os.environ["VERSION_CODE"]
+          release_tag = os.environ["RELEASE_TAG"]
+          prev_tag = os.environ.get("PREV_TAG", "").strip()
+          short_sha = os.environ["SHORT_SHA"]
+          signing_label = os.environ["SIGNING_LABEL"]
+          repo = os.environ["REPO"]
+
+          log_range = f"{prev_tag}..HEAD" if prev_tag else "HEAD"
+          raw_log = subprocess.check_output(
+              ["git", "log", log_range, "--no-merges", "--pretty=format:%h%x1f%s"],
+              text=True,
+              stderr=subprocess.DEVNULL,
+          )
+
+          features, fixes, improvements = [], [], []
+          feat_re = re.compile(r"^feat(?:\(([^)]+)\))?!?:\s*(.+)$", re.IGNORECASE)
+          fix_re = re.compile(r"^fix(?:\(([^)]+)\))?!?:\s*(.+)$", re.IGNORECASE)
+          other_re = re.compile(r"^[a-z]+(?:\(([^)]+)\))?!?:\s*(.+)$", re.IGNORECASE)
+
+          def fmt_entry(sha, scope, msg):
+              prefix = f"**{scope.strip()}:** " if scope and scope.strip() else ""
+              return f"- {prefix}{msg.strip()} (`{sha}`)"
+
+          for line in raw_log.splitlines():
+              if "\x1f" not in line:
+                  continue
+              sha, subject = line.split("\x1f", 1)
+              subject = subject.strip()
+              if not subject or "[skip ci]" in subject.lower():
+                  continue
+              m = feat_re.match(subject)
+              if m:
+                  features.append(fmt_entry(sha, m.group(1), m.group(2)))
+                  continue
+              m = fix_re.match(subject)
+              if m:
+                  fixes.append(fmt_entry(sha, m.group(1), m.group(2)))
+                  continue
+              m = other_re.match(subject)
+              if m:
+                  improvements.append(fmt_entry(sha, m.group(1), m.group(2)))
+              else:
+                  improvements.append(fmt_entry(sha, None, subject))
+
+          lines = [
+              f"## CrewBook v{version_name} (Build {version_code})",
+              "",
+              f"| Field | Value |",
+              f"| :--- | :--- |",
+              f"| **Version** | `v{version_name}` (Build `{version_code}`) |",
+              f"| **Tag** | `{release_tag}` |",
+              f"| **Commit** | `{short_sha}` |",
+              f"| **Signing** | {signing_label} |",
+              "",
+          ]
+
+          vj = Path("version.json")
+          if vj.exists():
+              try:
+                  meta = json.loads(vj.read_text(encoding="utf-8"))
+                  highlights = meta.get("changes") or []
+                  if isinstance(highlights, list) and highlights:
+                      lines.append("### Highlights")
+                      for item in highlights:
+                          item_str = str(item).strip()
+                          if item_str:
+                              lines.append(f"- {item_str}")
+                      lines.append("")
+              except Exception:
+                  pass
+
+          if features or fixes or improvements:
+              if features:
+                  lines.append("### New Features")
+                  lines.extend(features)
+                  lines.append("")
+              if fixes:
+                  lines.append("### Bug Fixes")
+                  lines.extend(fixes)
+                  lines.append("")
+              if improvements:
+                  lines.append("### Improvements & Maintenance")
+                  lines.extend(improvements)
+                  lines.append("")
+          else:
+              since_txt = f" since `{prev_tag}`" if prev_tag else ""
+              lines.append(f"_No new commits{since_txt} (manual rebuild of v{version_name}, Build {version_code})._")
+              lines.append("")
+
+          if prev_tag:
+              lines.append(f"**Full Changelog:** https://github.com/{repo}/compare/{prev_tag}...{release_tag}")
+          else:
+              lines.append("**Downloads:** Download `CrewBook.apk` and `version.json` from the Assets section below.")
+
+          Path("release_notes.md").write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+          print("----- release_notes.md -----")
+          print(Path("release_notes.md").read_text(encoding="utf-8"))
+          PY
+
+      - name: Upload APK & version.json artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: CrewBook-v${{ steps.meta.outputs.version_name }}-b${{ steps.meta.outputs.version_code }}
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: CrewBook v${{ steps.meta.outputs.version_name }} (Build ${{ steps.meta.outputs.version_code }})
+          body_path: release_notes.md
+          make_latest: "true"
+          draft: false
+          prerelease: false
+          generate_release_notes: false
+          files: |
+            release-assets/CrewBook.apk
+            release-assets/version.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
