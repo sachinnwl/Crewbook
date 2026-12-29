@@ -99,7 +99,7 @@ class CrewBookRepository(
                 )
                 val mergedByCanonical = linkedMapOf<String, BusinessProfile>()
                 docs.forEach { doc ->
-                    if (doc.id == LEGACY_PROFILE_DOC_ID || doc.id == SKILL_REGISTRY_PROFILE_ID) return@forEach
+                    if (doc.id == LEGACY_PROFILE_DOC_ID || doc.id == SKILL_REGISTRY_PROFILE_ID || doc.id.startsWith("cb_gst_")) return@forEach
                     val canonicalId = canonicalizeFirmId(doc.id, doc.companyName)
                     val prev = mergedByCanonical[canonicalId]
                     if (prev == null) {
@@ -2015,7 +2015,7 @@ class CrewBookRepository(
 
             profileSnap.documents.forEach { doc ->
                 val rawId = doc.id
-                if (rawId == SKILL_REGISTRY_PROFILE_ID || rawId == LEGACY_PROFILE_DOC_ID || LEGACY_FIRM_ID_MAP.containsKey(rawId)) {
+                if (rawId == SKILL_REGISTRY_PROFILE_ID || rawId == LEGACY_PROFILE_DOC_ID || rawId.startsWith("cb_gst_") || LEGACY_FIRM_ID_MAP.containsKey(rawId)) {
                     return@forEach
                 }
                 val rawCsv = doc.getString("sitesCsv").orEmpty()

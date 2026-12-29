@@ -1,6 +1,8 @@
 package com.example.ui.navigation
 
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -136,6 +138,10 @@ import com.example.ui.components.AffectedWorkersDialog
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
+import com.example.data.firestore.GstBillingRepository
+import com.example.ui.screens.GstBillingScreen
+import com.example.ui.viewmodel.GstBillingEvent
+import com.example.ui.viewmodel.GstBillingViewModel
 import com.example.ui.viewmodel.LifecycleUiEvent
 import com.example.ui.viewmodel.LifecycleViewModel
 import com.example.ui.viewmodel.PdfAction
@@ -188,6 +194,7 @@ private object Routes {
     const val PC_ACCESS = "pc_access"
     const val ALL_IN_ONE_IMPORT = "all_in_one_import"
     const val SKILL_LEVELS = "skill_levels"
+    const val GST_BILLING = "gst_billing"
 
     fun lifecycle(tab: Int = 0) = "lifecycle?tab=$tab"
     fun hrLetters(employeeId: String = "", type: HrLetterType = HrLetterType.OFFER_LETTER) =
@@ -277,6 +284,22 @@ fun CrewBookApp(
             }
         }
     )
+    val gstViewModel: GstBillingViewModel = viewModel(
+        key = "gst_$currentUserId",
+        factory = viewModelFactory {
+            initializer {
+                val app = this[APPLICATION_KEY]
+                    ?: error("Application missing from CreationExtras")
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                GstBillingViewModel(currentUserId, GstBillingRepository(db))
+            }
+        }
+    )
+    val gstSnapshot by gstViewModel.snapshot.collectAsStateWithLifecycle()
+    val gstSelectedTab by gstViewModel.selectedTab.collectAsStateWithLifecycle()
+    val gstIsBusy by gstViewModel.isBusy.collectAsStateWithLifecycle()
+    val gstKpis = remember(gstSnapshot) { gstViewModel.computeKpis(gstSnapshot) }
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -312,6 +335,41 @@ fun CrewBookApp(
     val slipMonthFilter by viewModel.slipMonthFilter.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     var pendingHireCandidate by remember { mutableStateOf<Candidate?>(null) }
+
+    LaunchedEffect(gstViewModel) {
+        gstViewModel.events.collect { ev ->
+            when (ev) {
+                is GstBillingEvent.ShowMessage -> snackbarHostState.showSnackbar(ev.text)
+                is GstBillingEvent.ShowError -> snackbarHostState.showSnackbar(ev.text)
+                is GstBillingEvent.ShareText -> {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, ev.title)
+                        putExtra(Intent.EXTRA_TEXT, ev.text)
+                    }
+                    context.startActivity(Intent.createChooser(send, ev.title))
+                }
+                is GstBillingEvent.ShareFile -> {
+                    runCatching {
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            ev.file
+                        )
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = ev.mimeType
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            putExtra(Intent.EXTRA_SUBJECT, ev.title)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(send, "Share ${ev.title}"))
+                    }.onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Unable to share file.")
+                    }
+                }
+            }
+        }
+    }
 
     val pcAccessRepo = remember(context) { PcAccessRepository(context) }
     val pcConfig by remember(pcAccessRepo, currentUserId) {
@@ -1016,6 +1074,7 @@ fun CrewBookApp(
                             },
                             onOpenLifecycle = { navController.navigate(Routes.lifecycle(0)) },
                             onOpenHrLetters = { navController.navigate(Routes.hrLetters()) },
+                            onOpenGstBilling = { navController.navigate(Routes.GST_BILLING) },
                             onOpenRaBills = { navController.navigate(Routes.RA_BILLS) },
                             onOpenClraRegisters = { navController.navigate(Routes.CLRA_REGISTERS) },
                             onOpenChallan = { navController.navigate(Routes.CHALLAN) },
@@ -1046,6 +1105,7 @@ fun CrewBookApp(
                             overdueRaBillsCount = remember(raBills) {
                                 raBills.count { it.effectiveStatus() == RaBillStatus.OVERDUE }
                             },
+                            gstAlertCount = gstKpis.overdueCount + gstKpis.lowStockCount,
                             expiringComplianceCount = remember(complianceRecords) {
                                 complianceRecords.count {
                                     val eff = LifecycleAndStatutoryEngine.effectiveComplianceStatus(it)
@@ -1636,6 +1696,20 @@ fun CrewBookApp(
                                 onOpenHrLetters = { id, type -> navController.navigate(Routes.hrLetters(id, type)) },
                                 onSaveEmployee = viewModel::saveEmployee,
                                 onAddSiteToFirm = viewModel::addSiteToFirm
+                            )
+                        }
+                    }
+
+                    composable(Routes.GST_BILLING) {
+                        ModuleScaffold(title = "GST Billing & Inventory", onBack = { navController.popBackStack() }) {
+                            GstBillingScreen(
+                                viewModel = gstViewModel,
+                                snapshot = gstSnapshot,
+                                selectedTab = gstSelectedTab,
+                                firms = firms,
+                                salarySlips = slipsList,
+                                currentMonthKey = currentMonthKey,
+                                isBusy = gstIsBusy
                             )
                         }
                     }

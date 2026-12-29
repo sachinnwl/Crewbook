@@ -219,6 +219,16 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.2", versionCode: 28, date: "29 Dec 2026",
+    changes: [
+      "Native GST Billing & Inventory Module (Android & Desktop): Create Tax Invoices (HSN/SAC + auto intra-state CGST/SGST vs inter-state IGST), Quotations, Bills of Supply, Credit Notes, and Delivery Challans with live cloud sync.",
+      "One-Tap Salary Sheet Bridge & Formal A4 GST PDF: Pre-fill GST invoices straight from any CrewBook monthly Salary Sheet (HSN 998519 + Agency Service Charge), and print/share formal A4 PDFs with HSN/SAC summary, Indian Lakh/Crore amount in words, bank & UPI details.",
+      "Customer/Vendor Ledgers & Payments: Track opening balances, chronological debit/credit account statements with running balance, WhatsApp payment reminders, partial/full payment receipts, and overdue aging buckets (0–30 / 31–60 / 60+ days).",
+      "Item Catalog & Automatic Stock Tracking: Manage Goods & Services with HSN/SAC codes, GST slabs (0/5/12/18/28%), low-stock alerts, automatic stock deduction on Invoices/BOS/Challans, auto return on Credit Notes, and Stock In/Out movement log.",
+      "Monthly GST Output Summary & Desktop Fix: Monthly Taxable/CGST/SGST/IGST totals + HSN/SAC breakup with CSV export, FY-sharded zero-breakage cloud sync + JSON backup, and fixes the v4.1 Desktop blank-page syntax issue."
+    ]
+  },
+  {
     versionName: "4.1", versionCode: 27, date: "28 Dec 2026",
     changes: [
       "Crisp Emerald Fintech + Subtle Warmth Polish (Android & Desktop): Warmer porcelain light surfaces, deep obsidian-emerald dark mode, ambient hero glow, pulsing live sync dot, animated INR & KPI counters, and smooth screen/hover/press transitions.",

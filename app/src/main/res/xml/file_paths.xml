@@ -9,4 +9,10 @@
     <cache-path
         name="app_updates"
         path="updates/" />
+    <cache-path
+        name="gst_pdfs"
+        path="gst_pdfs/" />
+    <cache-path
+        name="gst_exports"
+        path="gst_exports/" />
 </paths>

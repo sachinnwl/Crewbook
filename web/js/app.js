@@ -1,5 +1,5 @@
 import {
-  COLLECTIONS, SKILL_REGISTRY_ID, isPermissionDenied, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
+  COLLECTIONS, SKILL_REGISTRY_ID, isInternalProfileDocId, isPermissionDenied, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
   subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs,
   sha256Hex, detectDeviceLabel, subscribePcAccessConfig, subscribePcSession,
   createOrRequestPcSession, approvePcSessionByCode, revokePcSession
@@ -23,8 +23,11 @@ import {
   renderBonusGratuity, renderSettings
 } from "./modules-admin.js";
 import { renderAllInOneImporter } from "./importer.js";
+import { parseGstSnapshotFromProfileDocs, computeGstKpis } from "./gst-engine.js";
+import { renderGstBilling } from "./modules-gst.js";
 
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
+let gstStateCache = { settings: { defaultFirmId: "utility", byFirm: {}, updatedAtMs: 0 }, parties: [], items: [], documents: [], payments: [], stockMovements: [], maxShardBytes: 0, totalCloudBytes: 0 };
 let user = null;
 let unsubAll = null;
 let route = "home";
@@ -258,7 +261,7 @@ const getFirms = () => {
   const byId = new Map(DEFAULT_FIRMS.map((f) => [f.id, { ...f }]));
   const nameToCanonical = new Map(DEFAULT_FIRMS.map((f) => [f.companyName.trim().toLowerCase(), f.id]));
   for (const raw of state.profile) {
-    if (!raw || raw.id === SKILL_REGISTRY_ID || raw.id === "business") continue;
+    if (!raw || isInternalProfileDocId(raw.id)) continue;
     const cid = normalizeFirmId(raw.id, raw.companyName);
     const normName = String(raw.companyName || "").trim().toLowerCase();
     const key = byId.has(cid) ? cid : (nameToCanonical.get(normName) || cid);
@@ -458,7 +461,7 @@ const normalizePayloadFirm = (col, data) => {
 const saveDoc = async (col, id, data) => {
   if (!user) throw new Error("Not signed in");
   const normalized = normalizePayloadFirm(col, data);
-  const targetId = col === "profile" && id !== SKILL_REGISTRY_ID
+  const targetId = col === "profile" && !isInternalProfileDocId(id)
     ? normalizeFirmId(id, normalized?.companyName)
     : id;
   if (col === "skill_levels") {
@@ -557,7 +560,7 @@ const batchSave = async (col, items) => {
   }
   const existingSet = new Set((col === "employees" ? rawEmployeesCache : state[col]).map((d) => d.id));
   const normalized = items.map((it) => ({
-    id: col === "profile" && it.id !== SKILL_REGISTRY_ID ? normalizeFirmId(it.id, it.data?.companyName) : it.id,
+    id: col === "profile" && !isInternalProfileDocId(it.id) ? normalizeFirmId(it.id, it.data?.companyName) : it.id,
     data: normalizePayloadFirm(col, it.data)
   }));
   if (col === "employees") {
@@ -601,7 +604,7 @@ async function cleanSiteTyposAndVerifyFirms(manual = false) {
     // 1. Normalize sitesCsv on every real firm profile (never touch SKILL_REGISTRY_ID or legacy "business")
     const profExisting = new Set(state.profile.map((p) => p.id));
     for (const p of state.profile) {
-      if (p.id === SKILL_REGISTRY_ID || p.id === "business" || LEGACY_FIRM_MAP[p.id]) continue;
+      if (isInternalProfileDocId(p.id) || LEGACY_FIRM_MAP[p.id]) continue;
       const rawCsv = String(p.sitesCsv || "");
       const items = [...new Set(rawCsv.split(",").map(canonicalSiteName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
       const cleanCsv = items.join(", ");
@@ -750,6 +753,8 @@ const ctx = {
   get theme() { return theme; },
   get user() { return user; },
   firms: getFirms,
+  getFirms,
+  getGstState: () => gstStateCache,
   syncText,
   setTheme: applyTheme,
   setScope(fid, st) {
@@ -803,6 +808,7 @@ const ROUTE_META = {
   rates_compliance: { title: "Compliance Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "compliance_rates") },
   uploads: { title: "Mandays & OT Upload", render: (el) => renderRatesAndUploads(el, ctx, "uploads") },
   importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
+  gst_billing: { title: "GST Billing & Inventory", render: (el) => renderGstBilling(el, ctx) },
   ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
   profit: { title: "Site Expenses & Profit", render: (el) => renderSiteProfit(el, ctx) },
   rules: { title: "Statutory Rules (2026)", render: (el) => renderDeductionRules(el, ctx) },
@@ -832,6 +838,7 @@ const NAV_ICONS = {
   rates_actual: `<path d="M12 1v22"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>`,
   rates_compliance: `<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>`,
   uploads: `<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/><path d="M12 14v5M9.5 16.5L12 14l2.5 2.5"/>`,
+  gst_billing: `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>`,
   ra_bills: `<path d="M4 2h16v20l-4-2-4 2-4-2-4 2z"/><path d="M8 8h8M8 12h8M8 16h5"/>`,
   profit: `<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>`,
   rules: `<path d="M12 3v18M4 7h16M6 7l-2 6h4zm12 0l-2 6h4z"/>`,
@@ -895,6 +902,7 @@ function renderSidebar() {
     {
       label: "Client & Billing",
       items: [
+        ["gst_billing", "GST Billing & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : "NEW"; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
         ["ra_bills", "Client RA Bills", overdueRa ? `${overdueRa}` : "", overdueRa ? "danger" : ""],
         ["profit", "Expenses & Profit", "", ""]
       ]
@@ -1062,7 +1070,7 @@ const renderQuickJumpList = (query = "") => {
 
   const qjTone = (id) => {
     if (["crew", "lifecycle", "hr_letters", "hiring", "ppe"].includes(id)) return "tone-indigo";
-    if (["ra_bills", "rules", "challan", "clra", "compliance"].includes(id)) return "tone-amber";
+    if (["gst_billing", "ra_bills", "rules", "challan", "clra", "compliance"].includes(id)) return "tone-amber";
     if (["incidents"].includes(id)) return "tone-rose";
     if (["importer", "rates_actual", "rates_compliance", "uploads"].includes(id)) return "tone-sky";
     if (["settings"].includes(id)) return "tone-slate";
@@ -1357,6 +1365,7 @@ const startDataSync = () => {
         state.profile = docs;
         const regDoc = docs.find((d) => d.id === SKILL_REGISTRY_ID);
         skillRegistryCache = parseSkillRegistry(regDoc?.defaultSlipFooter || "");
+        gstStateCache = parseGstSnapshotFromProfileDocs(docs);
         rebuildMergedSkillViews();
       } else if (colName === "employees") {
         rawEmployeesCache = docs;

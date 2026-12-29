@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.2",
+            versionCode = 28,
+            date = "29 Dec 2026",
+            changes = listOf(
+                "Native GST Billing & Inventory Module (Android & Desktop): Create Tax Invoices (HSN/SAC + auto intra-state CGST/SGST vs inter-state IGST), Quotations, Bills of Supply, Credit Notes, and Delivery Challans with live cloud sync.",
+                "One-Tap Salary Sheet Bridge & Formal A4 GST PDF: Pre-fill GST invoices straight from any CrewBook monthly Salary Sheet (HSN 998519 + Agency Service Charge), and share/print formal A4 PDFs with HSN/SAC summary, Indian Lakh/Crore amount in words, bank & UPI details.",
+                "Customer/Vendor Ledgers & Payments: Track opening balances, chronological debit/credit account statements with running balance, WhatsApp payment reminders, partial/full receipts, and overdue aging buckets (0–30 / 31–60 / 60+ days).",
+                "Item Catalog & Automatic Stock Tracking: Manage Goods & Services with HSN/SAC codes, GST slabs (0/5/12/18/28%), low-stock alerts, auto stock deduction on Invoices/BOS/Challans, auto return on Credit Notes, and Stock In/Out movement log.",
+                "Monthly GST Output Summary & Backup: Monthly Taxable/CGST/SGST/IGST totals + HSN/SAC breakup with CSV export, FY-sharded zero-breakage cloud sync, JSON backup/restore, and Desktop v4.1 blank-page fix."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.1",
             versionCode = 27,
             date = "28 Dec 2026",

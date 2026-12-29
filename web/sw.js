@@ -1,4 +1,4 @@
-const CACHE_NAME = "crewbook-shell-v4-1c";
+const CACHE_NAME = "crewbook-shell-v4-2a";
 const SHELL_FILES = [
   "./",
   "./index.html",
@@ -6,7 +6,9 @@ const SHELL_FILES = [
   "./manifest.json",
   "./icon.svg",
   "./icon-192.png",
-  "./icon-512.png"
+  "./icon-512.png",
+  "./js/gst-engine.js",
+  "./js/modules-gst.js"
 ];
 
 self.addEventListener("install", (event) => {

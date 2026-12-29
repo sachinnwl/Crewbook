@@ -140,6 +140,7 @@ fun SettingsScreen(
     onOpenOtDaysUpload: () -> Unit = {},
     onOpenLifecycle: () -> Unit = {},
     onOpenHrLetters: () -> Unit = {},
+    onOpenGstBilling: () -> Unit = {},
     onOpenRaBills: () -> Unit = {},
     onOpenClraRegisters: () -> Unit = {},
     onOpenChallan: () -> Unit = {},
@@ -157,6 +158,7 @@ fun SettingsScreen(
     pendingBankIssuesCount: Int = 0,
     pendingLifecycleCount: Int = 0,
     overdueRaBillsCount: Int = 0,
+    gstAlertCount: Int = 0,
     expiringComplianceCount: Int = 0,
     openIncidentsCount: Int = 0,
     pendingPcCount: Int = 0,
@@ -340,6 +342,17 @@ fun SettingsScreen(
                 title = "Billing & Compliance",
                 tone = CategoryTone.AMBER,
                 tools = listOf(
+                    HubToolEntry(
+                        icon = Icons.Rounded.Description,
+                        title = "GST Billing & Inventory",
+                        subtitle = "Tax Invoices, Quotes, BOS, Credit Notes, Ledgers & Stock",
+                        tone = CategoryTone.EMERALD,
+                        badgeText = if (gstAlertCount > 0) "$gstAlertCount alert${if (gstAlertCount == 1) "" else "s"}" else "NEW",
+                        badgeIsWarning = gstAlertCount > 0,
+                        testTag = "settings_gst_billing_row",
+                        keywords = "gst tax invoice quotation bill of supply credit note challan ledger stock inventory hsn sac cgst sgst igst",
+                        onClick = onOpenGstBilling
+                    ),
                     HubToolEntry(
                         icon = Icons.Rounded.ReceiptLong,
                         title = "Client RA Bills",
