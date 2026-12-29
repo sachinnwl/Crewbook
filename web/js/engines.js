@@ -1252,7 +1252,7 @@ export function buildHrLetterHtml(type, firm, employees, opts = {}) {
   return list.map((emp, i) => {
     const empName = String(emp.fullName || "Employee Name").trim();
     const code = String(emp.empCode || "—").trim();
-    const role = String(emp.designation || "Site Technician / Worker").trim();
+    const role = resolveEffectiveDesignation(emp) || "Site Technician / Worker";
     const effSite = siteOverride || String(emp.siteLocation || "Contract Site").trim();
     const deployLabel = clientName ? `${effSite} (${clientName})` : effSite;
     const doj = formatDisplayDate(emp.dateOfJoining || todayIso());
@@ -1282,7 +1282,6 @@ export function buildHrLetterHtml(type, firm, employees, opts = {}) {
       </div>`;
     }
 
-    const role = resolveEffectiveDesignation(emp) || "Site Technician / Worker";
     const rateBasis = String(opts.rateBasis || "ACTUAL").toUpperCase() === "COMPLIANCE" ? "COMPLIANCE" : "ACTUAL";
     const basisRate = rateBasis === "COMPLIANCE"
       ? (num(emp.complianceDailyRate) > 0 ? num(emp.complianceDailyRate) : num(emp.actualDailyRate))
