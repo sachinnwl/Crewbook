@@ -11,22 +11,38 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.Employee
 import com.example.data.model.ExitSettlement
 import com.example.data.model.PayrollFormatters
+import com.example.data.model.SalarySheetType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 enum class HrLetterType(val label: String, val subtitle: String) {
     OFFER_LETTER("Offer / Appointment Letter", "Formal engagement terms & site posting"),
+    REAPPOINTMENT("Re-appointment Letter", "Revised role, site or renewed terms"),
+    PROMOTION("Promotion / Salary Hike", "Skill upgrade & daily wage revision letter"),
     EXPERIENCE_CERT("Relieving & Experience Cert.", "Service period, trade & conduct letter"),
     GATE_PASS_REQUEST("Plant Gate Pass Request", "Single or batch worker entry authorization");
+
+    val isAppointmentFamily: Boolean
+        get() = this == OFFER_LETTER || this == REAPPOINTMENT || this == PROMOTION
 
     companion object {
         fun fromRaw(raw: String?): HrLetterType =
             entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OFFER_LETTER
     }
 }
+
+data class RateDelta(
+    val oldRate: Double,
+    val newRate: Double,
+    val diff: Double,
+    val pct: Double?,
+    val formatted: String
+)
 
 enum class HrLetterField(val label: String) {
     FULL_NAME("Full Name"),
@@ -65,13 +81,68 @@ object HrLettersPdfGenerator {
     private fun safeToken(raw: String, fallback: String = "Doc"): String =
         raw.replace(Regex("[^a-zA-Z0-9]+"), "_").trim('_').ifEmpty { fallback }
 
+    fun resolveEffectiveDesignation(employee: Employee): String =
+        employee.designation.trim().ifBlank { employee.skillLevelName.trim() }
+
+    fun computeRateDelta(oldRate: Double, newRate: Double): RateDelta {
+        val safeOld = oldRate.coerceAtLeast(0.0)
+        val safeNew = newRate.coerceAtLeast(0.0)
+        val diff = safeNew - safeOld
+        val pct = if (safeOld > 0.0) (diff / safeOld) * 100.0 else null
+        val formatted = when {
+            safeOld <= 0.0 && safeNew <= 0.0 -> "No change"
+            safeOld <= 0.0 -> "New rate: ${PayrollFormatters.formatInr(safeNew)}/d"
+            abs(diff) < 0.01 -> "No change"
+            else -> {
+                val sign = if (diff > 0.0) "+" else "-"
+                val pctStr = pct?.let { " (${sign}${((abs(it) * 10.0).roundToInt() / 10.0)}%)" }.orEmpty()
+                "${sign}${PayrollFormatters.formatInr(abs(diff))}/d$pctStr"
+            }
+        }
+        return RateDelta(safeOld, safeNew, diff, pct, formatted)
+    }
+
+    fun formatRevisionLogEntry(
+        type: HrLetterType,
+        effectiveDateIso: String,
+        oldSkill: String,
+        newSkill: String,
+        oldRate: Double,
+        newRate: Double,
+        rateBasis: SalarySheetType,
+        refNo: String = ""
+    ): String {
+        val dateText = PayrollFormatters.formatReadableDate(
+            effectiveDateIso.ifBlank { PayrollFormatters.todayIso() }
+        )
+        val verb = when (type) {
+            HrLetterType.PROMOTION -> "Promoted/Hike"
+            HrLetterType.REAPPOINTMENT -> "Re-appointed"
+            else -> "Appointed"
+        }
+        val basisLabel = if (rateBasis == SalarySheetType.COMPLIANCE) "Compliance" else "Actual"
+        val fromPart = listOf(
+            oldSkill.ifBlank { "—" },
+            if (oldRate > 0.0) "${PayrollFormatters.formatInr(oldRate)}/d" else ""
+        ).filter { it.isNotBlank() }.joinToString(" ")
+        val toPart = listOf(
+            newSkill.ifBlank { "—" },
+            if (newRate > 0.0) "${PayrollFormatters.formatInr(newRate)}/d $basisLabel" else basisLabel
+        ).filter { it.isNotBlank() }.joinToString(" ")
+        val refPart = if (refNo.isNotBlank()) " • Ref $refNo" else ""
+        return "[$dateText] $verb: $fromPart → $toPart$refPart"
+    }
+
     fun checkReadiness(employee: Employee, type: HrLetterType, profile: BusinessProfile? = null): HrLetterReadiness {
         val missing = mutableListOf<HrLetterField>()
+        val effRole = resolveEffectiveDesignation(employee)
         when (type) {
-            HrLetterType.OFFER_LETTER -> {
+            HrLetterType.OFFER_LETTER,
+            HrLetterType.REAPPOINTMENT,
+            HrLetterType.PROMOTION -> {
                 if (employee.fullName.isBlank()) missing += HrLetterField.FULL_NAME
                 if (employee.empCode.isBlank()) missing += HrLetterField.EMP_CODE
-                if (employee.designation.isBlank()) missing += HrLetterField.DESIGNATION
+                if (effRole.isBlank()) missing += HrLetterField.DESIGNATION
                 if (employee.siteLocation.isBlank()) missing += HrLetterField.SITE
                 if (employee.dateOfJoining.isBlank()) missing += HrLetterField.DATE_OF_JOINING
                 if (employee.mobileNumber.filter { it.isDigit() }.length < 10) missing += HrLetterField.MOBILE
@@ -82,7 +153,7 @@ object HrLettersPdfGenerator {
             HrLetterType.EXPERIENCE_CERT -> {
                 if (employee.fullName.isBlank()) missing += HrLetterField.FULL_NAME
                 if (employee.empCode.isBlank()) missing += HrLetterField.EMP_CODE
-                if (employee.designation.isBlank()) missing += HrLetterField.DESIGNATION
+                if (effRole.isBlank()) missing += HrLetterField.DESIGNATION
                 if (employee.siteLocation.isBlank()) missing += HrLetterField.SITE
                 if (employee.dateOfJoining.isBlank()) missing += HrLetterField.DATE_OF_JOINING
                 if (employee.dateOfExit.isBlank()) missing += HrLetterField.DATE_OF_EXIT
@@ -97,10 +168,12 @@ object HrLettersPdfGenerator {
         return HrLetterReadiness(missingFields = missing, missingFirmDetails = firmMissing)
     }
 
-    private fun buildRefNumber(type: HrLetterType, profile: BusinessProfile?, emp: Employee?): String {
+    fun buildRefNumber(type: HrLetterType, profile: BusinessProfile?, emp: Employee?): String {
         val firmCode = profile?.shortCode?.ifBlank { "CB" }?.uppercase(Locale.US) ?: "CB"
         val docCode = when (type) {
             HrLetterType.OFFER_LETTER -> "APT"
+            HrLetterType.REAPPOINTMENT -> "REAPT"
+            HrLetterType.PROMOTION -> "PRM"
             HrLetterType.EXPERIENCE_CERT -> "EXP"
             HrLetterType.GATE_PASS_REQUEST -> "GPR"
         }
@@ -232,7 +305,11 @@ object HrLettersPdfGenerator {
         clientCompanyName: String,
         validUntilIso: String,
         dailyRateNote: String,
-        customRemarks: String = ""
+        customRemarks: String = "",
+        rateBasis: SalarySheetType = SalarySheetType.ACTUAL,
+        effectiveDateIso: String = "",
+        prevSkillName: String = "",
+        prevDailyRate: Double = 0.0
     ): Result<File> = withContext(Dispatchers.IO) {
         val doc = PdfDocument()
         try {
@@ -255,22 +332,27 @@ object HrLettersPdfGenerator {
             var y = drawLetterhead(c, profile, type.label, refNumber)
 
             when (type) {
-                HrLetterType.OFFER_LETTER -> {
+                HrLetterType.OFFER_LETTER,
+                HrLetterType.REAPPOINTMENT,
+                HrLetterType.PROMOTION -> {
                     val empName = primaryEmp?.fullName?.ifBlank { "Employee Name" } ?: "Employee Name"
                     val code = primaryEmp?.empCode?.ifBlank { "—" } ?: "—"
-                    val role = primaryEmp?.designation?.ifBlank { "Site Technician / Worker" } ?: "Worker"
+                    val role = primaryEmp?.let { resolveEffectiveDesignation(it) }?.ifBlank { "Site Technician / Worker" } ?: "Worker"
+                    val skillLabel = primaryEmp?.skillLevelName.orEmpty()
                     val effSite = siteName.ifBlank { primaryEmp?.siteLocation.orEmpty() }.ifBlank { "Contract Site" }
                     val firmName = profile?.companyName?.ifBlank { "our organization" } ?: "our organization"
                     val dojIso = primaryEmp?.dateOfJoining?.ifBlank { PayrollFormatters.todayIso() }.orEmpty()
                     val doj = PayrollFormatters.formatReadableDate(dojIso)
+                    val effIso = effectiveDateIso.ifBlank { PayrollFormatters.todayIso() }
+                    val effDate = PayrollFormatters.formatReadableDate(effIso)
+                    val chosenRate = when (rateBasis) {
+                        SalarySheetType.COMPLIANCE -> (primaryEmp?.complianceDailyRate?.takeIf { it > 0.0 } ?: primaryEmp?.actualDailyRate ?: 0.0)
+                        SalarySheetType.ACTUAL -> (primaryEmp?.actualDailyRate?.takeIf { it > 0.0 } ?: primaryEmp?.complianceDailyRate ?: 0.0)
+                    }
+                    val basisSuffix = if (rateBasis == SalarySheetType.COMPLIANCE) " (Compliance Rate)" else " (Actual Rate)"
                     val rateText = dailyRateNote.ifBlank {
-                        when {
-                            (primaryEmp?.actualDailyRate ?: 0.0) > 0.0 ->
-                                "${PayrollFormatters.formatInr(primaryEmp!!.actualDailyRate)} per day"
-                            (primaryEmp?.complianceDailyRate ?: 0.0) > 0.0 ->
-                                "${PayrollFormatters.formatInr(primaryEmp!!.complianceDailyRate)} per day (Compliance)"
-                            else -> "As per agreed contract rate card"
-                        }
+                        if (chosenRate > 0.0) "${PayrollFormatters.formatInr(chosenRate)} per day$basisSuffix"
+                        else "As per agreed contract rate card"
                     }
                     val statutoryParts = buildList {
                         if (primaryEmp?.pfApplicable != false) add("EPF")
@@ -288,28 +370,66 @@ object HrLettersPdfGenerator {
                         y = ClraRegisterExporter.drawWrappedText(c, "Address: ${primaryEmp!!.address}", MARGIN, y, maxW, 13f, smallPaint)
                     }
                     y += 10f
-                    c.drawText("Subject: Offer & Appointment Letter — $role", MARGIN, y, boldPaint); y += 18f
+                    val subject = when (type) {
+                        HrLetterType.PROMOTION -> "Subject: Promotion & Salary Revision Letter — $role"
+                        HrLetterType.REAPPOINTMENT -> "Subject: Re-appointment Letter — $role"
+                        else -> "Subject: Offer & Appointment Letter — $role"
+                    }
+                    c.drawText(subject, MARGIN, y, boldPaint); y += 18f
 
-                    val intro = "Dear $empName,\nWe are pleased to offer you appointment as $role with $firmName on a contractual deployment basis at $effSite${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $doj."
+                    val intro = when (type) {
+                        HrLetterType.PROMOTION ->
+                            "Dear $empName,\nIn recognition of your dedicated service and site performance, we are pleased to inform you that $firmName is promoting/revising your engagement to $role${if (skillLabel.isNotBlank()) " ($skillLabel)" else ""} at $effSite${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $effDate."
+                        HrLetterType.REAPPOINTMENT ->
+                            "Dear $empName,\nWith reference to your prior association (Original DOJ: $doj), we are pleased to re-appoint you as $role${if (skillLabel.isNotBlank()) " ($skillLabel)" else ""} with $firmName at $effSite${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $effDate."
+                        else ->
+                            "Dear $empName,\nWe are pleased to offer you appointment as $role${if (skillLabel.isNotBlank()) " ($skillLabel)" else ""} with $firmName on a contractual deployment basis at $effSite${if (clientCompanyName.isNotBlank()) " ($clientCompanyName)" else ""}, effective from $doj."
+                    }
                     y = ClraRegisterExporter.drawWrappedText(c, intro, MARGIN, y, maxW, 14.5f, bodyPaint) + 12f
 
-                    y = drawSummaryBox(
-                        c, y,
-                        listOf(
-                            "Designation / Trade" to role,
-                            "Place of Deployment" to (if (clientCompanyName.isNotBlank()) "$effSite ($clientCompanyName)" else effSite),
-                            "Date of Joining" to doj,
-                            "Daily Wage Rate" to rateText,
-                            "Working Hours / OT" to "8 hrs/day standard shift; OT paid as per approved site sheet",
-                            "Statutory Coverage" to statutoryParts
-                        )
-                    )
+                    val summaryRows: List<Pair<String, String>> = buildList {
+                        if (type != HrLetterType.OFFER_LETTER && prevSkillName.isNotBlank()) {
+                            add("Previous Skill / Role" to prevSkillName)
+                        }
+                        add((if (type == HrLetterType.OFFER_LETTER) "Designation / Trade" else "Revised Designation / Trade") to role)
+                        if (skillLabel.isNotBlank()) {
+                            add("Assigned Skill Tier" to skillLabel)
+                        }
+                        add("Place of Deployment" to (if (clientCompanyName.isNotBlank()) "$effSite ($clientCompanyName)" else effSite))
+                        if (type == HrLetterType.OFFER_LETTER) {
+                            add("Date of Joining" to doj)
+                        } else {
+                            add("Original DOJ" to doj)
+                            add("Effective Date" to effDate)
+                        }
+                        if (type != HrLetterType.OFFER_LETTER && prevDailyRate > 0.0) {
+                            add("Previous Daily Rate" to "${PayrollFormatters.formatInr(prevDailyRate)} per day")
+                        }
+                        add((if (type == HrLetterType.OFFER_LETTER) "Daily Wage Rate" else "Revised Daily Rate") to rateText)
+                        if (type != HrLetterType.OFFER_LETTER && prevDailyRate > 0.0 && chosenRate > 0.0) {
+                            val d = computeRateDelta(prevDailyRate, chosenRate)
+                            add("Wage Revision / Delta" to d.formatted)
+                        }
+                        add("Working Hours / OT" to "8 hrs/day standard shift; OT paid as per approved site sheet")
+                        add("Statutory Coverage" to statutoryParts)
+                    }
+                    y = drawSummaryBox(c, y, summaryRows)
 
-                    c.drawText("STANDARD TERMS & CONDITIONS OF APPOINTMENT", MARGIN, y, sectionPaint); y += 14f
+                    val termsTitle = when (type) {
+                        HrLetterType.PROMOTION -> "REVISED TERMS & CONDITIONS"
+                        HrLetterType.REAPPOINTMENT -> "TERMS OF RE-APPOINTMENT"
+                        else -> "STANDARD TERMS & CONDITIONS OF APPOINTMENT"
+                    }
+                    c.drawText(termsTitle, MARGIN, y, sectionPaint); y += 14f
                     val terms = buildList {
-                        add("1. Deployment & Duration: Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.")
-                        add("2. Attendance & Payment: Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.")
-                        add("3. Document Verification: This appointment is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.")
+                        if (type == HrLetterType.PROMOTION) {
+                            add("1. Effective Revision: The revised skill grade, designation, and daily wage rate stated above shall take effect from $effDate and reflect in subsequent monthly payroll cycles.")
+                            add("2. Continuity of Service: All other terms and conditions of your original appointment remain unchanged unless explicitly modified herein.")
+                        } else {
+                            add("1. Deployment & Duration: Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.")
+                            add("2. Attendance & Payment: Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.")
+                        }
+                        add("3. Document Verification: This engagement is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.")
                         add("4. Safety, PPE & Conduct: You must wear all issued PPE (helmet, safety shoes, reflective jacket, etc.) at all times, follow plant HSE rules, and maintain discipline and punctual attendance.")
                         add("5. Notice & Exit Formalities: Either party may end this engagement with 7 days' notice (or immediate termination for serious misconduct/safety breach). Issued PPE, ID badges, and gate passes must be returned upon exit for Full & Final settlement.")
                         if (customRemarks.isNotBlank()) add("6. Additional Terms: $customRemarks")
@@ -332,7 +452,7 @@ object HrLettersPdfGenerator {
                 HrLetterType.EXPERIENCE_CERT -> {
                     val empName = primaryEmp?.fullName?.ifBlank { "Employee Name" } ?: "Employee Name"
                     val code = primaryEmp?.empCode?.ifBlank { "—" } ?: "—"
-                    val role = primaryEmp?.designation?.ifBlank { "Site Worker" } ?: "Site Worker"
+                    val role = primaryEmp?.let { resolveEffectiveDesignation(it) }?.ifBlank { "Site Worker" } ?: "Site Worker"
                     val effSite = siteName.ifBlank { primaryEmp?.siteLocation.orEmpty() }.ifBlank { "Contract Site" }
                     val firmName = profile?.companyName?.ifBlank { "our organization" } ?: "our organization"
                     val doj = PayrollFormatters.formatReadableDate(primaryEmp?.dateOfJoining.orEmpty())

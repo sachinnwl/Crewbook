@@ -2804,7 +2804,8 @@ class CrewBookRepository(
         employeeIds: List<String>,
         skill: SkillLevel,
         applyActualRates: Boolean = true,
-        applyComplianceRates: Boolean = true
+        applyComplianceRates: Boolean = true,
+        updateDesignation: Boolean = false
     ): Result<Int> {
         val uniqueIds = employeeIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         if (uniqueIds.isEmpty()) {
@@ -2817,6 +2818,9 @@ class CrewBookRepository(
             val rateUpdates = mutableMapOf<String, Any>(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (updateDesignation && skill.name.isNotBlank()) {
+                rateUpdates["designation"] = skill.name.trim().take(80)
+            }
             if (applyActualRates) {
                 if (skill.actualDailyRate > 0.0) rateUpdates["actualDailyRate"] = skill.actualDailyRate.coerceIn(0.0, 500_000.0)
                 if (skill.actualOtHourlyRate > 0.0) rateUpdates["actualOtHourlyRate"] = skill.actualOtHourlyRate.coerceIn(0.0, 100_000.0)

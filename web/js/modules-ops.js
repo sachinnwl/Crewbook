@@ -1,10 +1,11 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate, normalizeIsoDate,
-  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, skillMatchesScope, isSkillFirmSpecific, isSkillSiteSpecific,
+  DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, skillMatchesScope, skillScopeRank, isSkillFirmSpecific, isSkillSiteSpecific,
   normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, breakupSummaryText,
   skillScopeBadge, scopedPresetSkillId, canonicalSiteName, sitesForFirm, allSitesList,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
-  validateBankForPayout, validateLetterReadiness, buildHrLetterHtml,
+  validateBankForPayout, validateLetterReadiness, buildHrLetterHtml, buildHrLetterRef,
+  computeRateDelta, formatRevisionLogEntry, resolveEffectiveDesignation,
   exportXlsx, exportCsv, readSpreadsheetFile, firmShort
 } from "./engines.js";
 
@@ -911,9 +912,9 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
   draw();
 }
 
-function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
+export function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
   if (!emp) return;
-  const mode = String(type || "OFFER").toUpperCase();
+  let mode = String(type || "OFFER").toUpperCase();
   const findFirm = (e) => ctx.firms().find((f) => f.id === e?.firmId) || ctx.firms()[0];
   const doPrint = (targetEmp, extraOpts = {}) => {
     const firm = findFirm(targetEmp);
@@ -922,45 +923,100 @@ function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
     ctx.printHtml(html);
   };
 
+  // For standard Experience Cert when all fields exist & not forced, print right away
+  const isOfferLike = ["OFFER", "REAPPOINTMENT", "PROMOTION"].includes(mode);
   const readiness = validateLetterReadiness(emp, mode);
-  if (readiness.ready) {
+  if (!opts.forceDialog && mode === "EXPERIENCE" && readiness.ready) {
     doPrint(emp);
-    ctx.toast(mode === "EXPERIENCE" ? "Experience Certificate ready!" : "Offer / Appointment Letter ready!", "ok");
+    ctx.toast("Experience Certificate ready!", "ok");
+    return;
+  }
+  // If user wants immediate print for already-complete OFFER from New Joiners without forcing dialog:
+  if (!opts.forceDialog && mode === "OFFER" && readiness.ready && opts.quickPrint) {
+    doPrint(emp);
+    ctx.toast("Offer / Appointment Letter ready!", "ok");
     return;
   }
 
-  const missingKeys = new Set(readiness.missing.map((m) => m.key));
   const firm = findFirm(emp);
   const siteList = sitesForFirm(firm, ctx.state.employees);
-  const isOffer = mode === "OFFER";
+  const allSkills = ctx.state.skill_levels || [];
+  const scopedSkills = [...allSkills]
+    .filter((s) => skillMatchesScope(s, emp.firmId || firm?.id, emp.siteLocation || ""))
+    .sort((a, b) => skillScopeRank(b, emp.firmId || firm?.id, emp.siteLocation || "") - skillScopeRank(a, emp.firmId || firm?.id, emp.siteLocation || "") || String(a.name || "").localeCompare(String(b.name || "")));
+  const skillOptions = scopedSkills.length ? scopedSkills : allSkills;
+
+  const initialSkillObj = (emp.skillLevelId ? allSkills.find((s) => s.id === emp.skillLevelId) : null)
+    || findSkillLevel(allSkills, emp.skillLevelName || emp.designation, emp.firmId || firm?.id, emp.siteLocation || "")
+    || null;
+
+  let rateBasis = String(opts.rateBasis || (num(emp.actualDailyRate) > 0 ? "ACTUAL" : num(emp.complianceDailyRate) > 0 ? "COMPLIANCE" : "ACTUAL")).toUpperCase() === "COMPLIANCE" ? "COMPLIANCE" : "ACTUAL";
+  const prevSkillName = emp.skillLevelName || emp.designation || "";
+  const prevActualRate = num(emp.actualDailyRate);
+  const prevCompRate = num(emp.complianceDailyRate);
+
+  const missingKeys = new Set(readiness.missing.map((m) => m.key));
   const errStyle = (key) => (missingKeys.has(key) ? "border-color:#dc2626;background:#fef2f2" : "");
   const errNote = (key, msg) => (missingKeys.has(key) ? `<div style="color:#b91c1c;font-size:11px;margin-top:2px">${esc(msg)}</div>` : "");
-  const rateVal = num(emp.actualDailyRate) > 0 ? emp.actualDailyRate : (num(emp.complianceDailyRate) > 0 ? emp.complianceDailyRate : "");
+  const initialRate = rateBasis === "COMPLIANCE"
+    ? (prevCompRate > 0 ? prevCompRate : prevActualRate)
+    : (prevActualRate > 0 ? prevActualRate : prevCompRate);
+  const initialDesig = emp.designation || initialSkillObj?.name || "";
+
+  const headingFor = (m) => m === "PROMOTION"
+    ? "Promote / Salary Hike Letter"
+    : m === "REAPPOINTMENT"
+      ? "Re-appointment Letter"
+      : m === "EXPERIENCE"
+        ? "Complete Details — Experience Cert."
+        : "Appointment Letter";
 
   ctx.openModal(`<div class="row-between" style="margin-bottom:10px">
       <div>
-        <h3 style="margin:0">${isOffer ? "Complete Details — Appointment Letter" : "Complete Details — Experience Cert."}</h3>
-        <div class="muted small">${esc(emp.fullName || "Worker")} • ${esc(emp.empCode || "No code")}</div>
+        <h3 style="margin:0" id="hl-modal-title">${headingFor(mode)}</h3>
+        <div class="muted small">${esc(emp.fullName || "Worker")} • ${esc(emp.empCode || "No code")}${prevSkillName ? ` • Current: ${esc(prevSkillName)}` : ""}</div>
       </div>
       <button type="button" class="btn btn-sm" data-close>Close</button>
     </div>
-    <div style="background:#fffbeb;border:1px solid #f59e0b;color:#92400e;border-radius:8px;padding:10px 12px;font-size:12px;margin-bottom:12px">
+    ${!readiness.ready ? `<div style="background:var(--warn-soft);border:1px solid var(--warn);color:var(--warn);border-radius:8px;padding:9px 12px;font-size:12px;margin-bottom:10px">
       <b>Missing ${readiness.missingCount} required field${readiness.missingCount === 1 ? "" : "s"}:</b>
-      ${readiness.missing.map((m) => esc(m.label)).join(", ")}. Complete them below to save to profile and generate the letter immediately.
-    </div>
+      ${readiness.missing.map((m) => esc(m.label)).join(", ")}. Pick a Skill Level below to auto-fill trade &amp; rate.
+    </div>` : ""}
+    <div id="hl-delta-banner" style="display:none;border-radius:8px;padding:9px 12px;font-size:12px;margin-bottom:10px;border:1px solid var(--border)"></div>
     <form id="hl-fill-form" class="form-grid">
+      ${mode !== "EXPERIENCE" ? `
+      <div class="field"><label>Letter Type</label>
+        <select name="letterMode" id="hl-mode">
+          <option value="OFFER" ${mode === "OFFER" ? "selected" : ""}>Offer / Appointment Letter</option>
+          <option value="REAPPOINTMENT" ${mode === "REAPPOINTMENT" ? "selected" : ""}>Re-appointment Letter</option>
+          <option value="PROMOTION" ${mode === "PROMOTION" ? "selected" : ""}>Promotion / Salary Revision Letter</option>
+        </select>
+      </div>
+      <div class="field"><label>Rate Basis on Letter</label>
+        <div class="row" style="gap:6px">
+          <button type="button" class="chip ${rateBasis === "ACTUAL" ? "active" : ""}" id="hl-basis-actual" style="flex:1">Actual Rate</button>
+          <button type="button" class="chip ${rateBasis === "COMPLIANCE" ? "active" : ""}" id="hl-basis-comp" style="flex:1">Compliance Rate</button>
+        </div>
+      </div>
+      <div class="field full"><label>Skill Level (Auto-fills Designation &amp; Rate)</label>
+        <select name="skillLevelId" id="hl-skill">
+          <option value="">— Select Skill Level (${skillOptions.length} configured) —</option>
+          ${skillOptions.map((s) => `<option value="${esc(s.id)}" ${initialSkillObj?.id === s.id ? "selected" : ""}>${esc(s.name)} — Actual ₹${fmtNum(s.actualDailyRate)}/d • Comp ₹${fmtNum(s.complianceDailyRate)}/d</option>`).join("")}
+        </select>
+      </div>` : ""}
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" value="${esc(emp.fullName || "")}" style="${errStyle("fullName")}" required />${errNote("fullName", "Required on letter")}</div>
       <div class="field"><label>Employee Code *</label><input name="empCode" class="input mono" value="${esc(emp.empCode || "")}" style="${errStyle("empCode")}" required />${errNote("empCode", "Required for Ref No. & record")}</div>
-      <div class="field"><label>Designation / Trade *</label><input name="designation" class="input" value="${esc(emp.designation || "")}" placeholder="e.g. Helper, Fitter, Welder" style="${errStyle("designation")}" required />${errNote("designation", "Required designation")}</div>
+      <div class="field"><label>Designation / Trade *</label><input name="designation" id="hl-desig" class="input" value="${esc(initialDesig)}" placeholder="Auto-filled from Skill Level" style="${errStyle("designation")}" required />${errNote("designation", "Pick a Skill Level or enter trade")}</div>
       <div class="field"><label>Contract Site *</label><select name="siteLocation" id="hl-site" style="${errStyle("siteLocation")}" required><option value="">Select site…</option>${siteOptionsHtml(siteList, emp.siteLocation || "")}</select>${errNote("siteLocation", "Select deployment site")}</div>
       <div class="field"><label>Mobile Number (10 digits) *</label><input name="mobileNumber" type="tel" class="input mono" value="${esc(emp.mobileNumber || "")}" placeholder="10-digit mobile" style="${errStyle("mobileNumber")}" required />${errNote("mobileNumber", "Enter valid 10-digit mobile")}</div>
-      ${isOffer
-        ? `<div class="field"><label>Daily Wage Rate (₹) *</label><input name="actualDailyRate" type="number" step="0.01" min="1" class="input mono" value="${esc(rateVal)}" placeholder="e.g. 600" style="${errStyle("actualDailyRate")}" required />${errNote("actualDailyRate", "Must be > 0")}</div>`
+      ${isOfferLike
+        ? `<div class="field"><label id="hl-rate-lbl">${rateBasis === "COMPLIANCE" ? "Compliance" : "Actual"} Daily Wage Rate (₹) *</label><input name="dailyRate" id="hl-rate" type="number" step="0.01" min="1" class="input mono" value="${esc(initialRate > 0 ? initialRate : "")}" placeholder="Auto-filled from Skill" style="${errStyle("actualDailyRate")}" required />${errNote("actualDailyRate", "Must be > 0")}</div>`
         : `<div class="field"><label>Date of Exit *</label><input name="dateOfExit" type="date" class="input" value="${esc(normalizeIsoDate(emp.dateOfExit || "") || todayIso())}" style="${errStyle("dateOfExit")}" required />${errNote("dateOfExit", "Required relieving date")}</div>`
       }
-      <div class="field"><label>Date of Joining *</label><input name="dateOfJoining" type="date" class="input" value="${esc(normalizeIsoDate(emp.dateOfJoining || ""))}" style="${errStyle("dateOfJoining")}" required />${errNote("dateOfJoining", "Required joining date")}</div>
+      <div class="field"><label id="hl-date-lbl">${mode === "PROMOTION" ? "Effective Date *" : mode === "REAPPOINTMENT" ? "Re-appointment Date *" : "Date of Joining *"}</label><input name="effectiveDate" id="hl-date" type="date" class="input" value="${esc(mode === "OFFER" || mode === "EXPERIENCE" ? (normalizeIsoDate(emp.dateOfJoining || "") || todayIso()) : todayIso())}" style="${errStyle("dateOfJoining")}" required />${errNote("dateOfJoining", "Required date")}</div>
       <div class="field"><label>Client Company (Optional)</label><input name="clientCompanyName" class="input" value="${esc(opts.clientCompanyName || "")}" placeholder="Shown beside site name" /></div>
-      <div class="field full"><label>${isOffer ? "Additional Terms (Optional)" : "Conduct / Relieving Remarks (Optional)"}</label><textarea name="customRemarks" class="input" rows="2" placeholder="${isOffer ? "Optional clause appended as #6" : "Leave blank for standard conduct paragraph"}">${esc(opts.customRemarks || "")}</textarea></div>
+      <div class="field full"><label>${mode === "EXPERIENCE" ? "Conduct / Relieving Remarks (Optional)" : mode === "PROMOTION" ? "Revision Remarks (Optional)" : "Additional Terms (Optional)"}</label><textarea name="customRemarks" class="input" rows="2" placeholder="${mode === "EXPERIENCE" ? "Leave blank for standard conduct paragraph" : "Optional clause appended to letter"}">${esc(opts.customRemarks || "")}</textarea></div>
+      ${mode !== "EXPERIENCE" ? `<label class="field full row small" style="flex-direction:row;align-items:center;gap:8px;cursor:pointer"><input type="checkbox" name="appendRevisionLog" id="hl-log" ${mode !== "OFFER" ? "checked" : ""} /> Record dated skill/rate revision entry in worker profile notes</label>` : ""}
       <div id="hl-err" class="field full" style="color:#b91c1c;font-size:12px;display:none"></div>
       <div class="field full row" style="justify-content:flex-end;gap:8px">
         <button type="button" class="btn" data-close>Cancel</button>
@@ -969,25 +1025,136 @@ function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
     </form>`);
 
   wireSiteAddSelect(document.querySelector("#hl-site"), ctx, () => firm?.id || ctx.firms()[0]?.id);
+
+  const skillSel = document.querySelector("#hl-skill");
+  const modeSel = document.querySelector("#hl-mode");
+  const desigIn = document.querySelector("#hl-desig");
+  const rateIn = document.querySelector("#hl-rate");
+  const rateLbl = document.querySelector("#hl-rate-lbl");
+  const dateLbl = document.querySelector("#hl-date-lbl");
+  const dateIn = document.querySelector("#hl-date");
+  const deltaBox = document.querySelector("#hl-delta-banner");
+  const btnActual = document.querySelector("#hl-basis-actual");
+  const btnComp = document.querySelector("#hl-basis-comp");
+  const titleEl = document.querySelector("#hl-modal-title");
+  const logCb = document.querySelector("#hl-log");
+
+  const getPrevBasisRate = () => (rateBasis === "COMPLIANCE" ? prevCompRate : prevActualRate);
+  const updateDeltaBanner = () => {
+    if (!deltaBox || mode === "EXPERIENCE" || !rateIn) return;
+    const prevR = getPrevBasisRate();
+    const nextR = num(rateIn.value);
+    const sk = skillSel ? allSkills.find((s) => s.id === skillSel.value) : null;
+    if (nextR <= 0) { deltaBox.style.display = "none"; return; }
+    const delta = computeRateDelta(prevR, nextR);
+    if (mode === "PROMOTION" || (prevR > 0 && Math.abs(nextR - prevR) > 0.01)) {
+      const bg = delta.kind === "hike" ? "var(--success-soft)" : delta.kind === "cut" ? "var(--warn-soft)" : "var(--surface-alt)";
+      const fg = delta.kind === "hike" ? "var(--success)" : delta.kind === "cut" ? "var(--warn)" : "var(--text)";
+      deltaBox.style.display = "block";
+      deltaBox.style.background = bg;
+      deltaBox.style.color = fg;
+      deltaBox.style.borderColor = fg;
+      const roleSwap = sk && prevSkillName && sk.name !== prevSkillName ? `${esc(prevSkillName)} → <b>${esc(sk.name)}</b> • ` : "";
+      deltaBox.innerHTML = `${roleSwap}<span class="mono"><b>₹${fmtNum(prevR)}/d → ₹${fmtNum(nextR)}/d</b></span> (${rateBasis === "COMPLIANCE" ? "Compliance" : "Actual"}) — <b>${esc(delta.label)}</b>`;
+    } else {
+      deltaBox.style.display = "none";
+    }
+  };
+
+  const applySkillToFields = () => {
+    if (!skillSel) return;
+    const sk = allSkills.find((s) => s.id === skillSel.value);
+    if (!sk) { updateDeltaBanner(); return; }
+    if (desigIn) desigIn.value = sk.name;
+    const chosenRate = rateBasis === "COMPLIANCE"
+      ? (num(sk.complianceDailyRate) > 0 ? num(sk.complianceDailyRate) : num(sk.actualDailyRate))
+      : (num(sk.actualDailyRate) > 0 ? num(sk.actualDailyRate) : num(sk.complianceDailyRate));
+    if (rateIn && chosenRate > 0) rateIn.value = chosenRate;
+    updateDeltaBanner();
+  };
+
+  const setBasis = (nextBasis) => {
+    rateBasis = nextBasis;
+    btnActual?.classList.toggle("active", rateBasis === "ACTUAL");
+    btnComp?.classList.toggle("active", rateBasis === "COMPLIANCE");
+    if (rateLbl) rateLbl.textContent = `${rateBasis === "COMPLIANCE" ? "Compliance" : "Actual"} Daily Wage Rate (₹) *`;
+    const sk = skillSel ? allSkills.find((s) => s.id === skillSel.value) : null;
+    const targetRate = sk
+      ? (rateBasis === "COMPLIANCE" ? (num(sk.complianceDailyRate) || num(sk.actualDailyRate)) : (num(sk.actualDailyRate) || num(sk.complianceDailyRate)))
+      : (rateBasis === "COMPLIANCE" ? (prevCompRate || prevActualRate) : (prevActualRate || prevCompRate));
+    if (rateIn && targetRate > 0) rateIn.value = targetRate;
+    updateDeltaBanner();
+  };
+
+  btnActual?.addEventListener("click", () => setBasis("ACTUAL"));
+  btnComp?.addEventListener("click", () => setBasis("COMPLIANCE"));
+  skillSel?.addEventListener("change", applySkillToFields);
+  rateIn?.addEventListener("input", updateDeltaBanner);
+  modeSel?.addEventListener("change", () => {
+    mode = modeSel.value;
+    if (titleEl) titleEl.textContent = headingFor(mode);
+    if (dateLbl) dateLbl.textContent = mode === "PROMOTION" ? "Effective Date *" : mode === "REAPPOINTMENT" ? "Re-appointment Date *" : "Date of Joining *";
+    if (dateIn && mode !== "OFFER") dateIn.value = todayIso();
+    if (logCb) logCb.checked = mode !== "OFFER";
+    updateDeltaBanner();
+  });
+  updateDeltaBanner();
+
   document.querySelector("#hl-fill-form").onsubmit = async (ev) => {
     ev.preventDefault();
     const fd = new FormData(ev.target);
     const errBox = document.querySelector("#hl-err");
     const rawSite = String(fd.get("siteLocation") || "").trim();
     const siteClean = rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite);
+    const pickedSkill = mode !== "EXPERIENCE" && fd.get("skillLevelId")
+      ? allSkills.find((s) => s.id === String(fd.get("skillLevelId")))
+      : null;
+    const enteredRate = Math.max(0, num(fd.get("dailyRate")));
+    const effectiveDateIso = normalizeIsoDate(String(fd.get("effectiveDate") || "").trim()) || todayIso();
+
     const patch = {
       fullName: String(fd.get("fullName") || "").trim(),
       empCode: String(fd.get("empCode") || "").trim(),
-      designation: String(fd.get("designation") || "").trim(),
+      designation: String(fd.get("designation") || "").trim() || (pickedSkill?.name || ""),
       siteLocation: siteClean,
-      mobileNumber: String(fd.get("mobileNumber") || "").replace(/\D/g, "").slice(-10),
-      dateOfJoining: normalizeIsoDate(String(fd.get("dateOfJoining") || "").trim())
+      mobileNumber: String(fd.get("mobileNumber") || "").replace(/\D/g, "").slice(-10)
     };
-    if (isOffer) {
-      patch.actualDailyRate = Math.max(0, num(fd.get("actualDailyRate")));
+    if (mode === "OFFER" || mode === "EXPERIENCE") {
+      patch.dateOfJoining = effectiveDateIso;
+    } else if (!emp.dateOfJoining) {
+      patch.dateOfJoining = effectiveDateIso;
+    }
+    if (pickedSkill) {
+      patch.skillLevelId = pickedSkill.id;
+      patch.skillLevelName = pickedSkill.name;
+      if (num(pickedSkill.actualDailyRate) > 0 && rateBasis !== "ACTUAL") patch.actualDailyRate = num(pickedSkill.actualDailyRate);
+      if (num(pickedSkill.actualOtHourlyRate) > 0) patch.actualOtHourlyRate = num(pickedSkill.actualOtHourlyRate);
+      if (num(pickedSkill.complianceDailyRate) > 0 && rateBasis !== "COMPLIANCE") patch.complianceDailyRate = num(pickedSkill.complianceDailyRate);
+      if (num(pickedSkill.complianceOtHourlyRate) > 0) patch.complianceOtHourlyRate = num(pickedSkill.complianceOtHourlyRate);
+    }
+    if (mode !== "EXPERIENCE") {
+      if (rateBasis === "COMPLIANCE") patch.complianceDailyRate = enteredRate;
+      else patch.actualDailyRate = enteredRate;
     } else {
       patch.dateOfExit = normalizeIsoDate(String(fd.get("dateOfExit") || "").trim());
     }
+
+    const refNo = buildHrLetterRef(mode, firm, { ...emp, ...patch });
+    if (mode !== "EXPERIENCE" && fd.get("appendRevisionLog")) {
+      const logLine = formatRevisionLogEntry({
+        mode,
+        effectiveDate: effectiveDateIso,
+        oldSkill: prevSkillName || emp.designation,
+        newSkill: patch.skillLevelName || patch.designation,
+        oldRate: getPrevBasisRate(),
+        newRate: enteredRate,
+        rateBasis,
+        refNo
+      });
+      const existingNotes = String(emp.notes || "").trim();
+      patch.notes = existingNotes ? `${logLine}\n${existingNotes}`.slice(0, 1000) : logLine;
+    }
+
     const merged = { ...emp, ...patch };
     const recheck = validateLetterReadiness(merged, mode);
     if (!recheck.ready) {
@@ -1001,11 +1168,22 @@ function openHrLetterFlow(ctx, emp, type = "OFFER", opts = {}) {
     if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
     try {
       await ctx.saveDoc("employees", emp.id, patch);
+      if (pickedSkill && isBreakupConfigured(pickedSkill.complianceBreakup || pickedSkill) && ctx.saveEmployeeComplianceBreakup) {
+        await ctx.saveEmployeeComplianceBreakup(emp.id, normalizeBreakup(pickedSkill.complianceBreakup || pickedSkill)).catch(() => {});
+      }
       const clientCompanyName = String(fd.get("clientCompanyName") || "").trim();
       const customRemarks = String(fd.get("customRemarks") || "").trim();
       ctx.closeModal();
-      ctx.toast("Profile updated & letter generated!", "ok");
-      doPrint(merged, { clientCompanyName, customRemarks });
+      ctx.toast("Profile synced & letter generated!", "ok");
+      doPrint(merged, {
+        clientCompanyName,
+        customRemarks,
+        rateBasis,
+        effectiveDate: effectiveDateIso,
+        prevSkillName,
+        prevDesignation: emp.designation || prevSkillName,
+        prevDailyRate: getPrevBasisRate()
+      });
     } catch (err) {
       if (errBox) { errBox.style.display = "block"; errBox.textContent = `Save failed: ${err.message}`; }
       if (btn) { btn.disabled = false; btn.textContent = "Save & Generate"; }
@@ -1238,6 +1416,7 @@ export function renderPpeLog(el, ctx) {
 export function renderHiringBoard(el, ctx) {
   const reqs = ctx.state.job_requisitions.filter((r) => inScope(ctx, r));
   const cands = ctx.state.candidates.filter((c) => ctx.firmId === ALL_FIRMS_ID || c.firmId === ctx.firmId);
+  const allSkills = ctx.state.skill_levels || [];
   el.innerHTML = `
     <div class="grid-2">
       <div class="card">
@@ -1246,20 +1425,61 @@ export function renderHiringBoard(el, ctx) {
       </div>
       <div class="card">
         <div class="card-header"><h3 class="card-title">Candidates (${cands.length})</h3><button class="btn btn-primary btn-sm" id="hr-add-cand">+ Candidate</button></div>
-        ${cands.map((c) => `<div class="list-row"><div><b>${esc(c.fullName)}</b><div class="muted small">${esc(c.skillTrade)} • ${esc(c.preferredSite)} • ${esc(c.mobileNumber || "—")}</div></div><span class="pill info">${esc(c.stage)}</span></div>`).join("") || `<p class="muted small">No candidates added yet.</p>`}
+        ${cands.map((c) => `<div class="list-row">
+          <div><b>${esc(c.fullName)}</b><div class="muted small">${esc(c.skillTrade || "—")} • ${esc(c.preferredSite || "—")} • ${esc(c.mobileNumber || "—")}${num(c.expectedDailyRate) > 0 ? ` • ₹${fmtNum(c.expectedDailyRate)}/d` : ""}</div></div>
+          <div class="row" style="gap:6px">
+            <span class="pill ${c.stage === "HIRED" ? "ok" : "info"}">${esc(c.stage)}</span>
+            ${c.stage !== "HIRED" ? `<button type="button" class="btn btn-primary btn-sm" data-hire-cand="${esc(c.id)}">Hire → Crew</button>` : ""}
+          </div>
+        </div>`).join("") || `<p class="muted small">No candidates added yet.</p>`}
       </div>
     </div>`;
+
+  el.querySelectorAll("[data-hire-cand]").forEach((btn) => {
+    btn.onclick = () => {
+      const c = cands.find((x) => x.id === btn.dataset.hireCand);
+      if (!c) return;
+      const sk = findSkillLevel(allSkills, c.skillTrade, c.firmId, c.preferredSite);
+      if (ctx.openEmployeeModalWithPrefill) {
+        ctx.openEmployeeModalWithPrefill({
+          firmId: c.firmId,
+          fullName: c.fullName || "",
+          mobileNumber: c.mobileNumber || "",
+          siteLocation: c.preferredSite || "",
+          designation: sk?.name || c.skillTrade || "",
+          skillLevelId: sk?.id || "",
+          skillLevelName: sk?.name || "",
+          actualDailyRate: num(sk?.actualDailyRate) || num(c.expectedDailyRate) || 0,
+          actualOtHourlyRate: num(sk?.actualOtHourlyRate) || 0,
+          complianceDailyRate: num(sk?.complianceDailyRate) || 0,
+          complianceOtHourlyRate: num(sk?.complianceOtHourlyRate) || 0,
+          dateOfJoining: todayIso(),
+          _hiredCandidateId: c.id
+        });
+      }
+    };
+  });
+
   el.querySelector("#hr-add-req").onclick = () => {
     const f = ctx.firms().find((x) => x.id === ctx.firmId) || ctx.firms()[0];
     const siteList = sitesForFirm(f, ctx.state.employees);
+    const scopedSkills = allSkills.filter((s) => skillMatchesScope(s, f?.id, ctx.site === ALL_SITES ? "" : ctx.site));
+    const opts = scopedSkills.length ? scopedSkills : allSkills;
     ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Manpower Requisition</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="req-f" class="form-grid">
-      <div class="field"><label>Role / Trade *</label><input name="roleTrade" class="input" required /></div>
+      ${opts.length ? `<div class="field full"><label>Skill Level (Auto-fills Trade &amp; Budget)</label><select id="req-skill"><option value="">— Choose Skill Level —</option>${opts.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} — ₹${fmtNum(s.actualDailyRate)}/d</option>`).join("")}</select></div>` : ""}
+      <div class="field"><label>Role / Trade *</label><input name="roleTrade" id="req-role" class="input" required /></div>
       <div class="field"><label>Site</label><select name="siteLocation" id="req-site">${siteOptionsHtml(siteList, ctx.site === ALL_SITES ? (siteList[0] || "") : ctx.site)}</select></div>
       <div class="field"><label>Headcount Needed</label><input name="headcountNeeded" type="number" min="1" class="input" value="1" /></div>
-      <div class="field"><label>Daily Rate Budget (₹)</label><input name="dailyRateBudget" type="number" class="input" value="600" /></div>
+      <div class="field"><label>Daily Rate Budget (₹)</label><input name="dailyRateBudget" id="req-rate" type="number" class="input" value="600" /></div>
       <div class="field"><label>Urgency</label><select name="urgency"><option>NORMAL</option><option>URGENT</option></select></div>
       <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
     wireSiteAddSelect(document.querySelector("#req-site"), ctx, () => f.id);
+    document.querySelector("#req-skill")?.addEventListener("change", (ev) => {
+      const sk = allSkills.find((s) => s.id === ev.target.value);
+      if (!sk) return;
+      document.querySelector("#req-role").value = sk.name;
+      if (num(sk.actualDailyRate) > 0) document.querySelector("#req-rate").value = num(sk.actualDailyRate);
+    });
     document.querySelector("#req-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       const rawSite = fd.get("siteLocation") || "";
@@ -1272,18 +1492,28 @@ export function renderHiringBoard(el, ctx) {
   el.querySelector("#hr-add-cand").onclick = () => {
     const f = ctx.firms().find((x) => x.id === ctx.firmId) || ctx.firms()[0];
     const siteList = sitesForFirm(f, ctx.state.employees);
+    const scopedSkills = allSkills.filter((s) => skillMatchesScope(s, f?.id, ctx.site === ALL_SITES ? "" : ctx.site));
+    const opts = scopedSkills.length ? scopedSkills : allSkills;
     ctx.openModal(`<div class="row-between" style="margin-bottom:10px"><h3 style="margin:0">Add Candidate</h3><button type="button" class="btn btn-sm" data-close>Close</button></div><form id="cn-f" class="form-grid">
       <div class="field"><label>Full Name *</label><input name="fullName" class="input" required /></div>
       <div class="field"><label>Mobile</label><input name="mobileNumber" class="input" /></div>
-      <div class="field"><label>Skill / Trade</label><input name="skillTrade" class="input" /></div>
-      <div class="field"><label>Preferred Site</label><select name="preferredSite" id="cand-site">${siteOptionsHtml(siteList, ctx.site === ALL_SITES ? (siteList[0] || "") : ctx.site)}</select></div>
+      ${opts.length ? `<div class="field full"><label>Skill Level (Auto-fills Trade &amp; Expected Rate)</label><select id="cand-skill"><option value="">— Choose Skill Level —</option>${opts.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} — ₹${fmtNum(s.actualDailyRate)}/d</option>`).join("")}</select></div>` : ""}
+      <div class="field"><label>Skill / Trade</label><input name="skillTrade" id="cand-trade" class="input" /></div>
+      <div class="field"><label>Expected Daily Rate (₹)</label><input name="expectedDailyRate" id="cand-rate" type="number" class="input" placeholder="0" /></div>
+      <div class="field full"><label>Preferred Site</label><select name="preferredSite" id="cand-site">${siteOptionsHtml(siteList, ctx.site === ALL_SITES ? (siteList[0] || "") : ctx.site)}</select></div>
       <div class="field full row" style="justify-content:flex-end"><button type="button" class="btn" data-close>Cancel</button><button type="submit" class="btn btn-primary">Save</button></div></form>`);
     wireSiteAddSelect(document.querySelector("#cand-site"), ctx, () => f.id);
+    document.querySelector("#cand-skill")?.addEventListener("change", (ev) => {
+      const sk = allSkills.find((s) => s.id === ev.target.value);
+      if (!sk) return;
+      document.querySelector("#cand-trade").value = sk.name;
+      if (num(sk.actualDailyRate) > 0) document.querySelector("#cand-rate").value = num(sk.actualDailyRate);
+    });
     document.querySelector("#cn-f").onsubmit = async (ev) => {
       ev.preventDefault(); const fd = new FormData(ev.target);
       const rawSite = fd.get("preferredSite") || "";
       try {
-        await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), expectedDailyRate: 0, kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
+        await ctx.saveDoc("candidates", `cand_${Date.now()}`, { firmId: ctx.firmId === ALL_FIRMS_ID ? f.id : ctx.firmId, requisitionId: "", fullName: fd.get("fullName"), mobileNumber: fd.get("mobileNumber") || "", skillTrade: fd.get("skillTrade") || "", preferredSite: rawSite === "__ADD_NEW__" ? "" : canonicalSiteName(rawSite), expectedDailyRate: num(fd.get("expectedDailyRate")), kycReady: false, stage: "NEW", hiredEmployeeId: "", note: "" });
         ctx.closeModal(); ctx.toast("Candidate added!", "ok");
       } catch (err) { ctx.toast(`Candidate save failed: ${err.message}`, "err"); }
     };
@@ -1301,6 +1531,8 @@ export function renderHrLetters(el, ctx) {
           <label class="muted small">Letter Type</label>
           <select id="lt-type" class="select-compact">
             <option value="OFFER" ${type === "OFFER" ? "selected" : ""}>Offer / Appointment Letter</option>
+            <option value="REAPPOINTMENT" ${type === "REAPPOINTMENT" ? "selected" : ""}>Re-appointment Letter</option>
+            <option value="PROMOTION" ${type === "PROMOTION" ? "selected" : ""}>Promotion / Salary Revision Letter</option>
             <option value="EXPERIENCE" ${type === "EXPERIENCE" ? "selected" : ""}>Relieving &amp; Experience Cert.</option>
             <option value="GATE_PASS" ${type === "GATE_PASS" ? "selected" : ""}>Plant Gate Pass Request</option>
           </select>

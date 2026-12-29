@@ -77,7 +77,10 @@ import com.example.data.model.JobRequisition
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.RequisitionStatus
 import com.example.data.model.RequisitionUrgency
+import com.example.data.model.SkillLevel
+import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.DatePickerField
+import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.SiteDropdownField
 import com.example.ui.theme.JetBrainsMono
 
@@ -87,6 +90,7 @@ fun HiringBoardScreen(
     firms: List<BusinessProfile>,
     requisitions: List<JobRequisition>,
     candidates: List<Candidate>,
+    skillLevels: List<SkillLevel> = emptyList(),
     initialFirmId: String,
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -275,6 +279,7 @@ fun HiringBoardScreen(
     if (showReqDialog) {
         RequisitionDialog(
             firms = firms,
+            skillLevels = skillLevels,
             defaultFirmId = if (activeFirmId == DefaultFirms.ALL_FIRMS_ID) DefaultFirms.UTILITY_ID else activeFirmId,
             existing = editingReq,
             isSaving = isSaving,
@@ -290,6 +295,7 @@ fun HiringBoardScreen(
         CandidateDialog(
             firms = firms,
             requisitions = requisitions.filter { it.statusEnum == RequisitionStatus.OPEN || it.id == editingCandidate?.requisitionId },
+            skillLevels = skillLevels,
             defaultFirmId = if (activeFirmId == DefaultFirms.ALL_FIRMS_ID) DefaultFirms.UTILITY_ID else activeFirmId,
             existing = editingCandidate,
             isSaving = isSaving,
@@ -591,6 +597,7 @@ private fun CandidateCard(
 @Composable
 private fun RequisitionDialog(
     firms: List<BusinessProfile>,
+    skillLevels: List<SkillLevel>,
     defaultFirmId: String,
     existing: JobRequisition?,
     isSaving: Boolean,
@@ -600,6 +607,7 @@ private fun RequisitionDialog(
     var firmId by remember { mutableStateOf(existing?.firmId?.ifBlank { defaultFirmId } ?: defaultFirmId) }
     var site by remember { mutableStateOf(existing?.siteLocation.orEmpty()) }
     var roleTrade by remember { mutableStateOf(existing?.roleTrade.orEmpty()) }
+    var selectedSkillId by remember { mutableStateOf("") }
     var needed by remember { mutableStateOf((existing?.headcountNeeded ?: 5).toString()) }
     var filled by remember { mutableStateOf((existing?.headcountFilled ?: 0).toString()) }
     var budget by remember { mutableStateOf(existing?.dailyRateBudget?.takeIf { it > 0 }?.toLong()?.toString().orEmpty()) }
@@ -607,6 +615,11 @@ private fun RequisitionDialog(
     var targetDate by remember { mutableStateOf(existing?.targetDate.orEmpty()) }
     var note by remember { mutableStateOf(existing?.note.orEmpty()) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    val scopedSkills = remember(skillLevels, firmId, site) {
+        skillLevels.filter { it.matchesFirmAndSite(firmId, site) }
+            .sortedByDescending { it.scopeRank(firmId, site) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -626,6 +639,33 @@ private fun RequisitionDialog(
                             label = { Text(DefaultFirms.shortLabelFor(firm)) }
                         )
                     }
+                }
+                if (scopedSkills.isNotEmpty()) {
+                    CompactFilterDropdown(
+                        label = "Skill Level (auto-fills trade & budget)",
+                        selectedValue = selectedSkillId,
+                        options = listOf(FilterDropdownOption("", "— Select Skill Level —")) +
+                            scopedSkills.map { sk ->
+                                FilterDropdownOption(
+                                    sk.id,
+                                    sk.name,
+                                    "Actual ₹${PayrollFormatters.formatNumber(sk.actualDailyRate)}/d • Comp ₹${PayrollFormatters.formatNumber(sk.complianceDailyRate)}/d"
+                                )
+                            },
+                        onSelect = { sid ->
+                            selectedSkillId = sid
+                            val sk = scopedSkills.firstOrNull { it.id == sid }
+                            if (sk != null) {
+                                roleTrade = sk.name
+                                errorMsg = null
+                                val r = sk.actualDailyRate.takeIf { it > 0.0 } ?: sk.complianceDailyRate
+                                if (r > 0.0) budget = PayrollFormatters.formatNumber(r)
+                            }
+                        },
+                        isHighlighted = selectedSkillId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "req_skill_dropdown"
+                    )
                 }
                 OutlinedTextField(
                     value = roleTrade,
@@ -736,6 +776,7 @@ private fun RequisitionDialog(
 private fun CandidateDialog(
     firms: List<BusinessProfile>,
     requisitions: List<JobRequisition>,
+    skillLevels: List<SkillLevel>,
     defaultFirmId: String,
     existing: Candidate?,
     isSaving: Boolean,
@@ -748,6 +789,7 @@ private fun CandidateDialog(
     var fullName by remember { mutableStateOf(existing?.fullName.orEmpty()) }
     var mobile by remember { mutableStateOf(existing?.mobileNumber.orEmpty()) }
     var skill by remember { mutableStateOf(existing?.skillTrade.orEmpty()) }
+    var selectedSkillId by remember { mutableStateOf("") }
     var preferredSite by remember { mutableStateOf(existing?.preferredSite.orEmpty()) }
     var expectedRate by remember { mutableStateOf(existing?.expectedDailyRate?.takeIf { it > 0 }?.toLong()?.toString().orEmpty()) }
     var kycReady by remember { mutableStateOf(existing?.kycReady ?: false) }
@@ -756,6 +798,10 @@ private fun CandidateDialog(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val selectedReq = requisitions.firstOrNull { it.id == reqId }
+    val scopedSkills = remember(skillLevels, firmId, preferredSite) {
+        skillLevels.filter { it.matchesFirmAndSite(firmId, preferredSite) }
+            .sortedByDescending { it.scopeRank(firmId, preferredSite) }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -794,6 +840,32 @@ private fun CandidateDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (scopedSkills.isNotEmpty()) {
+                    CompactFilterDropdown(
+                        label = "Skill Level (auto-fills trade & rate)",
+                        selectedValue = selectedSkillId,
+                        options = listOf(FilterDropdownOption("", "— Select Skill Level —")) +
+                            scopedSkills.map { sk ->
+                                FilterDropdownOption(
+                                    sk.id,
+                                    sk.name,
+                                    "Actual ₹${PayrollFormatters.formatNumber(sk.actualDailyRate)}/d • Comp ₹${PayrollFormatters.formatNumber(sk.complianceDailyRate)}/d"
+                                )
+                            },
+                        onSelect = { sid ->
+                            selectedSkillId = sid
+                            val sk = scopedSkills.firstOrNull { it.id == sid }
+                            if (sk != null) {
+                                skill = sk.name
+                                val r = sk.actualDailyRate.takeIf { it > 0.0 } ?: sk.complianceDailyRate
+                                if (r > 0.0) expectedRate = PayrollFormatters.formatNumber(r)
+                            }
+                        },
+                        isHighlighted = selectedSkillId.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                        testTag = "cand_skill_dropdown"
+                    )
+                }
                 OutlinedTextField(
                     value = skill,
                     onValueChange = { skill = it.take(80) },

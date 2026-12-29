@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -136,6 +138,14 @@ fun EmployeesScreen(
         applyComplianceRates: Boolean,
         onDone: () -> Unit
     ) -> Unit = { _, _, _, _, _ -> },
+    onAssignSkillWithDesignation: ((
+        employeeIds: List<String>,
+        skill: SkillLevel,
+        applyActualRates: Boolean,
+        applyComplianceRates: Boolean,
+        updateDesignation: Boolean,
+        onDone: () -> Unit
+    ) -> Unit)? = null,
     onGenerateSlipForEmployee: (String) -> Unit,
     isSaving: Boolean = false,
     onMoveEmployeesToSite: (
@@ -693,7 +703,7 @@ fun EmployeesScreen(
         val bulkSkills = skillLevels.filter { it.matchesFirmAndSite(commonFirm, commonSite) }
             .ifEmpty { skillLevels }
         AssignSkillBulkDialog(
-            selectedCount = selectedIds.size,
+            selectedEmployees = selectedEmployees,
             skillLevels = bulkSkills,
             firms = firms,
             isSaving = isSaving,
@@ -702,12 +712,17 @@ fun EmployeesScreen(
                 showAssignSkillDialog = false
                 onOpenSkillLevels()
             },
-            onConfirm = { skill, applyActual, applyComp ->
+            onConfirm = { skill, applyActual, applyComp, updateDesig ->
                 val ids = selectedIds.toList()
-                onAssignSkillToEmployees(ids, skill, applyActual, applyComp) {
+                val done: () -> Unit = {
                     showAssignSkillDialog = false
                     selectionMode = false
                     selectedIds = emptySet()
+                }
+                if (onAssignSkillWithDesignation != null) {
+                    onAssignSkillWithDesignation(ids, skill, applyActual, applyComp, updateDesig, done)
+                } else {
+                    onAssignSkillToEmployees(ids, skill, applyActual, applyComp, done)
                 }
             }
         )
@@ -1111,22 +1126,31 @@ private fun MoveEmployeesSiteDialog(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AssignSkillBulkDialog(
-    selectedCount: Int,
+    selectedEmployees: List<Employee>,
     skillLevels: List<SkillLevel>,
     firms: List<BusinessProfile>,
     isSaving: Boolean,
     onDismiss: () -> Unit,
     onOpenManageSkills: () -> Unit,
-    onConfirm: (SkillLevel, Boolean, Boolean) -> Unit
+    onConfirm: (SkillLevel, Boolean, Boolean, Boolean) -> Unit
 ) {
+    val selectedCount = selectedEmployees.size
     var chosenId by remember(skillLevels) { mutableStateOf(skillLevels.firstOrNull()?.id.orEmpty()) }
     var applyActual by remember { mutableStateOf(true) }
     var applyComp by remember { mutableStateOf(true) }
+    var updateDesignation by remember { mutableStateOf(true) }
     val chosen = skillLevels.firstOrNull { it.id == chosenId }
+
+    val oldActAvg = remember(selectedEmployees) {
+        if (selectedEmployees.isEmpty()) 0.0 else selectedEmployees.map { it.actualDailyRate }.average()
+    }
+    val oldCompAvg = remember(selectedEmployees) {
+        if (selectedEmployees.isEmpty()) 0.0 else selectedEmployees.map { it.complianceDailyRate }.average()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Assign Skill ($selectedCount crew)") },
+        title = { Text("Assign / Upgrade Skill ($selectedCount crew)") },
         text = {
             Column(
                 modifier = Modifier
@@ -1179,20 +1203,54 @@ private fun AssignSkillBulkDialog(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontFamily = JetBrainsMono
                                 )
+                                if (applyActual && sk.actualDailyRate > 0.0) {
+                                    val actDelta = com.example.util.HrLettersPdfGenerator.computeRateDelta(oldActAvg, sk.actualDailyRate)
+                                    Text(
+                                        text = "Avg Actual: ${PayrollFormatters.formatInr(oldActAvg)} → ${PayrollFormatters.formatInr(sk.actualDailyRate)}/d (${actDelta.formatted})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (applyComp && sk.complianceDailyRate > 0.0) {
+                                    val compDelta = com.example.util.HrLettersPdfGenerator.computeRateDelta(oldCompAvg, sk.complianceDailyRate)
+                                    Text(
+                                        text = "Avg Comp: ${PayrollFormatters.formatInr(oldCompAvg)} → ${PayrollFormatters.formatInr(sk.complianceDailyRate)}/d (${compDelta.formatted})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable { updateDesignation = !updateDesignation }
+                    ) {
+                        Checkbox(checked = updateDesignation, onCheckedChange = { updateDesignation = it })
+                        Text("Update Designation / Trade from Skill", style = MaterialTheme.typography.bodySmall)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable { applyActual = !applyActual }
                         ) {
                             Checkbox(checked = applyActual, onCheckedChange = { applyActual = it })
                             Text("Actual Rates", style = MaterialTheme.typography.bodySmall)
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .clickable { applyComp = !applyComp }
                         ) {
                             Checkbox(checked = applyComp, onCheckedChange = { applyComp = it })
                             Text("Comp. Rates", style = MaterialTheme.typography.bodySmall)
@@ -1204,8 +1262,9 @@ private fun AssignSkillBulkDialog(
         confirmButton = {
             if (chosen != null) {
                 Button(
-                    onClick = { onConfirm(chosen, applyActual, applyComp) },
-                    enabled = !isSaving
+                    onClick = { onConfirm(chosen, applyActual, applyComp, updateDesignation) },
+                    enabled = !isSaving,
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text(if (isSaving) "Applying…" else "Apply to $selectedCount")
                 }

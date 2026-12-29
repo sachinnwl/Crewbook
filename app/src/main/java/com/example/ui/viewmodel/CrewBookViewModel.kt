@@ -42,6 +42,7 @@ import com.example.util.ParsedAttendanceRow
 import com.example.util.ParsedBankRow
 import com.example.util.ParsedEcrEntry
 import com.example.util.ParsedRateRow
+import com.example.ui.components.PayrollTrendPoint
 import com.example.util.SalarySheetPdfGenerator
 import com.example.util.SalarySheetRow
 import com.example.util.SalarySheetTotals
@@ -107,7 +108,8 @@ data class DashboardSummary(
     val currentMonthPaidCount: Int = 0,
     val pendingSlipsCount: Int = 0,
     val pendingSlipsTotal: Double = 0.0,
-    val recentSlips: List<SalarySlip> = emptyList()
+    val recentSlips: List<SalarySlip> = emptyList(),
+    val monthlyPayrollTrend: List<PayrollTrendPoint> = emptyList()
 )
 
 sealed interface CrewBookEvent {
@@ -409,6 +411,20 @@ class CrewBookViewModel(
                 note.contains("verify") || note.contains("typo") || note.contains("mismatch") || note.contains("mhab0000187")
             }
 
+            val currentMonthSlipsActual = currentMonthSlips.filter { it.sheetTypeEnum == SalarySheetType.ACTUAL }
+            val heroPayrollTotal = if (currentMonthSlipsActual.isNotEmpty()) {
+                currentMonthSlipsActual.sumOf { it.netPay }
+            } else {
+                currentMonthSlips.sumOf { it.netPay }
+            }
+            val trendPoints = buildLastSixMonthKeys(currentMonth).map { key ->
+                val monthRows = slips.filter { it.monthYear == key }
+                val actualRows = monthRows.filter { it.sheetTypeEnum == SalarySheetType.ACTUAL }
+                val total = (if (actualRows.isNotEmpty()) actualRows else monthRows).sumOf { it.netPay }
+                val shortLbl = PayrollFormatters.monthLabelFromKey(key).take(3)
+                PayrollTrendPoint(monthKey = key, shortLabel = shortLbl, totalAmount = total)
+            }
+
             DashboardSummary(
                 totalEmployees = employees.size,
                 activeEmployees = activeList.size,
@@ -428,11 +444,13 @@ class CrewBookViewModel(
                 activeDobDojCount = activeList.count { it.dateOfBirth.isNotBlank() && it.dateOfJoining.isNotBlank() },
                 activeMobileCount = activeList.count { it.mobileNumber.filter { ch -> ch.isDigit() }.length >= 10 },
                 currentMonthKey = currentMonth,
-                currentMonthPayrollTotal = currentMonthSlips.sumOf { it.netPay },
-                currentMonthPaidCount = currentMonthSlips.count { it.paymentStatusEnum == PaymentStatus.PAID },
+                currentMonthPayrollTotal = heroPayrollTotal,
+                currentMonthPaidCount = (if (currentMonthSlipsActual.isNotEmpty()) currentMonthSlipsActual else currentMonthSlips)
+                    .count { it.paymentStatusEnum == PaymentStatus.PAID },
                 pendingSlipsCount = pendingSlips.size,
                 pendingSlipsTotal = pendingSlips.sumOf { it.netPay },
-                recentSlips = slips.take(4)
+                recentSlips = slips.take(5),
+                monthlyPayrollTrend = trendPoints
             )
         }.stateIn(
             scope = viewModelScope,
@@ -1536,6 +1554,7 @@ class CrewBookViewModel(
         skill: SkillLevel,
         applyActualRates: Boolean = true,
         applyComplianceRates: Boolean = true,
+        updateDesignation: Boolean = false,
         onDone: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -1545,16 +1564,18 @@ class CrewBookViewModel(
                 employeeIds = employeeIds,
                 skill = skill,
                 applyActualRates = applyActualRates,
-                applyComplianceRates = applyComplianceRates
+                applyComplianceRates = applyComplianceRates,
+                updateDesignation = updateDesignation
             )
             _isSaving.value = false
             res.fold(
                 onSuccess = { count ->
                     val rateNote = buildList {
+                        if (updateDesignation) add("Designation")
                         if (applyActualRates && (skill.actualDailyRate > 0 || skill.actualOtHourlyRate > 0)) add("Actual")
                         if (applyComplianceRates && (skill.complianceDailyRate > 0 || skill.complianceOtHourlyRate > 0)) add("Compliance")
                     }.joinToString(" & ")
-                    val suffix = if (rateNote.isNotEmpty()) " ($rateNote rates applied)" else ""
+                    val suffix = if (rateNote.isNotEmpty()) " ($rateNote synced)" else ""
                     _events.emit(CrewBookEvent.ShowMessage("Assigned \"${skill.name}\" to $count worker(s)$suffix"))
                     onDone()
                 },
@@ -1562,6 +1583,35 @@ class CrewBookViewModel(
                     _events.emit(CrewBookEvent.ShowError(err.message ?: "Skill assignment failed"))
                 }
             )
+        }
+    }
+
+    fun syncSkillRateDrifts(drifts: List<com.example.util.SkillDriftItem>) {
+        if (drifts.isEmpty()) return
+        viewModelScope.launch {
+            _isSaving.value = true
+            val grouped = drifts.groupBy { it.skill.id }
+            var totalUpdated = 0
+            var firstError: String? = null
+            for ((_, items) in grouped) {
+                val skill = items.first().skill
+                val res = repository.assignSkillLevelBatch(
+                    userId = currentUserId,
+                    employeeIds = items.map { it.employee.id },
+                    skill = skill,
+                    applyActualRates = skill.actualDailyRate > 0.0,
+                    applyComplianceRates = skill.complianceDailyRate > 0.0,
+                    updateDesignation = false
+                )
+                res.onSuccess { totalUpdated += it }
+                    .onFailure { if (firstError == null) firstError = it.message }
+            }
+            _isSaving.value = false
+            if (firstError != null && totalUpdated == 0) {
+                _events.emit(CrewBookEvent.ShowError(firstError ?: "Skill rate sync failed"))
+            } else {
+                _events.emit(CrewBookEvent.ShowMessage("Synced rates for $totalUpdated worker(s) from Skill Levels!"))
+            }
         }
     }
 
@@ -1631,3 +1681,25 @@ private fun computeUpcomingCelebrations(activeList: List<Employee>): List<Celebr
     }
     return alerts.sortedBy { it.daysAway }.take(6)
 }
+
+private fun buildLastSixMonthKeys(anchorMonthKey: String): List<String> {
+    val parts = anchorMonthKey.split("-")
+    val cal = java.util.Calendar.getInstance()
+    if (parts.size == 2) {
+        val y = parts[0].toIntOrNull()
+        val m = parts[1].toIntOrNull()
+        if (y != null && m != null && m in 1..12) {
+            cal.clear()
+            cal.set(y, m - 1, 1)
+        }
+    }
+    cal.add(java.util.Calendar.MONTH, -5)
+    return List(6) {
+        val y = cal.get(java.util.Calendar.YEAR)
+        val m = cal.get(java.util.Calendar.MONTH) + 1
+        val key = String.format(java.util.Locale.US, "%04d-%02d", y, m)
+        cal.add(java.util.Calendar.MONTH, 1)
+        key
+    }
+}
+

@@ -109,6 +109,7 @@ fun LifecycleHubScreen(
     ppeIssues: List<PpeIssue>,
     transfers: List<WorkerTransfer>,
     settlements: List<ExitSettlement>,
+    skillLevels: List<com.example.data.model.SkillLevel> = emptyList(),
     initialTab: Int = 0,
     onTransferEmployee: (Employee, String, String, String, String, String, String, () -> Unit) -> Unit,
     onTogglePortalExit: (String, Boolean, Boolean, String) -> Unit,
@@ -179,6 +180,10 @@ fun LifecycleHubScreen(
         type: HrLetterType,
         clientCompany: String = "",
         customNote: String = "",
+        rateBasis: com.example.data.model.SalarySheetType = com.example.data.model.SalarySheetType.ACTUAL,
+        effectiveDateIso: String = "",
+        prevSkillName: String = "",
+        prevDailyRate: Double = 0.0,
         onComplete: () -> Unit = {}
     ) {
         val firmProfile = firmMap[emp.firmId]
@@ -194,7 +199,11 @@ fun LifecycleHubScreen(
                 clientCompanyName = clientCompany,
                 validUntilIso = "",
                 dailyRateNote = "",
-                customRemarks = customNote
+                customRemarks = customNote,
+                rateBasis = rateBasis,
+                effectiveDateIso = effectiveDateIso,
+                prevSkillName = prevSkillName,
+                prevDailyRate = prevDailyRate
             ).onSuccess { file ->
                 SalarySlipPdfGenerator.sharePdfFile(context, file, "${type.label} — ${emp.fullName}", "")
             }.onFailure { err ->
@@ -499,6 +508,8 @@ fun LifecycleHubScreen(
             firm = targetFirm,
             availableSites = availSites,
             letterType = pendingLetterType,
+            skillLevels = skillLevels,
+            allowModeSwitch = pendingLetterType.isAppointmentFamily,
             isBusy = isSavingLetterProfile || generatingLetterEmpId == targetEmp.id,
             onDismiss = {
                 if (!isSavingLetterProfile && generatingLetterEmpId == null) {
@@ -508,17 +519,20 @@ fun LifecycleHubScreen(
             onAddNewSite = { newSite ->
                 if (targetFirm != null) onAddSiteToFirm(targetFirm, newSite)
             },
-            onSaveAndGenerate = { updatedEmp, clientCompany, customNote ->
+            onSaveAndGenerateExtended = { res ->
                 isSavingLetterProfile = true
-                onSaveEmployee(updatedEmp) { _ ->
+                onSaveEmployee(res.updatedEmployee) { _ ->
                     isSavingLetterProfile = false
-                    val lType = pendingLetterType
                     pendingLetterEmp = null
                     generateAndShareLetter(
-                        emp = updatedEmp,
-                        type = lType,
-                        clientCompany = clientCompany,
-                        customNote = customNote
+                        emp = res.updatedEmployee,
+                        type = res.letterType,
+                        clientCompany = res.clientCompany,
+                        customNote = res.customNote,
+                        rateBasis = res.rateBasis,
+                        effectiveDateIso = res.effectiveDateIso,
+                        prevSkillName = res.prevSkillName,
+                        prevDailyRate = res.prevDailyRate
                     )
                 }
             }

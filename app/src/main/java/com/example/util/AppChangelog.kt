@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.1",
+            versionCode = 27,
+            date = "28 Dec 2026",
+            changes = listOf(
+                "Crisp Emerald Fintech + Subtle Warmth Polish (Android & Desktop): Warmer porcelain light surfaces, deep obsidian-emerald dark mode, ambient hero glow, pulsing live sync dot, animated INR & KPI counters, and smooth screen/hover/press transitions.",
+                "Executive Home Analytics & Quick Action Dock: Added 6-month Payroll Trend bar chart, animated Site Breakdown bars, KPI summary strip, color-coded Quick Action Dock, and polished empty states with direct action buttons.",
+                "Organized Tools Hub vs. Settings (Android) & Global Status Bar (Desktop): Split More into Tools Hub (with live search & color-coded icon tiles) and Settings tabs; added live Global Status & Alert pill and icon-tagged ⌘K Quick Jump on Desktop.",
+                "Skill-Driven HR Letters & Auto-Sync: Offer/Appointment, Re-appointment, and Promotion/Salary Hike letters feature a Firm/Site-scoped Skill Level dropdown auto-filling Designation + Wage Rate with Actual vs Compliance toggle and revision history.",
+                "Smart Skill-to-Rate Drift Alerts & Bulk Upgrade: Detects active workers drifted > ₹0.50 from their Skill Level card (plus missing-skill workers) with 1-tap Sync All, bulk Crew Skill + Designation upgrade with live rate impact, and Hiring Board skill auto-fill."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.0",
             versionCode = 26,
             date = "28 Dec 2026",

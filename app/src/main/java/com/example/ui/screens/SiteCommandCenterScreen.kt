@@ -164,6 +164,7 @@ fun SiteCommandCenterScreen(
             AnomalyActionType.OPEN_RA_BILLS -> onOpenSiteProfit()
             AnomalyActionType.OPEN_COMPLIANCE -> Unit
             AnomalyActionType.OPEN_INCIDENTS -> Unit
+            AnomalyActionType.SYNC_SKILL_RATES -> onOpenCrew(firm.id, siteLocation)
         }
     }
 

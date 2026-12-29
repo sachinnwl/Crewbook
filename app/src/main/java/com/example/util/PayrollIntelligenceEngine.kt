@@ -27,7 +27,10 @@ import com.example.data.model.SalarySlip
 import com.example.data.model.SettlementStatus
 import com.example.data.model.SiteExpense
 import com.example.data.model.SiteIncident
+import com.example.data.model.SkillLevel
+import com.example.data.model.DefaultSkillLevels
 import java.util.Locale
+import kotlin.math.abs
 
 enum class StepStatus {
     DONE,
@@ -80,8 +83,16 @@ enum class AnomalyActionType {
     OPEN_LIFECYCLE,
     OPEN_RA_BILLS,
     OPEN_COMPLIANCE,
-    OPEN_INCIDENTS
+    OPEN_INCIDENTS,
+    SYNC_SKILL_RATES
 }
+
+data class SkillDriftItem(
+    val employee: Employee,
+    val skill: SkillLevel,
+    val reasons: List<String>,
+    val updatedEmployee: Employee
+)
 
 data class AffectedWorker(
     val employeeId: String,
@@ -659,6 +670,127 @@ object PayrollIntelligenceEngine {
         }
 
         return alerts.sortedBy { it.severity.rank }
+    }
+
+    fun detectSkillRateDrifts(
+        employees: List<Employee>,
+        skillLevels: List<SkillLevel>,
+        firmId: String = DefaultFirms.ALL_FIRMS_ID,
+        siteLocation: String = DefaultSites.ALL_SITES
+    ): List<SkillDriftItem> {
+        if (skillLevels.isEmpty()) return emptyList()
+        val skillsById = skillLevels.associateBy { it.id }
+        val activeCrew = employees.filter {
+            it.statusEnum != EmploymentStatus.INACTIVE &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }
+        return activeCrew.mapNotNull { emp ->
+            val sk = emp.skillLevelId.takeIf { it.isNotBlank() }?.let { skillsById[it] }
+                ?: emp.skillLevelName.takeIf { it.isNotBlank() }?.let {
+                    DefaultSkillLevels.resolveMatch(skillLevels, it, emp.firmId, emp.siteLocation)
+                }
+                ?: return@mapNotNull null
+
+            val reasons = mutableListOf<String>()
+            var nextActDaily = emp.actualDailyRate
+            var nextActOt = emp.actualOtHourlyRate
+            var nextCompDaily = emp.complianceDailyRate
+            var nextCompOt = emp.complianceOtHourlyRate
+
+            if (sk.actualDailyRate > 0.0 && abs(emp.actualDailyRate - sk.actualDailyRate) > 0.50) {
+                reasons += "Actual ${PayrollFormatters.formatInr(emp.actualDailyRate)} → ${PayrollFormatters.formatInr(sk.actualDailyRate)}"
+                nextActDaily = sk.actualDailyRate
+                if (sk.actualOtHourlyRate > 0.0) nextActOt = sk.actualOtHourlyRate
+            }
+            if (sk.complianceDailyRate > 0.0 && abs(emp.complianceDailyRate - sk.complianceDailyRate) > 0.50) {
+                reasons += "Comp ${PayrollFormatters.formatInr(emp.complianceDailyRate)} → ${PayrollFormatters.formatInr(sk.complianceDailyRate)}"
+                nextCompDaily = sk.complianceDailyRate
+                if (sk.complianceOtHourlyRate > 0.0) nextCompOt = sk.complianceOtHourlyRate
+            }
+            if (reasons.isEmpty()) return@mapNotNull null
+            SkillDriftItem(
+                employee = emp,
+                skill = sk,
+                reasons = reasons,
+                updatedEmployee = emp.copy(
+                    actualDailyRate = nextActDaily,
+                    actualOtHourlyRate = nextActOt,
+                    complianceDailyRate = nextCompDaily,
+                    complianceOtHourlyRate = nextCompOt
+                )
+            )
+        }
+    }
+
+    fun buildSkillAlerts(
+        employees: List<Employee>,
+        skillLevels: List<SkillLevel>,
+        firmId: String = DefaultFirms.ALL_FIRMS_ID,
+        siteLocation: String = DefaultSites.ALL_SITES,
+        monthYear: String = PayrollFormatters.currentMonthYear()
+    ): List<PayrollAnomaly> {
+        if (skillLevels.isEmpty()) return emptyList()
+        val alerts = mutableListOf<PayrollAnomaly>()
+        val targetFirmForNav = if (firmId == DefaultFirms.ALL_FIRMS_ID) {
+            employees.firstOrNull { it.statusEnum != EmploymentStatus.INACTIVE }?.firmId ?: DefaultFirms.UTILITY_ID
+        } else firmId
+
+        val drifts = detectSkillRateDrifts(employees, skillLevels, firmId, siteLocation)
+        if (drifts.isNotEmpty()) {
+            alerts += PayrollAnomaly(
+                id = "skill_drift_${firmId}_$siteLocation",
+                severity = AnomalySeverity.WARNING,
+                title = "${drifts.size} worker${if (drifts.size == 1) "" else "s"} drifted from Skill Rate",
+                subtitle = "Rates differ by > ₹0.50 from linked Skill Level card",
+                actionLabel = "Sync All (${drifts.size})",
+                actionType = AnomalyActionType.SYNC_SKILL_RATES,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear,
+                affectedWorkers = drifts.map { d ->
+                    AffectedWorker(
+                        employeeId = d.employee.id,
+                        fullName = d.employee.fullName,
+                        empCode = d.employee.empCode,
+                        siteLocation = d.employee.siteLocation,
+                        firmName = d.employee.firmName,
+                        reason = "${d.skill.name}: ${d.reasons.joinToString(" • ")}"
+                    )
+                }
+            )
+        }
+
+        val activeCrew = employees.filter {
+            it.statusEnum != EmploymentStatus.INACTIVE &&
+                matchesFirm(it.firmId, firmId) &&
+                matchesSite(it.siteLocation, siteLocation)
+        }
+        val missingSkill = activeCrew.filter { it.skillLevelId.isBlank() && it.skillLevelName.isBlank() }
+        if (missingSkill.isNotEmpty()) {
+            alerts += PayrollAnomaly(
+                id = "missing_skill_${firmId}_$siteLocation",
+                severity = AnomalySeverity.INFO,
+                title = "${missingSkill.size} active worker${if (missingSkill.size == 1) "" else "s"} missing Skill Level",
+                subtitle = "Link a Skill tier so rates & HR letters auto-sync",
+                actionLabel = "Assign Skills",
+                actionType = AnomalyActionType.OPEN_EMPLOYEES,
+                firmId = targetFirmForNav,
+                siteLocation = siteLocation,
+                monthYear = monthYear,
+                affectedWorkers = missingSkill.map { emp ->
+                    AffectedWorker(
+                        employeeId = emp.id,
+                        fullName = emp.fullName,
+                        empCode = emp.empCode,
+                        siteLocation = emp.siteLocation,
+                        firmName = emp.firmName,
+                        reason = emp.designation.ifBlank { "No Skill or Trade" }
+                    )
+                }
+            )
+        }
+        return alerts
     }
 
     fun buildSiteSnapshot(

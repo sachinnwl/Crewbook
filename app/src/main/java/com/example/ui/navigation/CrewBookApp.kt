@@ -1,6 +1,11 @@
 package com.example.ui.navigation
 
 import android.net.Uri
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
@@ -345,9 +350,17 @@ fun CrewBookApp(
             advances = advances
         )
     }
+    val skillDriftItems = remember(employeesList, skillLevels, selectedFirmId, selectedSite) {
+        PayrollIntelligenceEngine.detectSkillRateDrifts(
+            employees = employeesList,
+            skillLevels = skillLevels,
+            firmId = selectedFirmId,
+            siteLocation = selectedSite
+        )
+    }
     val anomalies = remember(
         selectedFirmId, selectedSite, currentMonthKey,
-        employeesList, attendanceRecords, slipsList, advances,
+        employeesList, skillLevels, attendanceRecords, slipsList, advances,
         monthlyBillings, ppeIssues, jobRequisitions,
         exitSettlements, raBills, complianceRecords, siteIncidents
     ) {
@@ -364,6 +377,13 @@ fun CrewBookApp(
             ppeIssues = ppeIssues,
             jobRequisitions = jobRequisitions
         )
+        val skillAlerts = PayrollIntelligenceEngine.buildSkillAlerts(
+            employees = employeesList,
+            skillLevels = skillLevels,
+            firmId = selectedFirmId,
+            siteLocation = selectedSite,
+            monthYear = currentMonthKey
+        )
         val ops = PayrollIntelligenceEngine.buildOperationalAlerts(
             firmId = selectedFirmId,
             monthYear = currentMonthKey,
@@ -373,7 +393,7 @@ fun CrewBookApp(
             complianceRecords = complianceRecords,
             incidents = siteIncidents
         )
-        (ops + core).sortedBy { it.severity.rank }
+        (ops + skillAlerts + core).sortedBy { it.severity.rank }
     }
     val siteHubRows = remember(
         firms, selectedFirmId, currentMonthKey,
@@ -438,6 +458,7 @@ fun CrewBookApp(
             AnomalyActionType.OPEN_RA_BILLS -> navController.navigate(Routes.RA_BILLS)
             AnomalyActionType.OPEN_COMPLIANCE -> navController.navigate(Routes.COMPLIANCE_VAULT)
             AnomalyActionType.OPEN_INCIDENTS -> navController.navigate(Routes.SITE_INCIDENTS)
+            AnomalyActionType.SYNC_SKILL_RATES -> viewModel.syncSkillRateDrifts(skillDriftItems)
         }
     }
 
@@ -660,7 +681,20 @@ fun CrewBookApp(
                 NavHost(
                     navController = navController,
                     startDestination = Routes.DASHBOARD,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
+                    enterTransition = {
+                        fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
+                            slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 28 }
+                    },
+                    exitTransition = {
+                        fadeOut(animationSpec = tween(150))
+                    },
+                    popEnterTransition = {
+                        fadeIn(animationSpec = tween(200, easing = FastOutSlowInEasing))
+                    },
+                    popExitTransition = {
+                        fadeOut(animationSpec = tween(150))
+                    }
                 ) {
                     composable(Routes.DASHBOARD) {
                         DashboardScreen(
@@ -830,7 +864,10 @@ fun CrewBookApp(
                             skillLevels = skillLevels,
                             onOpenSkillLevels = { navController.navigate(Routes.SKILL_LEVELS) },
                             onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
-                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, onDone)
+                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, false, onDone)
+                            },
+                            onAssignSkillWithDesignation = { empIds, skill, applyActual, applyCompliance, updateDesig, onDone ->
+                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, updateDesig, onDone)
                             }
                         )
                     }
@@ -1129,6 +1166,7 @@ fun CrewBookApp(
                         EmployeeDetailScreen(
                             employee = employee,
                             firms = firms,
+                            skillLevels = skillLevels,
                             slips = empSlips,
                             advances = advances,
                             employeeDocs = empDocs,
@@ -1141,6 +1179,8 @@ fun CrewBookApp(
                             onOpenPpeLog = { navController.navigate(Routes.ppeLog(empId)) },
                             onOpenLifecycle = { navController.navigate(Routes.lifecycle(2)) },
                             onOpenHrLetters = { navController.navigate(Routes.hrLetters(empId)) },
+                            onSaveEmployee = viewModel::saveEmployee,
+                            onAddSiteToFirm = viewModel::addSiteToFirm,
                             onSaveDoc = { docType, b64 -> viewModel.saveEmployeeDoc(empId, docType, b64) },
                             onDeleteDoc = { docType -> viewModel.deleteEmployeeDoc(empId, docType) },
                             onApplyOcrFields = { fields -> viewModel.applyOcrFieldsToEmployee(empId, fields) },
@@ -1402,6 +1442,7 @@ fun CrewBookApp(
                             firms = firms,
                             requisitions = jobRequisitions,
                             candidates = candidates,
+                            skillLevels = skillLevels,
                             initialFirmId = selectedFirmId,
                             isSaving = isSaving,
                             onBack = { navController.popBackStack() },
@@ -1584,6 +1625,7 @@ fun CrewBookApp(
                                 ppeIssues = ppeIssues,
                                 transfers = transfers,
                                 settlements = exitSettlements,
+                                skillLevels = skillLevels,
                                 initialTab = initTab,
                                 onTransferEmployee = lifecycleViewModel::transferEmployee,
                                 onTogglePortalExit = lifecycleViewModel::togglePortalExit,
@@ -1660,6 +1702,7 @@ fun CrewBookApp(
                             HrLettersScreen(
                                 firms = firms,
                                 employees = employeesList,
+                                skillLevels = skillLevels,
                                 preselectedEmployeeId = preId,
                                 initialType = initType,
                                 onSaveEmployee = viewModel::saveEmployee,
@@ -1795,7 +1838,14 @@ fun CrewBookApp(
                                 viewModel.seedDefaultSkillLevels(firmId, siteLocation)
                             },
                             onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
-                                viewModel.assignSkillLevelToEmployees(empIds, skill, applyActual, applyCompliance, onDone)
+                                viewModel.assignSkillLevelToEmployees(
+                                    employeeIds = empIds,
+                                    skill = skill,
+                                    applyActualRates = applyActual,
+                                    applyComplianceRates = applyCompliance,
+                                    updateDesignation = false,
+                                    onDone = onDone
+                                )
                             },
                             onAddSiteToFirm = { firmId, siteName ->
                                 firms.firstOrNull { it.id == firmId }?.let { firm ->

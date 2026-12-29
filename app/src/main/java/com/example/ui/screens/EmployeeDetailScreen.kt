@@ -88,22 +88,29 @@ import androidx.compose.material.icons.rounded.HealthAndSafety
 import com.example.data.model.PayrollFormatters
 import com.example.data.model.PpeIssue
 import com.example.data.model.PpeStatus
+import com.example.data.model.DefaultSites
 import com.example.data.model.SalarySlip
+import com.example.data.model.SkillLevel
 import com.example.ui.components.EmployeeAvatar
 import com.example.ui.components.EmployeeShareSheet
 import com.example.ui.components.EmploymentStatusPill
 import com.example.ui.components.FirmBadge
+import com.example.ui.components.HrLetterCompletionDialog
 import com.example.ui.components.MonoInfoRow
 import com.example.ui.components.PaymentStatusPill
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.KycOcrReviewDialog
 import com.example.ui.theme.JetBrainsMono
 import com.example.util.EmployeeShareExporter
+import com.example.util.HrLetterType
+import com.example.util.HrLettersPdfGenerator
 import com.example.util.KycOcrEngine
 import com.example.util.KycOcrResult
 import com.example.util.PayrollCalculator
 import com.example.util.PhotoUtils
+import com.example.util.SalarySlipPdfGenerator
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material3.CircularProgressIndicator
 import kotlinx.coroutines.launch
 
@@ -112,6 +119,7 @@ import kotlinx.coroutines.launch
 fun EmployeeDetailScreen(
     employee: Employee?,
     firms: List<BusinessProfile> = emptyList(),
+    skillLevels: List<SkillLevel> = emptyList(),
     slips: List<SalarySlip>,
     advances: List<AdvanceEntry> = emptyList(),
     employeeDocs: List<EmployeeDoc> = emptyList(),
@@ -124,6 +132,8 @@ fun EmployeeDetailScreen(
     onOpenPpeLog: () -> Unit = {},
     onOpenLifecycle: () -> Unit = {},
     onOpenHrLetters: () -> Unit = {},
+    onSaveEmployee: (Employee, (String) -> Unit) -> Unit = { _, cb -> cb("") },
+    onAddSiteToFirm: (BusinessProfile, String) -> Unit = { _, _ -> },
     onSaveDoc: (EmployeeDocType, String) -> Unit = { _, _ -> },
     onDeleteDoc: (EmployeeDocType) -> Unit = {},
     onApplyOcrFields: (Map<String, String>) -> Unit = {},
@@ -134,6 +144,8 @@ fun EmployeeDetailScreen(
     val scope = rememberCoroutineScope()
     var showFullAadhaar by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
+    var showPromoteDialog by remember { mutableStateOf(false) }
+    var isPromoting by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf(0) } // 0 = Overview, 1 = Pay & Bank, 2 = PF & Docs
     var pendingDocType by remember { mutableStateOf<EmployeeDocType?>(null) }
     var previewDoc by remember { mutableStateOf<EmployeeDoc?>(null) }
@@ -271,7 +283,7 @@ fun EmployeeDetailScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = listOf(employee.designation, employee.siteLocation)
+                                    text = listOf(HrLettersPdfGenerator.resolveEffectiveDesignation(employee), employee.siteLocation)
                                         .filter { it.isNotBlank() }
                                         .joinToString(" • ")
                                         .ifBlank { "Manpower & Maintenance Staff" },
@@ -548,10 +560,10 @@ fun EmployeeDetailScreen(
 
                     if (employee.notes.isNotBlank()) {
                         item {
-                            DetailSectionCard(title = "Contractor Notes") {
+                            DetailSectionCard(title = "Revision & Contractor Notes") {
                                 Text(
                                     text = employee.notes,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(vertical = 4.dp)
                                 )
@@ -607,6 +619,18 @@ fun EmployeeDetailScreen(
 
                     item {
                         DetailSectionCard(title = "Lifecycle & HR Documents") {
+                            Button(
+                                onClick = { showPromoteDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
+                                    .testTag("detail_promote_hike_button")
+                            ) {
+                                Icon(Icons.Rounded.TrendingUp, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Promote / Salary Hike Letter", maxLines = 1)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1133,6 +1157,57 @@ fun EmployeeDetailScreen(
             onApply = { checked ->
                 onApplyOcrFields(checked)
                 pendingOcrResult = null
+            }
+        )
+    }
+
+    if (showPromoteDialog && employee != null) {
+        val firmProfile = remember(firms, employee.firmId) { firms.firstOrNull { it.id == employee.firmId } }
+        val availSites = remember(firmProfile, employee.siteLocation) {
+            DefaultSites.sitesForFirm(firmProfile, listOf(employee))
+        }
+        HrLetterCompletionDialog(
+            employee = employee,
+            firm = firmProfile,
+            availableSites = availSites,
+            letterType = HrLetterType.PROMOTION,
+            skillLevels = skillLevels,
+            allowModeSwitch = true,
+            isBusy = isPromoting,
+            onDismiss = { if (!isPromoting) showPromoteDialog = false },
+            onAddNewSite = { newSite -> if (firmProfile != null) onAddSiteToFirm(firmProfile, newSite) },
+            onSaveAndGenerateExtended = { res ->
+                isPromoting = true
+                onSaveEmployee(res.updatedEmployee) { _ ->
+                    scope.launch {
+                        HrLettersPdfGenerator.generateLetterPdf(
+                            context = context,
+                            type = res.letterType,
+                            profile = firmProfile,
+                            employees = listOf(res.updatedEmployee),
+                            siteName = res.updatedEmployee.siteLocation.ifBlank { "Contract Site" },
+                            clientCompanyName = res.clientCompany,
+                            validUntilIso = "",
+                            dailyRateNote = "",
+                            customRemarks = res.customNote,
+                            rateBasis = res.rateBasis,
+                            effectiveDateIso = res.effectiveDateIso,
+                            prevSkillName = res.prevSkillName,
+                            prevDailyRate = res.prevDailyRate
+                        ).onSuccess { file ->
+                            SalarySlipPdfGenerator.sharePdfFile(
+                                context,
+                                file,
+                                "${res.letterType.label} — ${res.updatedEmployee.fullName}",
+                                ""
+                            )
+                        }.onFailure { err ->
+                            Toast.makeText(context, err.message ?: "PDF generation failed", Toast.LENGTH_SHORT).show()
+                        }
+                        isPromoting = false
+                        showPromoteDialog = false
+                    }
+                }
             }
         )
     }

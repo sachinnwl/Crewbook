@@ -49,6 +49,8 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.DefaultFirms
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
+import com.example.data.model.SalarySheetType
+import com.example.data.model.SkillLevel
 import com.example.ui.components.CompactFilterDropdown
 import com.example.ui.components.FilterDropdownOption
 import com.example.ui.components.HrLetterCompletionDialog
@@ -62,6 +64,7 @@ import kotlinx.coroutines.launch
 fun HrLettersScreen(
     firms: List<BusinessProfile>,
     employees: List<Employee>,
+    skillLevels: List<SkillLevel> = emptyList(),
     preselectedEmployeeId: String = "",
     initialType: HrLetterType = HrLetterType.OFFER_LETTER,
     onSaveEmployee: (Employee, (String) -> Unit) -> Unit = { _, cb -> cb("") },
@@ -116,6 +119,10 @@ fun HrLettersScreen(
         clientName: String = clientCompany.trim(),
         rateNote: String = dailyRateNote.trim(),
         remarksText: String = customRemarks.trim(),
+        rateBasis: SalarySheetType = SalarySheetType.ACTUAL,
+        effectiveDateIso: String = "",
+        prevSkillName: String = "",
+        prevDailyRate: Double = 0.0,
         onDone: () -> Unit = {}
     ) {
         isGenerating = true
@@ -132,7 +139,11 @@ fun HrLettersScreen(
                 clientCompanyName = clientName,
                 validUntilIso = validUntil.trim(),
                 dailyRateNote = rateNote,
-                customRemarks = remarksText
+                customRemarks = remarksText,
+                rateBasis = rateBasis,
+                effectiveDateIso = effectiveDateIso,
+                prevSkillName = prevSkillName,
+                prevDailyRate = prevDailyRate
             ).onSuccess { file ->
                 SalarySlipPdfGenerator.sharePdfFile(context, file, "${type.label} — $siteName", "")
             }.onFailure {
@@ -211,7 +222,7 @@ fun HrLettersScreen(
                         modifier = Modifier.fillMaxWidth().testTag("hr_letters_valid_until_input")
                     )
                 }
-                if (selectedType == HrLetterType.OFFER_LETTER) {
+                if (selectedType.isAppointmentFamily) {
                     OutlinedTextField(
                         value = dailyRateNote,
                         onValueChange = { dailyRateNote = it },
@@ -227,7 +238,7 @@ fun HrLettersScreen(
                         onValueChange = { customRemarks = it },
                         label = {
                             Text(
-                                if (selectedType == HrLetterType.OFFER_LETTER) "Additional Terms (optional)"
+                                if (selectedType.isAppointmentFamily) "Additional Terms (optional)"
                                 else "Conduct / Remarks (optional)"
                             )
                         },
@@ -316,7 +327,7 @@ fun HrLettersScreen(
                     Column(Modifier.weight(1f)) {
                         Text(emp.fullName, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                         Text(
-                            "${emp.empCode.ifBlank { "No Code" }} • ${emp.designation.ifBlank { "No Trade" }} • ${emp.siteLocation.ifBlank { "No Site" }}",
+                            "${emp.empCode.ifBlank { "No Code" }} • ${HrLettersPdfGenerator.resolveEffectiveDesignation(emp).ifBlank { "No Trade" }} • ${emp.siteLocation.ifBlank { "No Site" }}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -347,7 +358,7 @@ fun HrLettersScreen(
                     if (selectedType != HrLetterType.GATE_PASS_REQUEST) {
                         val worker = selectedWorkers.first()
                         val readiness = HrLettersPdfGenerator.checkReadiness(worker, selectedType, firm)
-                        if (!readiness.isReady) {
+                        if (!readiness.isReady || selectedType == HrLetterType.REAPPOINTMENT || selectedType == HrLetterType.PROMOTION) {
                             pendingCompletionEmp = worker
                             return@Button
                         }
@@ -378,23 +389,30 @@ fun HrLettersScreen(
             firm = firm,
             availableSites = sites,
             letterType = selectedType,
+            skillLevels = skillLevels,
+            allowModeSwitch = selectedType.isAppointmentFamily,
             initialClientCompany = clientCompany,
             initialNote = customRemarks,
             isBusy = isSavingProfile || isGenerating,
             onDismiss = { if (!isSavingProfile && !isGenerating) pendingCompletionEmp = null },
             onAddNewSite = { newSite -> if (firm != null) onAddSiteToFirm(firm, newSite) },
-            onSaveAndGenerate = { updatedEmp, clientName, note ->
-                clientCompany = clientName
-                customRemarks = note
+            onSaveAndGenerateExtended = { res ->
+                selectedType = res.letterType
+                clientCompany = res.clientCompany
+                customRemarks = res.customNote
                 isSavingProfile = true
-                onSaveEmployee(updatedEmp) { _ ->
+                onSaveEmployee(res.updatedEmployee) { _ ->
                     isSavingProfile = false
                     pendingCompletionEmp = null
                     runPdfExport(
-                        workers = listOf(updatedEmp),
-                        type = selectedType,
-                        clientName = clientName,
-                        remarksText = note
+                        workers = listOf(res.updatedEmployee),
+                        type = res.letterType,
+                        clientName = res.clientCompany,
+                        remarksText = res.customNote,
+                        rateBasis = res.rateBasis,
+                        effectiveDateIso = res.effectiveDateIso,
+                        prevSkillName = res.prevSkillName,
+                        prevDailyRate = res.prevDailyRate
                     )
                 }
             }

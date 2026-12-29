@@ -70,6 +70,7 @@ import com.example.data.model.BusinessProfile
 import com.example.data.model.Candidate
 import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.DefaultFirms
+import com.example.data.model.DefaultSkillLevels
 import com.example.data.model.DefaultSites
 import com.example.data.model.Employee
 import com.example.data.model.EmployeeDoc
@@ -191,25 +192,55 @@ fun EmployeeFormScreen(
     var otherAllowance by remember(existingEmployee) {
         mutableStateOf(existingEmployee?.otherAllowance?.takeIf { it > 0 }?.toLong()?.toString().orEmpty())
     }
-    var actualDailyRate by remember(existingEmployee, prefillCandidate) {
+    val prefillMatchedSkill = remember(existingEmployee, prefillCandidate, skillLevels) {
+        if (existingEmployee != null || prefillCandidate == null) null
+        else DefaultSkillLevels.resolveMatch(
+            skillLevels,
+            prefillCandidate.skillTrade,
+            prefillCandidate.firmId,
+            prefillCandidate.preferredSite
+        )
+    }
+    var actualDailyRate by remember(existingEmployee, prefillCandidate, prefillMatchedSkill) {
         mutableStateOf(
-            (existingEmployee?.actualDailyRate ?: prefillCandidate?.expectedDailyRate)
+            (existingEmployee?.actualDailyRate
+                ?: prefillCandidate?.expectedDailyRate?.takeIf { it > 0.0 }
+                ?: prefillMatchedSkill?.actualDailyRate)
                 ?.takeIf { it > 0 }
                 ?.let { PayrollFormatters.formatNumber(it) }
                 .orEmpty()
         )
     }
-    var actualOtHourlyRate by remember(existingEmployee) {
-        mutableStateOf(existingEmployee?.actualOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    var actualOtHourlyRate by remember(existingEmployee, prefillMatchedSkill) {
+        mutableStateOf(
+            (existingEmployee?.actualOtHourlyRate ?: prefillMatchedSkill?.actualOtHourlyRate)
+                ?.takeIf { it > 0 }
+                ?.let { PayrollFormatters.formatNumber(it) }
+                .orEmpty()
+        )
     }
-    var complianceDailyRate by remember(existingEmployee) {
-        mutableStateOf(existingEmployee?.complianceDailyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    var complianceDailyRate by remember(existingEmployee, prefillMatchedSkill) {
+        mutableStateOf(
+            (existingEmployee?.complianceDailyRate ?: prefillMatchedSkill?.complianceDailyRate)
+                ?.takeIf { it > 0 }
+                ?.let { PayrollFormatters.formatNumber(it) }
+                .orEmpty()
+        )
     }
-    var complianceOtHourlyRate by remember(existingEmployee) {
-        mutableStateOf(existingEmployee?.complianceOtHourlyRate?.takeIf { it > 0 }?.let { PayrollFormatters.formatNumber(it) }.orEmpty())
+    var complianceOtHourlyRate by remember(existingEmployee, prefillMatchedSkill) {
+        mutableStateOf(
+            (existingEmployee?.complianceOtHourlyRate ?: prefillMatchedSkill?.complianceOtHourlyRate)
+                ?.takeIf { it > 0 }
+                ?.let { PayrollFormatters.formatNumber(it) }
+                .orEmpty()
+        )
     }
-    var selectedSkillLevelId by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelId.orEmpty()) }
-    var selectedSkillLevelName by remember(existingEmployee) { mutableStateOf(existingEmployee?.skillLevelName.orEmpty()) }
+    var selectedSkillLevelId by remember(existingEmployee, prefillMatchedSkill) {
+        mutableStateOf(existingEmployee?.skillLevelId ?: prefillMatchedSkill?.id.orEmpty())
+    }
+    var selectedSkillLevelName by remember(existingEmployee, prefillMatchedSkill) {
+        mutableStateOf(existingEmployee?.skillLevelName ?: prefillMatchedSkill?.name.orEmpty())
+    }
     var breakupDraft by remember(existingEmployee?.id, initialComplianceBreakup) {
         mutableStateOf(
             ComplianceBreakupDraft.fromBreakup(
@@ -774,7 +805,7 @@ fun EmployeeFormScreen(
                             }
                     }
                     CompactFilterDropdown(
-                        label = "Skill Level (auto-fills rates)",
+                        label = "Skill Level (auto-fills Designation & rates)",
                         selectedValue = selectedSkillLevelId,
                         options = skillDropdownOptions,
                         onSelect = { nextId ->
@@ -786,6 +817,7 @@ fun EmployeeFormScreen(
                                 if (sk != null) {
                                     selectedSkillLevelId = sk.id
                                     selectedSkillLevelName = sk.name
+                                    designation = sk.name
                                     if (sk.actualDailyRate > 0.0) actualDailyRate = PayrollFormatters.formatNumber(sk.actualDailyRate)
                                     if (sk.actualOtHourlyRate > 0.0) actualOtHourlyRate = PayrollFormatters.formatNumber(sk.actualOtHourlyRate)
                                     if (sk.complianceDailyRate > 0.0) complianceDailyRate = PayrollFormatters.formatNumber(sk.complianceDailyRate)

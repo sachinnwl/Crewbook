@@ -6,7 +6,8 @@ import {
   canonicalSiteName, generateNextEmpCodeForFirm,
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
-  detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, maskAadhaar
+  detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, lastSixMonthKeys, maskAadhaar,
+  buildHrLetterHtml, computeRateDelta, resolveEffectiveDesignation, formatRevisionLogEntry
 } from "./engines.js";
 import { runLocalOcrScan, openOcrReviewModal } from "./ocr.js";
 
@@ -26,18 +27,119 @@ export function renderHome(el, ctx) {
   const alerts = detectAllAlerts(ctx.state, ctx.firmId, ctx.site, ctx.month, "ACTUAL");
   const siteRows = buildSiteHubRows(ctx.state, firms, ctx.firmId, ctx.month);
   const monthSlips = ctx.state.salary_slips.filter((s) => s.monthYear === ctx.month && inScope(ctx, s) && (s.sheetType || "ACTUAL") === "ACTUAL");
-  const payrollTotal = monthSlips.reduce((a, s) => a + num(s.netPay), 0) || siteRows.reduce((a, r) => a + r.estimatedNet, 0);
+  const allMonthSlips = monthSlips.length ? monthSlips : ctx.state.salary_slips.filter((s) => s.monthYear === ctx.month && inScope(ctx, s));
+  const paidCount = allMonthSlips.filter((s) => s.paymentStatus === "PAID").length;
+  const pendingSlips = ctx.state.salary_slips.filter((s) => inScope(ctx, s) && s.paymentStatus === "PENDING");
+  const pendingTotal = pendingSlips.reduce((a, s) => a + num(s.netPay), 0);
+  const payrollTotal = allMonthSlips.reduce((a, s) => a + num(s.netPay), 0) || siteRows.reduce((a, r) => a + r.estimatedNet, 0);
   const critCount = alerts.filter((a) => a.severity === "CRITICAL").length;
+  const warnCount = alerts.filter((a) => a.severity === "WARNING").length;
+
+  const hour = new Date().getHours();
+  const greetingPrefix = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+
+  // 6-month payroll trend
+  const trendKeys = lastSixMonthKeys(ctx.month);
+  const trendData = trendKeys.map((k) => {
+    const ms = ctx.state.salary_slips.filter((s) => s.monthYear === k && inScope(ctx, s));
+    const act = ms.filter((s) => (s.sheetType || "ACTUAL") === "ACTUAL");
+    const total = (act.length ? act : ms).reduce((a, s) => a + num(s.netPay), 0);
+    return { key: k, short: monthLabel(k).slice(0, 3), label: monthLabel(k), total };
+  });
+  const maxTrend = Math.max(1, ...trendData.map((t) => t.total));
+  const hasTrendData = trendData.some((t) => t.total > 0);
+
+  // Site distribution bars
+  const usePay = siteRows.some((r) => r.estimatedNet > 0);
+  const sortedSites = [...siteRows].sort((a, b) => (usePay ? b.estimatedNet - a.estimatedNet : b.activeCrew - a.activeCrew));
+  const maxSiteVal = Math.max(1, ...sortedSites.map((r) => (usePay ? r.estimatedNet : r.activeCrew)));
+  const siteColors = ["var(--primary)", "var(--warn)", "var(--success)", "var(--indigo)", "var(--info)"];
+
+  const svgIcon = (paths) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const icoCrew = svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>`);
+  const icoPaid = svgIcon(`<circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/>`);
+  const icoPending = svgIcon(`<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/>`);
+  const icoAlert = svgIcon(`<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>`);
+  const icoAdd = svgIcon(`<path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/>`);
+  const icoSlip = svgIcon(`<path d="M14 2H6a2 2 0 0 0-2 2v16l3-2 2 2 3-2 3 2 2-2 3 2V8z"/><path d="M8 10h8M8 14h5"/>`);
+  const icoLetter = svgIcon(`<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/>`);
+  const icoTrend = svgIcon(`<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>`);
+  const icoSites = svgIcon(`<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>`);
 
   el.innerHTML = `
     <div class="hero-card">
       <div>
-        <div class="small" style="opacity:.82">● ${ctx.syncText()} • ${esc(monthLabel(ctx.month))}</div>
-        <div style="font-size:22px;font-weight:800;margin-top:4px">${esc(activeFirm ? activeFirm.companyName : "Utility & Vedant Group")}</div>
-        <div class="hero-value">${formatInr(payrollTotal)}</div>
-        <div class="small" style="opacity:.85">${crew.length} active crew • ${critCount ? `${critCount} critical alert${critCount === 1 ? "" : "s"}` : "Ready to close"}</div>
+        <div class="row" style="gap:7px;opacity:.88;font-size:12px"><span class="pulse-dot" style="background:${critCount ? "#fbbf24" : "#34d399"}"></span><span>${ctx.syncText()} • ${esc(monthLabel(ctx.month))}</span></div>
+        <div class="hero-greeting">${greetingPrefix} — ${esc(activeFirm ? activeFirm.companyName : "Utility & Vedant Group")}</div>
+        <div class="hero-value" data-count-inr="${payrollTotal}">${formatInr(payrollTotal)}</div>
+        <div class="hero-pills">
+          <span class="hero-pill mono">${crew.length} active crew</span>
+          <span class="hero-pill ${critCount ? "crit" : warnCount ? "warn" : "ok"}">${critCount ? `${critCount} critical` : warnCount ? `${warnCount} to review` : "Ready to close"}</span>
+        </div>
       </div>
-      ${progressRingSvg(closeProg, 86, 7, closeProg >= 0.99 ? "#5eead4" : "#fbbf24", `${Math.round(closeProg * 100)}%`, "#fff")}
+      ${progressRingSvg(closeProg, 90, 7.5, closeProg >= 0.99 ? "#34d399" : "#fbbf24", `${Math.round(closeProg * 100)}%`, "#fff")}
+    </div>
+
+    <div class="grid-4">
+      <button type="button" class="kpi-card" data-nav="crew">
+        <span class="ico-tile tone-indigo">${icoCrew}</span>
+        <div style="min-width:0"><div class="kpi-num" data-count-int="${crew.length}">${crew.length}</div><div class="kpi-lbl">Active Crew</div><div class="kpi-sub">${esc(activeFirm ? firmShort(activeFirm) : "All firms")}</div></div>
+      </button>
+      <button type="button" class="kpi-card" data-nav="slips">
+        <span class="ico-tile tone-emerald">${icoPaid}</span>
+        <div style="min-width:0"><div class="kpi-num" data-count-int="${paidCount}">${paidCount}</div><div class="kpi-lbl">Paid Slips</div><div class="kpi-sub">${esc(monthLabel(ctx.month).slice(0, 3))} cycle</div></div>
+      </button>
+      <button type="button" class="kpi-card" data-nav="slips">
+        <span class="ico-tile tone-amber">${icoPending}</span>
+        <div style="min-width:0"><div class="kpi-num" data-count-int="${pendingSlips.length}">${pendingSlips.length}</div><div class="kpi-lbl">Pending Slips</div><div class="kpi-sub mono">${pendingTotal > 0 ? formatInr(pendingTotal) : "All clear"}</div></div>
+      </button>
+      <button type="button" class="kpi-card" id="kpi-jump-alerts">
+        <span class="ico-tile ${alerts.length ? "tone-rose" : "tone-sky"}">${icoAlert}</span>
+        <div style="min-width:0"><div class="kpi-num" data-count-int="${alerts.length}">${alerts.length}</div><div class="kpi-lbl">Action Alerts</div><div class="kpi-sub">${critCount ? `${critCount} critical` : alerts.length ? "Review needed" : "Clean slate"}</div></div>
+      </button>
+    </div>
+
+    <div class="grid-4">
+      <button type="button" class="dock-tile" id="home-add-crew"><span class="ico-tile lg tone-indigo">${icoAdd}</span><span class="dock-tile-label">Add Crew</span></button>
+      <button type="button" class="dock-tile" data-nav="slips"><span class="ico-tile lg tone-emerald">${icoSlip}</span><span class="dock-tile-label">Salary Slips</span></button>
+      <button type="button" class="dock-tile" data-nav="advances"><span class="ico-tile lg tone-amber">${icoPending}</span><span class="dock-tile-label">Advances</span></button>
+      <button type="button" class="dock-tile" data-nav="hr_letters"><span class="ico-tile lg tone-sky">${icoLetter}</span><span class="dock-tile-label">HR Letters</span></button>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="row" style="gap:9px"><span class="ico-tile sm tone-emerald">${icoTrend}</span><div><h3 class="card-title">Payroll Trend</h3><div class="muted" style="font-size:11px">6-month actual net payout • click bar to jump</div></div></div>
+          <span class="mono bold small" style="color:var(--primary)" id="trend-active-readout">${formatInr(trendData[trendData.length - 1]?.total || 0)}</span>
+        </div>
+        ${hasTrendData ? `<div class="trend-wrap">
+          ${trendData.map((t) => {
+            const pct = t.total > 0 ? Math.max(12, Math.round((t.total / maxTrend) * 100)) : 5;
+            return `<button type="button" class="trend-col ${t.key === ctx.month ? "active" : ""}" data-trend-month="${esc(t.key)}" data-trend-val="${t.total}" title="${esc(t.label)}: ${formatInr(t.total)}">
+              <div class="trend-track"><div class="trend-fill" style="height:${pct}%"></div></div>
+              <span class="trend-lbl">${esc(t.short)}</span>
+            </button>`;
+          }).join("")}
+        </div>` : `<div class="empty-state" style="padding:18px"><div class="empty-state-title">No slips generated yet</div><div class="empty-state-sub">Generate salary slips to light up your 6-month payroll momentum chart.</div><button type="button" class="btn btn-primary btn-sm" data-nav="slips">Generate First Slip</button></div>`}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="row" style="gap:9px"><span class="ico-tile sm tone-amber">${icoSites}</span><div><h3 class="card-title">Site Breakdown</h3><div class="muted" style="font-size:11px">Click any site to open Command Center</div></div></div>
+          <button type="button" class="btn btn-sm" data-nav="site_command">Command Center</button>
+        </div>
+        ${sortedSites.length ? `<div class="col" style="gap:8px">
+          ${sortedSites.slice(0, 5).map((r, i) => {
+            const val = usePay ? r.estimatedNet : r.activeCrew;
+            const pct = Math.max(6, Math.round((val / maxSiteVal) * 100));
+            const color = siteColors[i % siteColors.length];
+            return `<button type="button" class="site-bar-item" data-open-site="${esc(r.firmId)}|${esc(r.siteLocation)}">
+              <div class="row-between" style="width:100%"><span class="small bold site-bar-name"><span class="pill info" style="margin-right:6px">${esc(r.firmShort)}</span>${esc(r.siteLocation)} <span class="muted" style="font-weight:500">(${r.activeCrew})</span></span><span class="mono bold small">${usePay && r.estimatedNet > 0 ? formatInr(r.estimatedNet) : `${r.activeCrew} crew`}</span></div>
+              <div class="site-bar-track"><div class="site-bar-fill" style="width:${pct}%;background:${color}"></div></div>
+            </button>`;
+          }).join("")}
+        </div>` : `<div class="empty-state" style="padding:18px"><div class="empty-state-title">No active sites yet</div><div class="empty-state-sub">Add workers with a contract site to track distribution and site profitability.</div><button type="button" class="btn btn-primary btn-sm" id="empty-add-crew">+ Add Worker</button></div>`}
+      </div>
     </div>
 
     <div class="card">
@@ -46,7 +148,7 @@ export function renderHome(el, ctx) {
         ${steps.map((s) => {
           const color = s.progress >= 1 ? "var(--success)" : s.progress > 0 ? "var(--primary)" : "var(--danger)";
           return `<button class="stat-tile" data-nav="${s.route}" style="border:1px solid var(--border);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:6px">
-            ${progressRingSvg(s.progress, 48, 4, color)}
+            ${progressRingSvg(s.progress, 48, 4.5, color)}
             <div class="bold small">${esc(s.title)}</div>
             <div class="mono muted" style="font-size:11px">${esc(s.metric)}</div>
           </button>`;
@@ -55,7 +157,7 @@ export function renderHome(el, ctx) {
     </div>
 
     <div class="grid-2">
-      <div class="card">
+      <div class="card" id="home-action-inbox">
         <div class="card-header"><h3 class="card-title">Action Inbox (${alerts.length})</h3><span class="muted small">Click row to view exact workers</span></div>
         ${alerts.length ? alerts.map((a, idx) => `
           <div class="list-row clickable" data-alert="${idx}">
@@ -68,35 +170,38 @@ export function renderHome(el, ctx) {
             </div>
             <button class="btn btn-sm btn-ghost" data-nav-stop="${a.route}">${esc(a.actionLabel)}</button>
           </div>
-        `).join("") : `<div class="pill ok">No missing rates, mandays, bank errors, or alerts!</div>`}
+        `).join("") : `<div class="empty-state" style="background:var(--primary-soft);border-color:rgba(4,120,87,0.2)"><span class="ico-tile tone-emerald">${icoPaid}</span><div class="empty-state-title">Month payroll ready to close</div><div class="empty-state-sub">No missing rates, skill drift, mandays, bank errors, or alerts found.</div></div>`}
       </div>
 
       <div class="card">
-        <div class="card-header"><h3 class="card-title">Contract Sites Hub</h3><button class="btn btn-sm" data-nav="site_command">Command Center</button></div>
-        ${siteRows.length ? siteRows.map((r) => `
-          <div class="list-row clickable" data-open-site="${esc(r.firmId)}|${esc(r.siteLocation)}">
-            <div class="row" style="flex:1;min-width:0;flex-wrap:nowrap">
-              ${progressRingSvg(r.progress, 40, 4, r.criticalCount ? "var(--danger)" : r.progress >= 1 ? "var(--success)" : "var(--primary)")}
-              <div>
-                <div class="bold small"><span class="pill info">${esc(r.firmShort)}</span> ${esc(r.siteLocation)}</div>
-                <div class="muted" style="font-size:11px">${r.activeCrew} crew • ${r.mandaysFilled}/${r.activeCrew} days ${r.criticalCount ? `• <span style="color:var(--danger)">${r.criticalCount} alert</span>` : ""}</div>
-              </div>
-            </div>
-            <div class="mono bold small">${r.estimatedNet > 0 ? formatInr(r.estimatedNet) : "—"}</div>
-          </div>
-        `).join("") : `<p class="muted small">No active sites yet.</p>`}
+        <div class="card-header"><h3 class="card-title">Quick Find Worker</h3><span class="muted small">Name, code, mobile, UAN, or site</span></div>
+        <input id="home-search" class="input" placeholder="Search worker across all firms &amp; sites…" style="width:100%" />
+        <div id="home-search-results" style="margin-top:8px"></div>
       </div>
-    </div>
-
-    <div class="card">
-      <div class="card-header"><h3 class="card-title">Quick Find Worker</h3><div class="row"><button class="btn btn-primary btn-sm" id="home-add-crew">+ Add Crew</button><button class="btn btn-sm" data-nav="slips">Generate Slip</button><button class="btn btn-sm" data-nav="advances">Advances</button></div></div>
-      <input id="home-search" class="input" placeholder="Search name, emp code, mobile, UAN, ESIC, Aadhaar, or site…" style="width:100%" />
-      <div id="home-search-results" style="margin-top:8px"></div>
     </div>
   `;
 
   el.querySelectorAll("[data-nav]").forEach((b) => b.onclick = () => ctx.navigate(b.dataset.nav));
   el.querySelectorAll("[data-nav-stop]").forEach((b) => b.onclick = (ev) => { ev.stopPropagation(); ctx.navigate(b.dataset.navStop); });
+  el.querySelector("#kpi-jump-alerts")?.addEventListener("click", () => {
+    el.querySelector("#home-action-inbox")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  });
+  el.querySelectorAll("[data-trend-month]").forEach((btn) => {
+    btn.onmouseenter = () => {
+      const r = el.querySelector("#trend-active-readout");
+      if (r) r.textContent = formatInr(Number(btn.dataset.trendVal) || 0);
+    };
+    btn.onclick = () => {
+      const nextMonth = btn.dataset.trendMonth;
+      if (nextMonth && nextMonth !== ctx.month) {
+        const mInput = document.querySelector("#global-month");
+        if (mInput) {
+          mInput.value = nextMonth;
+          mInput.dispatchEvent(new Event("change"));
+        }
+      }
+    };
+  });
   el.querySelectorAll("[data-alert]").forEach((row) => row.onclick = () => {
     const alert = alerts[Number(row.dataset.alert)];
     if (alert.affectedWorkers.length) ctx.openAffectedWorkers(alert);
@@ -107,7 +212,8 @@ export function renderHome(el, ctx) {
     ctx.setScope(fid, site);
     ctx.navigate("site_command");
   });
-  el.querySelector("#home-add-crew").onclick = () => openEmployeeModal(ctx, null);
+  el.querySelector("#home-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
+  el.querySelector("#empty-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
   el.querySelector("#home-search").oninput = (e) => {
     const q = e.target.value;
     const out = el.querySelector("#home-search-results");
@@ -117,8 +223,12 @@ export function renderHome(el, ctx) {
       <div class="list-row clickable" data-emp="${esc(h.id)}">
         <div><div class="bold small">${esc(h.fullName)}</div><div class="muted" style="font-size:11px">${esc(h.empCode)} • ${esc(h.firmName)} • ${esc(h.siteLocation)}</div></div>
         <span class="pill ${h.employmentStatus === "ACTIVE" ? "ok" : "warn"}">${esc(h.employmentStatus)}</span>
-      </div>`).join("") : `<p class="muted small">No workers match "${esc(q)}".</p>`;
+      </div>`).join("") : `<div class="empty-state" style="padding:14px"><div class="empty-state-title">No match found</div><div class="empty-state-sub">No worker matched "${esc(q)}".</div><button type="button" class="btn btn-sm" id="clear-home-search">Clear Search</button></div>`;
     out.querySelectorAll("[data-emp]").forEach((r) => r.onclick = () => openEmployeeDetail(ctx, r.dataset.emp));
+    out.querySelector("#clear-home-search")?.addEventListener("click", () => {
+      el.querySelector("#home-search").value = "";
+      out.innerHTML = "";
+    });
   };
 }
 
@@ -231,8 +341,8 @@ export function renderCrew(el, ctx) {
     ctx.openModal(`
       <div class="row-between" style="margin-bottom:12px">
         <div>
-          <h3 style="margin:0">Assign Skill Level (${targetIds.length} crew)</h3>
-          <div class="small muted">Apply a skill tier and optionally overwrite daily &amp; OT rates for selected workers</div>
+          <h3 style="margin:0">Assign / Upgrade Skill Level (${targetIds.length} crew)</h3>
+          <div class="small muted">Apply a skill tier, sync Designation, and update daily &amp; OT rates in one click</div>
         </div>
         <button type="button" class="btn btn-sm" data-close>Close</button>
       </div>
@@ -244,29 +354,74 @@ export function renderCrew(el, ctx) {
             <option value="__CLEAR__">— Clear / Unassign Skill Level —</option>
           </select>
         </div>
+        <div id="bs-summary" class="banner info small" style="display:none"></div>
+        <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-desig" checked /> Update Designation / Trade from skill</label>
         <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-actual" checked /> Apply Actual Daily &amp; OT rates from skill</label>
         <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-comp" checked /> Apply Compliance Daily &amp; OT rates from skill</label>
+        <label class="row small" style="cursor:pointer"><input type="checkbox" id="bs-log" checked /> Record dated revision note in worker profile</label>
       </div>
       <div class="row" style="justify-content:flex-end">
         <button type="button" class="btn" data-close>Cancel</button>
         <button type="button" class="btn btn-primary" id="bs-apply">Apply to ${targetIds.length} Worker(s)</button>
       </div>
     `);
+    const skSel = document.querySelector("#bs-skill");
+    const chkA = document.querySelector("#bs-actual");
+    const chkC = document.querySelector("#bs-comp");
+    const summaryEl = document.querySelector("#bs-summary");
+    const refreshSummary = () => {
+      if (!summaryEl) return;
+      const sid = skSel.value;
+      if (sid === "__CLEAR__") {
+        summaryEl.style.display = "block";
+        summaryEl.innerHTML = `Clears the assigned Skill Level tag from <strong>${targetEmps.length}</strong> worker(s). Existing rates and designation remain unchanged.`;
+        return;
+      }
+      const sk = skills.find((s) => s.id === sid);
+      if (!sk) { summaryEl.style.display = "none"; return; }
+      const n = targetEmps.length || 1;
+      const oldActAvg = targetEmps.reduce((a, e) => a + num(e.actualDailyRate), 0) / n;
+      const oldCompAvg = targetEmps.reduce((a, e) => a + num(e.complianceDailyRate), 0) / n;
+      const newAct = num(sk.actualDailyRate);
+      const newComp = num(sk.complianceDailyRate);
+      const aDelta = computeRateDelta(oldActAvg, newAct);
+      const cDelta = computeRateDelta(oldCompAvg, newComp);
+      const parts = [];
+      if (chkA.checked && newAct > 0) parts.push(`Actual avg ₹${fmtNum(oldActAvg)} → ₹${fmtNum(newAct)}/d (${aDelta.formatted})`);
+      if (chkC.checked && newComp > 0) parts.push(`Compliance avg ₹${fmtNum(oldCompAvg)} → ₹${fmtNum(newComp)}/d (${cDelta.formatted})`);
+      summaryEl.style.display = "block";
+      summaryEl.innerHTML = `<strong>Rate Impact (${targetEmps.length} crew):</strong> ${parts.length ? esc(parts.join(" • ")) : "Skill tag & designation only (rates untouched)."}`;
+    };
+    skSel.onchange = refreshSummary;
+    chkA.onchange = refreshSummary;
+    chkC.onchange = refreshSummary;
+    refreshSummary();
+
     const applyBtn = document.querySelector("#bs-apply");
     applyBtn.onclick = async () => {
-      const sid = document.querySelector("#bs-skill").value;
-      const applyA = document.querySelector("#bs-actual").checked;
-      const applyC = document.querySelector("#bs-comp").checked;
+      const sid = skSel.value;
+      const applyDesig = document.querySelector("#bs-desig").checked;
+      const applyA = chkA.checked;
+      const applyC = chkC.checked;
+      const appendLog = document.querySelector("#bs-log").checked;
       applyBtn.disabled = true;
       try {
         if (sid === "__CLEAR__") {
           await ctx.batchSave("employees", targetIds.map((id) => ({ id, data: { skillLevelId: "", skillLevelName: "" } })));
           ctx.toast(`Cleared skill level from ${targetIds.length} worker(s)`, "ok");
+          selectedIds.clear();
+          ctx.closeModal();
+          draw();
         } else {
           const sk = skills.find((s) => s.id === sid);
           if (!sk) return;
-          const items = targetIds.map((id) => {
+          const effDate = todayIso();
+          const updatedEmps = [];
+          const items = targetEmps.map((emp) => {
+            const oldSkill = emp.skillLevelName || emp.designation || "—";
+            const oldRate = num(emp.actualDailyRate) || num(emp.complianceDailyRate);
             const data = { skillLevelId: sk.id, skillLevelName: sk.name };
+            if (applyDesig) data.designation = sk.name;
             if (applyA) {
               if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
               if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
@@ -275,7 +430,23 @@ export function renderCrew(el, ctx) {
               if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
               if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
             }
-            return { id, data };
+            const newRate = applyA && num(sk.actualDailyRate) > 0
+              ? num(sk.actualDailyRate)
+              : (applyC && num(sk.complianceDailyRate) > 0 ? num(sk.complianceDailyRate) : oldRate);
+            if (appendLog) {
+              const line = formatRevisionLogEntry({
+                mode: "PROMOTION",
+                effectiveDate: effDate,
+                oldSkill,
+                newSkill: sk.name,
+                oldRate,
+                newRate,
+                rateBasis: applyA ? "ACTUAL" : "COMPLIANCE"
+              });
+              data.notes = [String(emp.notes || "").trim(), line].filter(Boolean).join("\n");
+            }
+            updatedEmps.push({ ...emp, ...data, _prevSkill: oldSkill, _prevRate: oldRate });
+            return { id: emp.id, data };
           });
           await ctx.batchSave("employees", items);
           if (applyC && isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
@@ -283,11 +454,18 @@ export function renderCrew(el, ctx) {
             const bkMap = Object.fromEntries(targetIds.map((id) => [id, skBk]));
             await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
           }
-          ctx.toast(`Assigned "${sk.name}" to ${targetIds.length} worker(s)!`, "ok");
+          selectedIds.clear();
+          ctx.closeModal();
+          draw();
+          ctx.toast(`Upgraded ${targetIds.length} worker(s) to "${sk.name}"!`, "ok");
+          if (updatedEmps.length && confirm(`Print batch Promotion / Revision Letters for ${updatedEmps.length} upgraded worker(s)?`)) {
+            const firmObj = firmsList.find((f) => f.id === (commonFirm || updatedEmps[0].firmId)) || firmsList[0];
+            ctx.printHtml(buildHrLetterHtml("PROMOTION", firmObj, updatedEmps, {
+              rateBasis: applyA ? "ACTUAL" : "COMPLIANCE",
+              effectiveDate: effDate
+            }));
+          }
         }
-        selectedIds.clear();
-        ctx.closeModal();
-        draw();
       } catch (err) {
         ctx.toast(`Assign failed: ${err.message}`, "err");
         applyBtn.disabled = false;
@@ -418,8 +596,10 @@ export function openEmployeeDetail(ctx, empId) {
   ctx.openModal(`
     <div class="row-between" style="margin-bottom:12px">
       <div><h3 style="margin:0">${esc(emp.fullName)} ${emp.skillLevelName ? `<span class="pill info" style="vertical-align:middle;margin-left:6px">${esc(emp.skillLevelName)}</span>` : ""}</h3><div class="muted small mono">${esc(emp.empCode)} • ${esc(emp.firmName)} • ${esc(emp.siteLocation)}</div></div>
-      <div class="row">
-        <button type="button" class="btn btn-primary btn-sm" id="det-edit">Edit Worker</button>
+      <div class="row" style="flex-wrap:wrap;justify-content:flex-end">
+        <button type="button" class="btn btn-primary btn-sm" id="det-promote">Promote / Hike</button>
+        <button type="button" class="btn btn-sm" id="det-offer">Offer Letter</button>
+        <button type="button" class="btn btn-sm" id="det-edit">Edit Worker</button>
         <button type="button" class="btn btn-danger btn-sm" id="det-del">Delete</button>
         <button type="button" class="btn btn-sm" data-close>Close</button>
       </div>
@@ -435,7 +615,7 @@ export function openEmployeeDetail(ctx, empId) {
       <div><strong>Father / Spouse:</strong> ${esc(emp.fatherOrSpouseName || "—")}</div>
       <div><strong>Blood Group / Dept:</strong> ${esc(emp.bloodGroup || "—")} / ${esc(emp.department || "—")}</div>
       <div><strong>DOJ / Exit:</strong> ${esc(emp.dateOfJoining ? formatDisplayDate(emp.dateOfJoining) : "—")} / ${esc(emp.dateOfExit ? formatDisplayDate(emp.dateOfExit) : "—")}</div>
-      <div><strong>Designation:</strong> ${esc(emp.designation || "—")}</div>
+      <div><strong>Designation / Skill:</strong> ${esc(resolveEffectiveDesignation(emp) || "—")}</div>
       <div><strong>Aadhaar:</strong> <span class="mono">${esc(maskAadhaar(emp.aadhaarNumber) || "—")}</span></div>
       <div><strong>PAN:</strong> <span class="mono">${esc(emp.panNumber || "—")}</span></div>
       <div><strong>UAN:</strong> <span class="mono">${esc(emp.uanNumber || "—")}</span> ${emp.epfoExitMarked ? `<span class="pill ok">Exit Marked</span>` : ""}</div>
@@ -443,6 +623,7 @@ export function openEmployeeDetail(ctx, empId) {
       <div class="field full"><strong>Bank:</strong> <span class="mono">${esc(emp.bankName || "")} ${esc(emp.bankAccountNumber || "—")} (${esc(emp.ifscCode || "—")})</span></div>
       <div class="field full"><strong>Address:</strong> ${esc(emp.address || "—")}</div>
       <div class="field full"><strong>Unreturned PPE:</strong> ${ppeOut.length ? ppeOut.map((p) => `${esc(p.itemLabel || p.category)} (x${p.quantity})`).join(", ") : "None"}</div>
+      ${emp.notes ? `<div class="field full"><strong>Revision &amp; Notes History:</strong><pre class="mono small" style="white-space:pre-wrap;margin:4px 0 0;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2)">${esc(emp.notes)}</pre></div>` : ""}
     </div>
     <div class="row-between" style="margin-bottom:8px">
       <h4 style="margin:0">Document Vault (Private Local OCR)</h4>
@@ -504,6 +685,12 @@ export function openEmployeeDetail(ctx, empId) {
       runDetailScan(t, b64);
     };
   });
+  document.querySelector("#det-promote").onclick = () => {
+    if (ctx.openHrLetterFlow) ctx.openHrLetterFlow(emp, "PROMOTION", { forceDialog: true });
+  };
+  document.querySelector("#det-offer").onclick = () => {
+    if (ctx.openHrLetterFlow) ctx.openHrLetterFlow(emp, "OFFER", { forceDialog: true });
+  };
   document.querySelector("#det-edit").onclick = () => openEmployeeModal(ctx, emp);
   document.querySelector("#det-del").onclick = async () => {
     if (!confirm(`Delete ${emp.fullName}?`)) return;
@@ -517,14 +704,15 @@ export function openEmployeeDetail(ctx, empId) {
   };
 }
 
-export function openEmployeeModal(ctx, existing) {
+export function openEmployeeModal(ctx, existing, prefill = null) {
   const firms = ctx.firms();
   const isEdit = !!existing;
   const e = existing || {
     firmId: ctx.firmId === ALL_FIRMS_ID ? firms[0].id : ctx.firmId,
     siteLocation: ctx.site === ALL_SITES ? "" : ctx.site,
     employmentStatus: "ACTIVE", gender: "Male", pfApplicable: true, esicApplicable: true,
-    ptrcApplicable: true, mlwfApplicable: true, dateOfJoining: todayIso()
+    ptrcApplicable: true, mlwfApplicable: true, dateOfJoining: todayIso(),
+    ...(prefill || {})
   };
   const initialFirmObj = firms.find((f) => f.id === e.firmId) || firms[0];
   const initialSuggestedCode = isEdit
@@ -755,6 +943,7 @@ export function openEmployeeModal(ctx, existing) {
     skillSel.onchange = () => {
       const sk = allSkills.find((s) => s.id === skillSel.value);
       if (!sk) return;
+      if (formEl.elements.designation) formEl.elements.designation.value = sk.name;
       if (num(sk.actualDailyRate) > 0) formEl.elements.actualDailyRate.value = num(sk.actualDailyRate);
       if (num(sk.actualOtHourlyRate) > 0) formEl.elements.actualOtHourlyRate.value = num(sk.actualOtHourlyRate);
       if (num(sk.complianceDailyRate) > 0) formEl.elements.complianceDailyRate.value = num(sk.complianceDailyRate);
@@ -764,7 +953,7 @@ export function openEmployeeModal(ctx, existing) {
         writeEmpBreakupInputs(skBk);
         updateEmpBkSummary();
       }
-      ctx.toast(`Auto-filled rates from "${sk.name}"`, "ok");
+      ctx.toast(`Auto-filled Designation & rates from "${sk.name}"`, "ok");
     };
   }
   const getFormValues = () => {
@@ -891,8 +1080,11 @@ export function openEmployeeModal(ctx, existing) {
       for (const [docType, b64] of Object.entries(pendingDocs)) {
         await ctx.saveDoc("employee_docs", `${savedId}_${docType}`, { employeeId: savedId, docType, imageBase64: b64, note: "" });
       }
+      if (!isEdit && prefill?._hiredCandidateId) {
+        await ctx.saveDoc("candidates", prefill._hiredCandidateId, { stage: "HIRED", hiredEmployeeId: savedId }).catch(() => {});
+      }
       ctx.closeModal();
-      ctx.toast(isEdit ? "Worker updated & synced!" : "Worker registered & synced!", "ok");
+      ctx.toast(isEdit ? "Worker updated & synced!" : (prefill?._hiredCandidateId ? "Candidate hired & added to Crew!" : "Worker registered & synced!"), "ok");
     } catch (err) {
       ctx.toast(`Could not save worker: ${err.message}`, "err");
       if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = isEdit ? "Save Changes" : "Register Worker"; }

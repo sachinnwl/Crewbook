@@ -1,14 +1,14 @@
 {
-  "versionCode": 26,
-  "versionName": "4.0",
+  "versionCode": 27,
+  "versionName": "4.1",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.0 (Build 26): Executive Fintech-Grade overhaul (Crisp Slate & Emerald) across Android and Desktop Web, collapsible Desktop sidebar with SVG icon rail, Ctrl+K/Cmd+K Quick Jump command palette, high-density sticky payroll tables, and GitHub Releases in-app updater with categorized changelogs.",
+  "releaseNotes": "CrewBook v4.1 (Build 27): Crisp Emerald Fintech + Subtle Warmth visual overhaul across Android & Desktop (animated counters, pulsing live sync, 6-month Payroll Trend & Site Breakdown charts, color-coded icon tiles, Tools Hub vs. Settings tabs, Global Status pill & icon-tagged ⌘K Quick Jump) plus Skill-driven Offer, Re-appointment & Promotion letters, Drift Alerts, Bulk Skill + Designation upgrade, and Hiring Board skill auto-fill.",
   "changes": [
-    "Executive Fintech Design System (Crisp Slate & Emerald): Unified light & dark surfaces, hairline borders, flat tonal cards, Plus Jakarta Sans + JetBrains Mono tabular numerals, and Deep Slate-to-Emerald hero headers across Android and Desktop.",
-    "Desktop Collapsible Sidebar & SVG Icon Rail: Collapse the Desktop sidebar to a 68px icon rail with hover tooltips (persisted in localStorage) and crisp inline SVG navigation icons across every module.",
-    "Command Palette Quick Jump (Ctrl+K / Cmd+K): Jump instantaneously to any payroll module or open any worker profile by name, code, site, or mobile anywhere on Desktop.",
-    "High-Density Sticky Payroll Tables: Tighter executive table rows, sticky headers, emerald row hover states, and right-aligned tabular INR numerals across sheets, slips, and registers.",
-    "GitHub Releases In-App Updater: Android checks /releases/latest first with categorized markdown changelogs and private-repo asset support, automatically falling back to main/version.json when unavailable."
+    "Crisp Emerald Fintech + Subtle Warmth Polish (Android & Desktop): Warmer porcelain light surfaces, deep obsidian-emerald dark mode, ambient hero glow, pulsing live sync dot, animated INR & KPI counters, and smooth screen/hover/press transitions.",
+    "Executive Home Analytics & Quick Action Dock: Added 6-month Payroll Trend bar chart, animated Site Breakdown bars, KPI summary strip, color-coded Quick Action Dock, and polished empty states with direct action buttons.",
+    "Organized Tools Hub vs. Settings (Android) & Global Status Bar (Desktop): Split More into Tools Hub (with live search & color-coded icon tiles) and Settings tabs; added live Global Status & Alert pill and icon-tagged ⌘K Quick Jump on Desktop.",
+    "Skill-Driven HR Letters & Auto-Sync: Offer/Appointment, Re-appointment, and Promotion/Salary Hike letters feature a Firm/Site-scoped Skill Level dropdown auto-filling Designation + Wage Rate with Actual vs Compliance toggle and revision history.",
+    "Smart Skill-to-Rate Drift Alerts & Bulk Upgrade: Detects active workers drifted > ₹0.50 from their Skill Level card (plus missing-skill workers) with 1-tap Sync All, bulk Crew Skill + Designation upgrade with live rate impact, and Hiring Board skill auto-fill."
   ],
   "publishedAt": "2026-12-28"
 }

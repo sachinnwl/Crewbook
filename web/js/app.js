@@ -6,16 +6,16 @@ import {
 } from "./firebase-sync.js";
 import {
   DEFAULT_FIRMS, ALL_FIRMS_ID, ALL_SITES, CHANGELOG, LEGACY_FIRM_MAP, normalizeFirmId,
-  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup,
+  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, formatInr,
   canonicalSiteName, currentMonthKey, esc, sitesForFirm, allSitesList, detectAllAlerts, copyText, downloadTextFile
 } from "./engines.js";
 import {
-  renderHome, renderSiteCommand, renderCrew, openEmployeeDetail,
+  renderHome, renderSiteCommand, renderCrew, openEmployeeDetail, openEmployeeModal,
   renderSalarySheets, renderSlips
 } from "./modules-core.js";
 import {
   renderAdvances, renderBankPayout, renderRatesAndUploads, renderSkillLevels,
-  renderLifecycle, renderPpeLog, renderHiringBoard, renderHrLetters
+  renderLifecycle, renderPpeLog, renderHiringBoard, renderHrLetters, openHrLetterFlow
 } from "./modules-ops.js";
 import {
   renderRaBills, renderSiteProfit, renderDeductionRules, renderChallan,
@@ -288,9 +288,34 @@ const syncText = () => {
 
 const updateSyncPill = () => {
   const el = document.querySelector("#sync-indicator");
-  if (!el) return;
-  el.className = `sync-pill ${syncStatus === "online" ? "online" : syncStatus === "error" ? "error" : ""}`;
-  el.querySelector("span:last-child").textContent = syncStatus === "online" ? "Synced live" : syncStatus === "error" ? "Sync error" : `Syncing ${loadedCols.size}/${COLLECTIONS.length}`;
+  if (el) {
+    el.className = `sync-pill ${syncStatus === "online" ? "online" : syncStatus === "error" ? "error" : ""}`;
+    el.querySelector("span:last-child").textContent = syncStatus === "online" ? "Synced live" : syncStatus === "error" ? "Sync error" : `Syncing ${loadedCols.size}/${COLLECTIONS.length}`;
+  }
+  const gp = document.querySelector("#btn-global-status");
+  const gt = document.querySelector("#global-status-text");
+  if (gp && gt) {
+    if (syncStatus === "error") {
+      gp.className = "global-status-pill crit";
+      gt.textContent = "Sync error";
+    } else if (syncStatus !== "online") {
+      gp.className = "global-status-pill";
+      gt.textContent = `Syncing ${loadedCols.size}/${COLLECTIONS.length}`;
+    } else {
+      const alerts = detectAllAlerts(state, firmId, site, month, "ACTUAL");
+      const crit = alerts.filter((a) => a.severity === "CRITICAL").length;
+      if (crit > 0) {
+        gp.className = "global-status-pill crit";
+        gt.textContent = `${crit} critical`;
+      } else if (alerts.length > 0) {
+        gp.className = "global-status-pill warn";
+        gt.textContent = `${alerts.length} alert${alerts.length === 1 ? "" : "s"}`;
+      } else {
+        gp.className = "global-status-pill ok";
+        gt.textContent = "All clear";
+      }
+    }
+  }
 };
 
 const toast = (msg, kind = "") => {
@@ -367,11 +392,28 @@ const openAffectedWorkers = (alert) => {
         <span class="pill ${alert.severity === "CRITICAL" ? "err" : "warn"}">${esc(w.reason)}</span>
       </div>`).join("")}
     </div>
-    <div class="row" style="justify-content:flex-end;margin-top:12px">
-      <button class="btn btn-primary" id="aw-go">${esc(alert.actionLabel || "Open Tool")}</button>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">
+      ${alert.syncChanges?.length ? `<button class="btn btn-primary" id="aw-sync">Sync All (${alert.syncChanges.length})</button>` : ""}
+      <button class="btn ${alert.syncChanges?.length ? "" : "btn-primary"}" id="aw-go">${esc(alert.actionLabel || "Open Tool")}</button>
     </div>
   `);
   document.querySelector("#aw-close").onclick = closeModal;
+  const syncBtn = document.querySelector("#aw-sync");
+  if (syncBtn && alert.syncChanges?.length) {
+    syncBtn.onclick = async () => {
+      syncBtn.disabled = true;
+      syncBtn.textContent = "Syncing…";
+      try {
+        await batchSave("employees", alert.syncChanges);
+        closeModal();
+        toast(`Synced rates for ${alert.syncChanges.length} worker(s)!`, "ok");
+      } catch (err) {
+        toast(`Sync failed: ${err.message}`, "err");
+        syncBtn.disabled = false;
+        syncBtn.textContent = `Sync All (${alert.syncChanges.length})`;
+      }
+    };
+  }
   document.querySelector("#aw-go").onclick = () => { closeModal(); navigate(alert.route); };
   document.querySelectorAll("[data-aw-emp]").forEach((row) => {
     row.onclick = () => {
@@ -729,6 +771,8 @@ const ctx = {
   openModal,
   closeModal,
   openAffectedWorkers,
+  openHrLetterFlow: (emp, type = "OFFER", opts = {}) => openHrLetterFlow(ctx, emp, type, opts),
+  openEmployeeModalWithPrefill: (prefill) => openEmployeeModal(ctx, null, prefill),
   toast,
   copyText: async (text, okMsg = "Copied!") => {
     const ok = await copyText(text);
@@ -929,11 +973,39 @@ function scheduleRefresh() {
   });
 }
 
+function animateCounters(root) {
+  if (!root) return;
+  const duration = 560;
+  const start = performance.now();
+  const inrEls = [...root.querySelectorAll("[data-count-inr]")];
+  const intEls = [...root.querySelectorAll("[data-count-int]")];
+  if (!inrEls.length && !intEls.length) return;
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    for (const el of inrEls) {
+      const target = Number(el.dataset.countInr) || 0;
+      el.textContent = formatInr(target * eased);
+    }
+    for (const el of intEls) {
+      const target = Number(el.dataset.countInt) || 0;
+      el.textContent = String(Math.round(target * eased));
+    }
+    if (t < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
 function renderRoute() {
   const meta = ROUTE_META[route] || ROUTE_META.home;
   document.querySelector("#page-title").textContent = meta.title;
   const content = document.querySelector("#page-content");
+  content.classList.remove("view-enter");
   meta.render(content);
+  updateSyncPill();
+  void content.offsetWidth;
+  content.classList.add("view-enter");
+  animateCounters(content);
 }
 
 // Boot
@@ -988,12 +1060,24 @@ const renderQuickJumpList = (query = "") => {
     return;
   }
 
+  const qjTone = (id) => {
+    if (["crew", "lifecycle", "hr_letters", "hiring", "ppe"].includes(id)) return "tone-indigo";
+    if (["ra_bills", "rules", "challan", "clra", "compliance"].includes(id)) return "tone-amber";
+    if (["incidents"].includes(id)) return "tone-rose";
+    if (["importer", "rates_actual", "rates_compliance", "uploads"].includes(id)) return "tone-sky";
+    if (["settings"].includes(id)) return "tone-slate";
+    return "tone-emerald";
+  };
+
   let html = "";
   if (routeHits.length) {
     html += `<div class="qj-group">Modules</div>`;
     html += routeHits.map((it, i) => `
       <button type="button" class="qj-item ${i === qjActiveIdx ? "active" : ""}" data-qj-idx="${i}">
-        <div><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub mono">${esc(it.sub)}</div></div>
+        <span class="row" style="gap:10px;min-width:0;flex-wrap:nowrap">
+          <span class="ico-tile sm ${qjTone(it.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[it.id] || NAV_ICONS.home}</svg></span>
+          <span style="min-width:0"><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub mono">${esc(it.sub)}</div></span>
+        </span>
         <span class="pill">Open</span>
       </button>
     `).join("");
@@ -1003,7 +1087,10 @@ const renderQuickJumpList = (query = "") => {
     html += `<div class="qj-group">Crew Directory</div>`;
     html += workerHits.map((it, i) => `
       <button type="button" class="qj-item ${offset + i === qjActiveIdx ? "active" : ""}" data-qj-idx="${offset + i}">
-        <div><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub">${esc(it.sub || "Profile")}</div></div>
+        <span class="row" style="gap:10px;min-width:0;flex-wrap:nowrap">
+          <span class="ico-tile sm tone-indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS.crew}</svg></span>
+          <span style="min-width:0"><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub">${esc(it.sub || "Profile")}</div></span>
+        </span>
         <span class="pill ok">Worker</span>
       </button>
     `).join("");
@@ -1071,10 +1158,14 @@ document.querySelector("#btn-theme-cycle").onclick = () => {
   applyTheme(order[(order.indexOf(theme) + 1) % order.length]);
 };
 document.querySelector("#btn-version-badge").onclick = openChangelogModal;
+document.querySelector("#btn-global-status")?.addEventListener("click", () => {
+  navigate("home");
+  setTimeout(() => document.querySelector("#home-action-inbox")?.scrollIntoView({ behavior: "smooth", block: "center" }), 120);
+});
 document.querySelector("#btn-mobile-menu").onclick = () => document.querySelector("#sidebar").classList.toggle("open");
-document.querySelector("#global-firm").onchange = (e) => { firmId = e.target.value; site = ALL_SITES; populateTopbar(); renderSidebar(); renderRoute(); };
-document.querySelector("#global-site").onchange = (e) => { site = e.target.value; renderSidebar(); renderRoute(); };
-document.querySelector("#global-month").onchange = (e) => { if (e.target.value) { month = e.target.value; renderSidebar(); renderRoute(); } };
+document.querySelector("#global-firm").onchange = (e) => { firmId = e.target.value; site = ALL_SITES; populateTopbar(); renderSidebar(); updateSyncPill(); renderRoute(); };
+document.querySelector("#global-site").onchange = (e) => { site = e.target.value; renderSidebar(); updateSyncPill(); renderRoute(); };
+document.querySelector("#global-month").onchange = (e) => { if (e.target.value) { month = e.target.value; renderSidebar(); updateSyncPill(); renderRoute(); } };
 
 // ---- Install / Bookmark / Desktop Shortcut Helpers ----
 const LIVE_APP_URL = "https://sachinnwl.github.io/Crewbook/";

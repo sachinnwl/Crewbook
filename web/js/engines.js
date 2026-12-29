@@ -219,6 +219,16 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.1", versionCode: 27, date: "28 Dec 2026",
+    changes: [
+      "Crisp Emerald Fintech + Subtle Warmth Polish (Android & Desktop): Warmer porcelain light surfaces, deep obsidian-emerald dark mode, ambient hero glow, pulsing live sync dot, animated INR & KPI counters, and smooth screen/hover/press transitions.",
+      "Executive Home Analytics & Quick Action Dock: Added 6-month Payroll Trend bar chart, animated Site Breakdown bars, KPI summary strip, color-coded Quick Action Dock, and polished empty states with direct action buttons.",
+      "Organized Tools Hub vs. Settings (Android) & Global Status Bar (Desktop): Split Android More into Tools Hub (with live search & color-coded icon tiles) and Settings tabs; added live Global Status & Alert pill and icon-tagged ⌘K Quick Jump on Desktop.",
+      "Skill-Driven HR Letters & Auto-Sync: Offer/Appointment, Re-appointment, and Promotion/Salary Hike letters feature a Firm/Site-scoped Skill Level dropdown auto-filling Designation + Wage Rate with Actual vs Compliance toggle and revision history.",
+      "Smart Skill-to-Rate Drift Alerts & Bulk Upgrade: Detects workers drifted > ₹0.50 from their Skill Level card (plus missing-skill workers) with 1-tap Sync All, bulk Crew Skill + Designation upgrade with live rate impact, and Hiring Board skill auto-fill."
+    ]
+  },
+  {
     versionName: "4.0", versionCode: 26, date: "28 Dec 2026",
     changes: [
       "Executive Fintech Design System (Crisp Slate & Emerald): Unified light & dark surfaces, hairline borders, Plus Jakarta Sans + JetBrains Mono tabular numerals, and Deep Slate-to-Emerald hero headers across Android & Desktop.",
@@ -831,6 +841,25 @@ export function detectAllAlerts(state, firmId, siteLocation, monthYear, sheetTyp
     affectedWorkers: []
   });
 
+  // 10b. Skill-to-Rate drift (active workers whose saved rate differs from assigned Skill Level card)
+  const skillDrifts = detectSkillRateDrifts(activeCrew, state.skill_levels || [], firmId, siteLocation);
+  if (skillDrifts.length) alerts.push({
+    id: "skill_drift", severity: "WARNING", route: "skills", actionLabel: "Sync Skills",
+    title: `${skillDrifts.length} crew rate${skillDrifts.length === 1 ? "" : "s"} differ from Skill Card`,
+    subtitle: "Review or 1-tap sync to current Skill Level rates",
+    syncChanges: skillDrifts.map((d) => ({ id: d.employee.id, data: d.patch })),
+    affectedWorkers: skillDrifts.map((d) => toAw(d.employee, d.reason))
+  });
+
+  // 10c. Active workers without assigned Skill Level
+  const unSkilled = activeCrew.filter((e) => !e.skillLevelId && !String(e.skillLevelName || "").trim());
+  if (unSkilled.length && (state.skill_levels || []).length) alerts.push({
+    id: "missing_skill", severity: "INFO", route: "crew", actionLabel: "Assign Skill",
+    title: `${unSkilled.length} active crew without Skill Level`,
+    subtitle: "Assign skills to auto-fill letters & sync rates",
+    affectedWorkers: unSkilled.map((e) => toAw(e, e.designation ? `Trade: ${e.designation}` : "No skill assigned"))
+  });
+
   // 11. Unpaid slips info
   if (pendingSlips.length) alerts.push({
     id: "unpaid_slips", severity: "INFO", route: "slips", actionLabel: "Open Slips",
@@ -841,6 +870,71 @@ export function detectAllAlerts(state, firmId, siteLocation, monthYear, sheetTyp
 
   const rank = { CRITICAL: 0, WARNING: 1, INFO: 2 };
   return alerts.sort((a, b) => rank[a.severity] - rank[b.severity]);
+}
+
+export function computeRateDelta(oldRate, newRate) {
+  const prev = Math.max(0, num(oldRate));
+  const next = Math.max(0, num(newRate));
+  if (next <= 0) return { diff: 0, pct: 0, label: "", kind: "same" };
+  if (prev <= 0) return { diff: next, pct: 100, label: `New ₹${fmtNum(next)}/d`, kind: "new" };
+  const diff = next - prev;
+  if (Math.abs(diff) < 0.01) return { diff: 0, pct: 0, label: "No change", kind: "same" };
+  const pct = (diff / prev) * 100;
+  const sign = diff > 0 ? "+" : "-";
+  return {
+    diff,
+    pct,
+    label: `${sign}₹${fmtNum(Math.abs(diff))}/d (${sign}${Math.abs(pct).toFixed(1)}%)`,
+    kind: diff > 0 ? "hike" : "cut"
+  };
+}
+
+export function resolveEffectiveDesignation(emp) {
+  return String(emp?.designation || "").trim() || String(emp?.skillLevelName || "").trim();
+}
+
+export function detectSkillRateDrifts(employees, skillLevels, firmId = ALL_FIRMS_ID, siteLocation = ALL_SITES) {
+  if (!Array.isArray(employees) || !Array.isArray(skillLevels) || !skillLevels.length) return [];
+  const inFirm = (id) => firmId === ALL_FIRMS_ID || !firmId || id === firmId;
+  const inSite = (s) => siteLocation === ALL_SITES || String(s || "").trim().toLowerCase() === String(siteLocation || "").trim().toLowerCase();
+  const byId = new Map(skillLevels.map((s) => [s.id, s]));
+  const out = [];
+  for (const emp of employees) {
+    if (!emp || emp.employmentStatus === "INACTIVE") continue;
+    if (!inFirm(emp.firmId) || !inSite(emp.siteLocation)) continue;
+    const sk = emp.skillLevelId ? byId.get(emp.skillLevelId) : findSkillLevel(skillLevels, emp.skillLevelName, emp.firmId, emp.siteLocation);
+    if (!sk) continue;
+    const reasons = [];
+    const patch = {};
+    const curA = num(emp.actualDailyRate);
+    const tgtA = num(sk.actualDailyRate);
+    if (tgtA > 0 && Math.abs(curA - tgtA) > 0.5) {
+      reasons.push(`Actual ₹${fmtNum(curA)} → ₹${fmtNum(tgtA)}`);
+      patch.actualDailyRate = tgtA;
+      if (num(sk.actualOtHourlyRate) > 0) patch.actualOtHourlyRate = num(sk.actualOtHourlyRate);
+    }
+    const curC = num(emp.complianceDailyRate);
+    const tgtC = num(sk.complianceDailyRate);
+    if (tgtC > 0 && Math.abs(curC - tgtC) > 0.5) {
+      reasons.push(`Comp ₹${fmtNum(curC)} → ₹${fmtNum(tgtC)}`);
+      patch.complianceDailyRate = tgtC;
+      if (num(sk.complianceOtHourlyRate) > 0) patch.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
+    }
+    if (reasons.length) {
+      patch.skillLevelId = sk.id;
+      patch.skillLevelName = sk.name;
+      out.push({ employee: emp, skill: sk, patch, reason: `${sk.name}: ${reasons.join(" • ")}` });
+    }
+  }
+  return out;
+}
+
+export function formatRevisionLogEntry({ mode, effectiveDate, oldSkill, newSkill, oldRate, newRate, rateBasis, refNo }) {
+  const verb = mode === "PROMOTION" ? "Promoted/Hike" : mode === "REAPPOINTMENT" ? "Re-appointed" : "Appointed";
+  const d = formatDisplayDate(effectiveDate || todayIso());
+  const fromLbl = `${oldSkill || "—"} (₹${fmtNum(num(oldRate))}/d)`;
+  const toLbl = `${newSkill || "—"} (₹${fmtNum(num(newRate))}/d ${rateBasis === "COMPLIANCE" ? "Comp" : "Actual"})`;
+  return `[${d}] ${verb}: ${fromLbl} → ${toLbl}${refNo ? ` • Ref ${refNo}` : ""}`;
 }
 
 export function buildSiteHubRows(state, firms, selectedFirmId, monthYear) {
@@ -1015,10 +1109,23 @@ export function progressRingSvg(progress, size = 44, stroke = 4, color = "var(--
   return `<div class="ring" style="width:${size}px;height:${size}px">
     <svg width="${size}" height="${size}">
       <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="rgba(148,163,184,0.28)" stroke-width="${stroke}"/>
-      <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${offset}"/>
+      <circle class="ring-progress" cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="${stroke}" stroke-linecap="round" stroke-dasharray="${c}" stroke-dashoffset="${offset}"/>
     </svg>
     <span class="ring-label" style="color:${textColor};font-size:${size >= 68 ? 14 : 10}px">${esc(txt)}</span>
   </div>`;
+}
+
+export function lastSixMonthKeys(anchorMonthKey) {
+  const m = /^(\d{4})-(\d{2})$/.exec(String(anchorMonthKey || ""));
+  const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1)) : new Date();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() - 5);
+  const out = [];
+  for (let i = 0; i < 6; i++) {
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`);
+    d.setUTCMonth(d.getUTCMonth() + 1);
+  }
+  return out;
 }
 
 export function validateLetterReadiness(emp, type = "OFFER") {
@@ -1027,11 +1134,11 @@ export function validateLetterReadiness(emp, type = "OFFER") {
   const digits = String(emp?.mobileNumber || "").replace(/\D/g, "");
   if (!String(emp?.fullName || "").trim()) missing.push({ key: "fullName", label: "Full Name" });
   if (!String(emp?.empCode || "").trim()) missing.push({ key: "empCode", label: "Employee Code" });
-  if (!String(emp?.designation || "").trim()) missing.push({ key: "designation", label: "Designation / Trade" });
+  if (!resolveEffectiveDesignation(emp)) missing.push({ key: "designation", label: "Designation / Skill" });
   if (!String(emp?.siteLocation || "").trim()) missing.push({ key: "siteLocation", label: "Contract Site" });
   if (!String(emp?.dateOfJoining || "").trim()) missing.push({ key: "dateOfJoining", label: "Date of Joining" });
   if (digits.length < 10) missing.push({ key: "mobileNumber", label: "Mobile Number" });
-  if (mode === "OFFER") {
+  if (["OFFER", "REAPPOINTMENT", "PROMOTION"].includes(mode)) {
     if (num(emp?.actualDailyRate) <= 0 && num(emp?.complianceDailyRate) <= 0) {
       missing.push({ key: "actualDailyRate", label: "Daily Wage Rate" });
     }
@@ -1041,10 +1148,14 @@ export function validateLetterReadiness(emp, type = "OFFER") {
   return { ready: missing.length === 0, missing, missingCount: missing.length };
 }
 
-function buildHrLetterRef(type, firm, emp) {
+export function buildHrLetterRef(type, firm, emp) {
   const mode = String(type || "OFFER").toUpperCase();
   const firmCode = String(firm?.shortCode || "CB").replace(/[^a-zA-Z0-9]/g, "").toUpperCase() || "CB";
-  const docCode = mode === "EXPERIENCE" ? "EXP" : mode === "GATE_PASS" ? "GPR" : "APT";
+  const docCode = mode === "EXPERIENCE" ? "EXP"
+    : mode === "GATE_PASS" ? "GPR"
+      : mode === "REAPPOINTMENT" ? "REAPT"
+        : mode === "PROMOTION" ? "PRM"
+          : "APT";
   const yyyymm = todayIso().replace(/-/g, "").slice(0, 6);
   const empTok = emp?.empCode
     ? String(emp.empCode).replace(/[^a-zA-Z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 10).toUpperCase() || "GEN"
@@ -1171,47 +1282,83 @@ export function buildHrLetterHtml(type, firm, employees, opts = {}) {
       </div>`;
     }
 
+    const role = resolveEffectiveDesignation(emp) || "Site Technician / Worker";
+    const rateBasis = String(opts.rateBasis || "ACTUAL").toUpperCase() === "COMPLIANCE" ? "COMPLIANCE" : "ACTUAL";
+    const basisRate = rateBasis === "COMPLIANCE"
+      ? (num(emp.complianceDailyRate) > 0 ? num(emp.complianceDailyRate) : num(emp.actualDailyRate))
+      : (num(emp.actualDailyRate) > 0 ? num(emp.actualDailyRate) : num(emp.complianceDailyRate));
+    const rateLabelSuffix = rateBasis === "COMPLIANCE" ? " (Compliance)" : "";
     const rateText = dailyRateNote || (
-      num(emp.actualDailyRate) > 0
-        ? `${formatInr(emp.actualDailyRate)} per day`
-        : num(emp.complianceDailyRate) > 0
-          ? `${formatInr(emp.complianceDailyRate)} per day (Compliance)`
-          : "As per agreed contract rate card"
+      basisRate > 0 ? `${formatInr(basisRate)} per day${rateLabelSuffix}` : "As per agreed contract rate card"
     );
+    const effectiveIso = normalizeIsoDate(opts.effectiveDate || "") || normalizeIsoDate(emp.dateOfJoining || "") || todayIso();
+    const effectiveDisp = formatDisplayDate(effectiveIso);
     const statutory = [
       emp.pfApplicable !== false ? "EPF" : "",
       emp.esicApplicable !== false ? "ESIC" : "",
       emp.ptrcApplicable !== false ? "PT (PTRC)" : "",
       emp.mlwfApplicable !== false ? "MLWF" : ""
     ].filter(Boolean).join(", ") || "As applicable by law";
+
+    const isPromotion = mode === "PROMOTION";
+    const isReappoint = mode === "REAPPOINTMENT";
+    const prevRate = num(opts.prevDailyRate);
+    const prevRole = String(opts.prevDesignation || opts.prevSkillName || "").trim();
+    const delta = prevRate > 0 ? computeRateDelta(prevRate, basisRate) : null;
+
+    const docTitle = isPromotion
+      ? "Promotion & Salary Revision Letter"
+      : isReappoint
+        ? "Re-appointment Letter"
+        : "Offer & Appointment Letter";
+
     const rows = [
-      ["Designation / Trade", role],
+      ...(isPromotion && prevRole ? [["Previous Role / Skill", prevRole]] : []),
+      [isPromotion ? "Revised Designation / Skill" : "Designation / Trade", role],
       ["Place of Deployment", deployLabel],
-      ["Date of Joining", doj],
-      ["Daily Wage Rate", rateText],
+      [isPromotion ? "Effective Date" : isReappoint ? "Re-appointment Date" : "Date of Joining", isPromotion || isReappoint ? effectiveDisp : doj],
+      ...(isPromotion && prevRate > 0 ? [["Previous Daily Rate", `${formatInr(prevRate)} per day`]] : []),
+      [isPromotion ? "Revised Daily Wage Rate" : "Daily Wage Rate", rateText],
+      ...(isPromotion && delta && delta.kind !== "same" ? [["Revision Change", delta.label]] : []),
       ["Working Hours / OT", "8 hrs/day standard shift; OT paid as per approved site sheet"],
       ["Statutory Coverage", statutory]
     ];
-    const terms = [
-      "<b>1. Deployment &amp; Duration:</b> Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.",
-      "<b>2. Attendance &amp; Payment:</b> Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.",
-      "<b>3. Document Verification:</b> This appointment is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.",
-      "<b>4. Safety, PPE &amp; Conduct:</b> You must wear all issued PPE (helmet, safety shoes, reflective jacket, etc.) at all times, follow plant HSE rules, and maintain discipline and punctual attendance.",
-      "<b>5. Notice &amp; Exit Formalities:</b> Either party may end this engagement with 7 days' notice (or immediate termination for serious misconduct/safety breach). Issued PPE, ID badges, and gate passes must be returned upon exit for Full &amp; Final settlement.",
-      ...(customRemarks ? [`<b>6. Additional Terms:</b> ${esc(customRemarks)}`] : [])
-    ];
+
+    const introHtml = isPromotion
+      ? `Dear <b>${esc(empName)}</b>,<br/>In recognition of your dedication, skills, and site performance, <b>${esc(firmName)}</b> is pleased to revise your engagement${prevRole ? ` from <b>${esc(prevRole)}</b>` : ""} to <b>${esc(role)}</b> at <b>${esc(deployLabel)}</b>, effective from <b>${esc(effectiveDisp)}</b>.`
+      : isReappoint
+        ? `Dear <b>${esc(empName)}</b>,<br/>We are pleased to confirm your re-appointment as <b>${esc(role)}</b> with <b>${esc(firmName)}</b> on a contractual deployment basis at <b>${esc(deployLabel)}</b>, effective from <b>${esc(effectiveDisp)}</b>.`
+        : `Dear <b>${esc(empName)}</b>,<br/>We are pleased to offer you appointment as <b>${esc(role)}</b> with <b>${esc(firmName)}</b> on a contractual deployment basis at <b>${esc(deployLabel)}</b>, effective from <b>${esc(doj)}</b>.`;
+
+    const terms = isPromotion
+      ? [
+        "<b>1. Effective Revision:</b> The revised designation/skill grade and daily wage rate stated above supersede all prior rate letters from the effective date onward.",
+        "<b>2. Continuity of Service:</b> All other existing terms of your engagement, including site discipline, attendance rules, and statutory coverage, remain unchanged.",
+        "<b>3. Attendance &amp; Payroll:</b> Revised wages apply to verified mandays and approved overtime submitted by the site supervisor via bank transfer / approved payroll mode.",
+        "<b>4. Safety &amp; Responsibility:</b> You are expected to uphold plant HSE standards, wear issued PPE, and perform responsibilities aligned with your upgraded skill grade.",
+        ...(customRemarks ? [`<b>5. Additional Remarks:</b> ${esc(customRemarks)}`] : [])
+      ]
+      : [
+        "<b>1. Deployment &amp; Duration:</b> Your appointment is project-based and co-terminus with our work order/agreement at the client site. Management may transfer you to another site or client location based on operational requirements.",
+        "<b>2. Attendance &amp; Payment:</b> Wages are calculated on verified mandays and approved overtime hours/days submitted by the site supervisor and disbursed via bank transfer / approved payroll mode.",
+        "<b>3. Document Verification:</b> This appointment is subject to verification of original Aadhaar, PAN, Bank Passbook, and any statutory/skill certificates required by client gate security.",
+        "<b>4. Safety, PPE &amp; Conduct:</b> You must wear all issued PPE (helmet, safety shoes, reflective jacket, etc.) at all times, follow plant HSE rules, and maintain discipline and punctual attendance.",
+        "<b>5. Notice &amp; Exit Formalities:</b> Either party may end this engagement with 7 days' notice (or immediate termination for serious misconduct/safety breach). Issued PPE, ID badges, and gate passes must be returned upon exit for Full &amp; Final settlement.",
+        ...(customRemarks ? [`<b>6. Additional Terms:</b> ${esc(customRemarks)}`] : [])
+      ];
+
     return `<div class="print-sheet" style="font-family:Arial,sans-serif;color:#0f172a;padding:12px;${pageBreak}">
-      ${headerHtml("Offer & Appointment Letter", emp)}
+      ${headerHtml(docTitle, emp)}
       <div style="font-size:11.5px;line-height:1.5;margin-bottom:12px">
         <div>To,</div>
         <div style="font-weight:700;color:#16324f">${esc(empName)} (Emp Code: ${esc(code)})</div>
         ${emp.mobileNumber ? `<div>Mobile: ${esc(emp.mobileNumber)}</div>` : ""}
         ${emp.address ? `<div>Address: ${esc(emp.address)}</div>` : ""}
       </div>
-      <div style="font-size:12px;font-weight:700;color:#16324f;margin-bottom:10px">Subject: Offer &amp; Appointment Letter — ${esc(role)}</div>
-      <p style="font-size:11.5px;line-height:1.55">Dear <b>${esc(empName)}</b>,<br/>We are pleased to offer you appointment as <b>${esc(role)}</b> with <b>${esc(firmName)}</b> on a contractual deployment basis at <b>${esc(deployLabel)}</b>, effective from <b>${esc(doj)}</b>.</p>
+      <div style="font-size:12px;font-weight:700;color:#16324f;margin-bottom:10px">Subject: ${esc(docTitle)} — ${esc(role)}</div>
+      <p style="font-size:11.5px;line-height:1.55">${introHtml}</p>
       ${summaryTable(rows)}
-      <div style="font-size:11px;font-weight:800;color:#16324f;letter-spacing:.3px;margin:12px 0 6px">STANDARD TERMS &amp; CONDITIONS OF APPOINTMENT</div>
+      <div style="font-size:11px;font-weight:800;color:#16324f;letter-spacing:.3px;margin:12px 0 6px">${isPromotion ? "TERMS OF REVISION" : "STANDARD TERMS &amp; CONDITIONS OF APPOINTMENT"}</div>
       <div style="font-size:10.8px;line-height:1.5">${terms.map((t) => `<p style="margin:5px 0">${t}</p>`).join("")}</div>
       <p style="font-size:11.2px;margin-top:10px">Please sign the duplicate copy of this letter as token of your acceptance of the above terms.</p>
       ${footerHtml(true, empName)}
