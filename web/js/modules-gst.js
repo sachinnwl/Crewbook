@@ -283,14 +283,34 @@ function renderDocsTab(body, rootEl, ctx, gst, firms) {
   body.querySelectorAll("[data-ddel]").forEach((b) => {
     b.onclick = async () => {
       const doc = gst.documents.find((x) => x.id === b.dataset.ddel);
-      if (!doc || !confirm(`Delete ${doc.docNumber || "this document"}? Stock deducted by Goods lines will be restored.`)) return;
+      if (!doc) return;
+      const ok = await ctx.confirm({
+        title: `Delete ${doc.docNumber || "GST Document"}?`,
+        message: "This removes the document from your register.",
+        detail: "Any stock deducted by Goods lines will be restored automatically.",
+        confirmLabel: "Delete Document",
+        danger: true
+      });
+      if (!ok) return;
       const fy = doc.fyKey || financialYearKey(doc.issueDate);
       const shardId = shardDocIdForFy(fy);
       const sameFy = gst.documents.filter((x) => (x.fyKey || financialYearKey(x.issueDate)) === fy && x.id !== doc.id);
       await saveGstShard(ctx, shardId, `GST Docs ${fy}`, "DOC", { v: 1, docs: sameFy });
       const deltas = computeStockDeltas(doc, null);
       if (Object.keys(deltas).length) await applyStockDeltas(ctx, gst, deltas, { ...doc, docNumber: `${doc.docNumber} (Deleted)` });
-      ctx.toast("Document deleted.", "ok");
+      if (ctx.toastUndo) {
+        ctx.toastUndo(`Deleted ${doc.docNumber || "document"}`, async () => {
+          const cur = ctx.getGstState();
+          const restoredFy = cur.documents.filter((x) => (x.fyKey || financialYearKey(x.issueDate)) === fy && x.id !== doc.id);
+          await saveGstShard(ctx, shardId, `GST Docs ${fy}`, "DOC", { v: 1, docs: [...restoredFy, doc] });
+          const reApply = computeStockDeltas(null, doc);
+          if (Object.keys(reApply).length) await applyStockDeltas(ctx, cur, reApply, { ...doc, docNumber: `${doc.docNumber} (Restored)` });
+          ctx.toast(`Restored ${doc.docNumber || "document"}`, "ok");
+          renderGstBilling(rootEl, ctx);
+        });
+      } else {
+        ctx.toast("Document deleted.", "ok");
+      }
       renderGstBilling(rootEl, ctx);
     };
   });
@@ -623,9 +643,26 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms) {
   body.querySelectorAll("[data-pedit]").forEach((b) => { b.onclick = () => openPartyModal(rootEl, ctx, gst.parties.find((x) => x.id === b.dataset.pedit)); });
   body.querySelectorAll("[data-pdel]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Remove this party?")) return;
-      await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: gst.parties.filter((x) => x.id !== b.dataset.pdel) });
-      ctx.toast("Party removed.", "ok");
+      const p = gst.parties.find((x) => x.id === b.dataset.pdel);
+      if (!p) return;
+      const ok = await ctx.confirm({
+        title: `Remove "${p.name || "Party"}"?`,
+        message: "Past invoices keep their saved snapshot name, while this party leaves your directory.",
+        confirmLabel: "Remove Party",
+        danger: true
+      });
+      if (!ok) return;
+      await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: gst.parties.filter((x) => x.id !== p.id) });
+      if (ctx.toastUndo) {
+        ctx.toastUndo(`Removed ${p.name || "party"}`, async () => {
+          const cur = ctx.getGstState();
+          await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: [...cur.parties.filter((x) => x.id !== p.id), p] });
+          ctx.toast(`Restored ${p.name || "party"}`, "ok");
+          renderGstBilling(rootEl, ctx);
+        });
+      } else {
+        ctx.toast("Party removed.", "ok");
+      }
       renderGstBilling(rootEl, ctx);
     };
   });
@@ -745,9 +782,26 @@ function renderItemsTab(body, rootEl, ctx, gst) {
   body.querySelectorAll("[data-iedit]").forEach((b) => { b.onclick = () => openItemModal(rootEl, ctx, gst.items.find((x) => x.id === b.dataset.iedit)); });
   body.querySelectorAll("[data-idel]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Delete this item?")) return;
-      await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: gst.items.filter((x) => x.id !== b.dataset.idel) });
-      ctx.toast("Item removed.", "ok");
+      const it = gst.items.find((x) => x.id === b.dataset.idel);
+      if (!it) return;
+      const ok = await ctx.confirm({
+        title: `Delete "${it.name || "Item"}"?`,
+        message: "Removes this item from the catalog and stops stock alerts for it.",
+        confirmLabel: "Delete Item",
+        danger: true
+      });
+      if (!ok) return;
+      await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: gst.items.filter((x) => x.id !== it.id) });
+      if (ctx.toastUndo) {
+        ctx.toastUndo(`Deleted ${it.name || "item"}`, async () => {
+          const cur = ctx.getGstState();
+          await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: [...cur.items.filter((x) => x.id !== it.id), it] });
+          ctx.toast(`Restored ${it.name || "item"}`, "ok");
+          renderGstBilling(rootEl, ctx);
+        });
+      } else {
+        ctx.toast("Item removed.", "ok");
+      }
       renderGstBilling(rootEl, ctx);
     };
   });
@@ -854,7 +908,15 @@ function renderPaymentsTab(body, rootEl, ctx, gst) {
   body.querySelectorAll("[data-paydel]").forEach((b) => {
     b.onclick = async () => {
       const p = gst.payments.find((x) => x.id === b.dataset.paydel);
-      if (!p || !confirm("Delete this payment entry?")) return;
+      if (!p) return;
+      const ok = await ctx.confirm({
+        title: "Delete Payment Entry?",
+        message: `Remove ${fmtInr(p.amount || 0)} payment entry for ${p.partyName || "party"}?`,
+        detail: p.docId ? "The linked invoice's paid balance will be updated automatically." : "",
+        confirmLabel: "Delete Payment",
+        danger: true
+      });
+      if (!ok) return;
       await saveGstShard(ctx, GST_DOC_ID_PAYMENTS, "GST Payments", "PAY", { v: 1, payments: gst.payments.filter((x) => x.id !== p.id) });
       if (p.docId && p.direction === "RECEIPT_IN") {
         const doc = gst.documents.find((d) => d.id === p.docId);
@@ -868,7 +930,28 @@ function renderPaymentsTab(body, rootEl, ctx, gst) {
           await saveGstShard(ctx, shardDocIdForFy(fy), `GST Docs ${fy}`, "DOC", { v: 1, docs: nextDocs });
         }
       }
-      ctx.toast("Payment removed.", "ok");
+      if (ctx.toastUndo) {
+        ctx.toastUndo("Payment removed", async () => {
+          const cur = ctx.getGstState();
+          await saveGstShard(ctx, GST_DOC_ID_PAYMENTS, "GST Payments", "PAY", { v: 1, payments: [...cur.payments.filter((x) => x.id !== p.id), p] });
+          if (p.docId && p.direction === "RECEIPT_IN") {
+            const doc = cur.documents.find((d) => d.id === p.docId);
+            if (doc) {
+              const fy = doc.fyKey || financialYearKey(doc.issueDate);
+              const nextDocs = cur.documents.filter((d) => (d.fyKey || financialYearKey(d.issueDate)) === fy).map((d) => {
+                if (d.id !== doc.id) return d;
+                const upd = { ...d, paidAmount: round2((d.paidAmount || 0) + (p.amount || 0)), updatedAtMs: Date.now() };
+                return { ...upd, status: resolveDocStatus(upd) };
+              });
+              await saveGstShard(ctx, shardDocIdForFy(fy), `GST Docs ${fy}`, "DOC", { v: 1, docs: nextDocs });
+            }
+          }
+          ctx.toast("Payment restored", "ok");
+          renderGstBilling(rootEl, ctx);
+        });
+      } else {
+        ctx.toast("Payment removed.", "ok");
+      }
       renderGstBilling(rootEl, ctx);
     };
   });

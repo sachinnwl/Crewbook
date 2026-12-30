@@ -86,8 +86,11 @@ import com.example.ui.components.AnimatedCurrencyText
 import com.example.ui.components.CategoryIconTile
 import com.example.ui.components.CategoryTone
 import com.example.ui.components.CompactEmptyState
+import com.example.ui.components.FlagshipConfirmDialog
 import com.example.ui.components.ProgressRing
 import com.example.ui.components.PulsingStatusDot
+import com.example.ui.components.ShimmerListSkeleton
+import com.example.ui.components.rememberCrewBookHaptics
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.GstBillingViewModel
 import com.example.ui.viewmodel.GstKpiStats
@@ -107,6 +110,7 @@ fun GstBillingScreen(
     isBusy: Boolean
 ) {
     val context = LocalContext.current
+    val haptics = rememberCrewBookHaptics()
     val kpis = remember(snapshot) { viewModel.computeKpis(snapshot) }
     val activeFirm = remember(firms, snapshot.settings.defaultFirmId) {
         firms.firstOrNull { it.id == snapshot.settings.defaultFirmId } ?: firms.firstOrNull()
@@ -121,6 +125,9 @@ fun GstBillingScreen(
     var payingDoc by remember { mutableStateOf<GstDocument?>(null) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var deletingDoc by remember { mutableStateOf<GstDocument?>(null) }
+    var deletingParty by remember { mutableStateOf<GstParty?>(null) }
+    var deletingItem by remember { mutableStateOf<GstItem?>(null) }
+    var deletingPayment by remember { mutableStateOf<GstPayment?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -146,7 +153,10 @@ fun GstBillingScreen(
                     }
                     Tab(
                         selected = selectedTab == idx,
-                        onClick = { viewModel.selectTab(idx) },
+                        onClick = {
+                            haptics.tap()
+                            viewModel.selectTab(idx)
+                        },
                         modifier = Modifier.testTag("gst_tab_$idx"),
                         text = {
                             Text(
@@ -160,7 +170,14 @@ fun GstBillingScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            AnimatedContent(
+            if (!snapshot.isLoaded) {
+                ShimmerListSkeleton(
+                    count = 5,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(16.dp)
+                )
+            } else AnimatedContent(
                 targetState = selectedTab,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
                 modifier = Modifier.weight(1f),
@@ -216,7 +233,7 @@ fun GstBillingScreen(
                             editingParty = it
                             showPartyEditor = true
                         },
-                        onDeleteParty = { viewModel.deleteParty(it.id) },
+                        onDeleteParty = { deletingParty = it },
                         onShareStatementPdf = { p ->
                             viewModel.sharePartyStatementPdf(context, p, activeFirm?.companyName ?: "CrewBook")
                         },
@@ -234,7 +251,7 @@ fun GstBillingScreen(
                             editingItem = it
                             showItemEditor = true
                         },
-                        onDeleteItem = { viewModel.deleteItem(it.id) },
+                        onDeleteItem = { deletingItem = it },
                         onAdjustStock = { itemId, delta, moveType, note ->
                             viewModel.adjustStock(itemId, delta, moveType, note)
                         }
@@ -246,7 +263,7 @@ fun GstBillingScreen(
                             payingDoc = null
                             showPaymentDialog = true
                         },
-                        onDeletePayment = { viewModel.deletePayment(it) }
+                        onDeletePayment = { deletingPayment = it }
                     )
                     4 -> GstSummarySettingsTab(
                         snapshot = snapshot,
@@ -265,6 +282,7 @@ fun GstBillingScreen(
         if (selectedTab in 0..3) {
             FloatingActionButton(
                 onClick = {
+                    haptics.tap()
                     when (selectedTab) {
                         0 -> {
                             editingDoc = GstDocument(
@@ -353,24 +371,60 @@ fun GstBillingScreen(
     }
 
     deletingDoc?.let { target ->
-        AlertDialog(
-            onDismissRequest = { deletingDoc = null },
-            title = { Text("Delete ${target.docType.shortLabel}?") },
-            text = {
-                Text("Remove ${target.docNumber.ifBlank { "this draft" }}? Any stock deducted from Goods line items will be automatically restored.")
+        FlagshipConfirmDialog(
+            title = "Delete ${target.docType.shortLabel}?",
+            message = "Remove ${target.docNumber.ifBlank { "this draft" }} from your GST register.",
+            detail = "Any stock deducted from Goods lines will be restored automatically. You can undo right after.",
+            confirmLabel = "Delete",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteDocument(target, firms.firstOrNull { it.id == target.firmId } ?: activeFirm)
+                deletingDoc = null
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.deleteDocument(target)
-                        deletingDoc = null
-                    },
-                    modifier = Modifier.testTag("gst_confirm_delete_doc")
-                ) { Text("Delete") }
+            onDismiss = { deletingDoc = null }
+        )
+    }
+
+    deletingParty?.let { party ->
+        FlagshipConfirmDialog(
+            title = "Remove ${party.name}?",
+            message = "Past invoices keep their saved snapshot name, while this party leaves your directory.",
+            confirmLabel = "Remove",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteParty(party.id)
+                deletingParty = null
             },
-            dismissButton = {
-                TextButton(onClick = { deletingDoc = null }) { Text("Cancel") }
-            }
+            onDismiss = { deletingParty = null }
+        )
+    }
+
+    deletingItem?.let { item ->
+        FlagshipConfirmDialog(
+            title = "Delete ${item.name}?",
+            message = "Removes this item from your catalog and stops low-stock alerts for it.",
+            confirmLabel = "Delete",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deleteItem(item.id)
+                deletingItem = null
+            },
+            onDismiss = { deletingItem = null }
+        )
+    }
+
+    deletingPayment?.let { payment ->
+        FlagshipConfirmDialog(
+            title = "Remove Payment Entry?",
+            message = "Delete ${PayrollFormatters.formatInr(payment.amount)} payment for ${payment.partyName}?",
+            detail = if (payment.docId.isNotBlank()) "Linked invoice paid balance will be updated automatically." else null,
+            confirmLabel = "Remove",
+            isDanger = true,
+            onConfirm = {
+                viewModel.deletePayment(payment)
+                deletingPayment = null
+            },
+            onDismiss = { deletingPayment = null }
         )
     }
 }

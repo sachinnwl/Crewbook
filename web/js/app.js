@@ -25,6 +25,10 @@ import {
 import { renderAllInOneImporter } from "./importer.js";
 import { parseGstSnapshotFromProfileDocs, computeGstKpis } from "./gst-engine.js";
 import { renderGstBilling } from "./modules-gst.js";
+import {
+  showConfirmDialog, showPromptDialog, showToast,
+  isDialogOpen, closeTopDialog, renderErrorCard, installGlobalErrorBoundary
+} from "./ui-primitives.js";
 
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
 let gstStateCache = { settings: { defaultFirmId: "utility", byFirm: {}, updatedAtMs: 0 }, parties: [], items: [], documents: [], payments: [], stockMovements: [], maxShardBytes: 0, totalCloudBytes: 0 };
@@ -36,6 +40,11 @@ let site = ALL_SITES;
 let month = currentMonthKey();
 let syncStatus = "connecting";
 let loadedCols = new Set();
+let isBrowserOnline = typeof navigator !== "undefined" ? navigator.onLine !== false : true;
+let pendingWritesCount = 0;
+let lastWriteError = "";
+let recoveredBannerTimer = null;
+let showRecoveredBanner = false;
 let theme = localStorage.getItem("crewbook_theme") || "system";
 
 const applyTheme = (mode) => {
@@ -289,16 +298,63 @@ const syncText = () => {
   return `Connecting… (${loadedCols.size}/${COLLECTIONS.length})`;
 };
 
+const updateSyncStatusBar = () => {
+  const bar = document.querySelector("#sync-status-bar");
+  const textEl = document.querySelector("#sync-status-bar-text");
+  const retryBtn = document.querySelector("#sync-status-retry");
+  if (!bar || !textEl) return;
+
+  if (!isBrowserOnline) {
+    bar.className = "sync-status-bar";
+    textEl.textContent = "Offline — changes are cached locally and will sync automatically.";
+    retryBtn?.classList.add("hidden");
+  } else if (lastWriteError || syncStatus === "error") {
+    bar.className = "sync-status-bar error";
+    textEl.textContent = lastWriteError || "Sync error — check network or permissions and retry.";
+    retryBtn?.classList.remove("hidden");
+  } else if (pendingWritesCount > 0) {
+    bar.className = "sync-status-bar syncing";
+    textEl.textContent = `Syncing ${pendingWritesCount} pending change${pendingWritesCount === 1 ? "" : "s"}…`;
+    retryBtn?.classList.add("hidden");
+  } else if (showRecoveredBanner) {
+    bar.className = "sync-status-bar online";
+    textEl.textContent = "Back online — all changes synced live.";
+    retryBtn?.classList.add("hidden");
+  } else {
+    bar.className = "sync-status-bar hidden";
+    retryBtn?.classList.add("hidden");
+  }
+};
+
+const trackWrite = async (fn) => {
+  pendingWritesCount++;
+  lastWriteError = "";
+  updateSyncStatusBar();
+  try {
+    const res = await fn();
+    return res;
+  } catch (err) {
+    lastWriteError = String(err?.message || "A change could not sync right now.");
+    throw err;
+  } finally {
+    pendingWritesCount = Math.max(0, pendingWritesCount - 1);
+    updateSyncStatusBar();
+  }
+};
+
 const updateSyncPill = () => {
   const el = document.querySelector("#sync-indicator");
   if (el) {
-    el.className = `sync-pill ${syncStatus === "online" ? "online" : syncStatus === "error" ? "error" : ""}`;
-    el.querySelector("span:last-child").textContent = syncStatus === "online" ? "Synced live" : syncStatus === "error" ? "Sync error" : `Syncing ${loadedCols.size}/${COLLECTIONS.length}`;
+    el.className = `sync-pill ${!isBrowserOnline ? "error" : syncStatus === "online" ? "online" : syncStatus === "error" ? "error" : ""}`;
+    el.querySelector("span:last-child").textContent = !isBrowserOnline ? "Offline (cached)" : syncStatus === "online" ? "Synced live" : syncStatus === "error" ? "Sync error" : `Syncing ${loadedCols.size}/${COLLECTIONS.length}`;
   }
   const gp = document.querySelector("#btn-global-status");
   const gt = document.querySelector("#global-status-text");
   if (gp && gt) {
-    if (syncStatus === "error") {
+    if (!isBrowserOnline) {
+      gp.className = "global-status-pill warn";
+      gt.textContent = "Offline";
+    } else if (syncStatus === "error") {
       gp.className = "global-status-pill crit";
       gt.textContent = "Sync error";
     } else if (syncStatus !== "online") {
@@ -319,17 +375,10 @@ const updateSyncPill = () => {
       }
     }
   }
+  updateSyncStatusBar();
 };
 
-const toast = (msg, kind = "") => {
-  const root = document.querySelector("#toast-root");
-  if (!root) return;
-  const div = document.createElement("div");
-  div.className = `toast ${kind}`;
-  div.textContent = msg;
-  root.appendChild(div);
-  setTimeout(() => div.remove(), 3400);
-};
+const toast = (msg, kind = "", opts = {}) => showToast(msg, kind, opts);
 
 let modalDownOnBackdrop = false;
 const closeModal = () => {
@@ -358,7 +407,14 @@ const openModal = (html) => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
+  if (isDialogOpen()) {
+    e.preventDefault();
+    closeTopDialog(false);
+    return;
+  }
   if (document.querySelector("#ocr-overlay")) return;
+  const qj = document.querySelector("#quick-jump-root");
+  if (qj && !qj.classList.contains("hidden")) return;
   const root = document.querySelector("#modal-root");
   if (root && !root.classList.contains("hidden")) {
     e.preventDefault();
@@ -458,7 +514,7 @@ const normalizePayloadFirm = (col, data) => {
   return out;
 };
 
-const saveDoc = async (col, id, data) => {
+const saveDoc = (col, id, data) => trackWrite(async () => {
   if (!user) throw new Error("Not signed in");
   const normalized = normalizePayloadFirm(col, data);
   const targetId = col === "profile" && !isInternalProfileDocId(id)
@@ -525,8 +581,8 @@ const saveDoc = async (col, id, data) => {
   }
   const isExisting = state[col].some((d) => d.id === targetId);
   return upsertDoc(user.uid, col, targetId, normalized, isExisting);
-};
-const deleteDoc = async (col, id) => {
+});
+const deleteDoc = (col, id) => trackWrite(async () => {
   if (!user) throw new Error("Not signed in");
   if (col === "skill_levels") {
     let nativeErr = null;
@@ -544,8 +600,8 @@ const deleteDoc = async (col, id) => {
     return;
   }
   return removeDoc(user.uid, col, id);
-};
-const batchSave = async (col, items) => {
+});
+const batchSave = (col, items) => trackWrite(async () => {
   if (!user) throw new Error("Not signed in");
   if (col === "skill_levels") {
     const map = new Map(skillRegistryCache.skills.map((s) => [s.id, s]));
@@ -588,7 +644,7 @@ const batchSave = async (col, items) => {
     return;
   }
   return batchUpsertDocs(user.uid, col, normalized, existingSet);
-};
+});
 
 // One-time-per-session automatic migration to merge legacy firm IDs & remove duplicate docs
 let migrationRan = false;
@@ -775,10 +831,13 @@ const ctx = {
   openInstallBookmark: () => openInstallBookmarkModal(),
   openModal,
   closeModal,
+  confirm: showConfirmDialog,
+  prompt: showPromptDialog,
   openAffectedWorkers,
   openHrLetterFlow: (emp, type = "OFFER", opts = {}) => openHrLetterFlow(ctx, emp, type, opts),
   openEmployeeModalWithPrefill: (prefill) => openEmployeeModal(ctx, null, prefill),
   toast,
+  toastUndo: (msg, onUndo, opts = {}) => showToast(msg, opts.kind || "ok", { actionLabel: "Undo", onAction: onUndo, durationMs: opts.durationMs || 6000 }),
   copyText: async (text, okMsg = "Copied!") => {
     const ok = await copyText(text);
     toast(ok ? okMsg : "Could not copy automatically", ok ? "ok" : "err");
@@ -1009,7 +1068,15 @@ function renderRoute() {
   document.querySelector("#page-title").textContent = meta.title;
   const content = document.querySelector("#page-content");
   content.classList.remove("view-enter");
-  meta.render(content);
+  try {
+    meta.render(content);
+  } catch (err) {
+    console.error(`Render error on route "${route}":`, err);
+    renderErrorCard(content, `Could not load ${meta.title}`, err, {
+      onRetry: () => renderRoute(),
+      onHome: () => navigate("home")
+    });
+  }
   updateSyncPill();
   void content.offsetWidth;
   content.classList.add("view-enter");
@@ -1031,7 +1098,7 @@ collapseBtn?.addEventListener("click", () => {
   setSidebarCollapsed(!sidebarEl.classList.contains("collapsed"));
 });
 
-// Quick Jump Command Palette (Ctrl+K / Cmd+K)
+// Quick Jump Command Palette (Ctrl+K / Cmd+K) — Actions, Modules, Workers, Sites & GST
 const qjRoot = document.querySelector("#quick-jump-root");
 const qjInput = document.querySelector("#qj-input");
 const qjList = document.querySelector("#qj-list");
@@ -1041,30 +1108,86 @@ let qjActiveIdx = 0;
 const renderQuickJumpList = (query = "") => {
   if (!qjList) return;
   const q = String(query || "").trim().toLowerCase();
+
+  const quickActions = [
+    { kind: "action", id: "new_worker", icon: "crew", tone: "tone-indigo", title: "Add New Worker", sub: "Open onboarding form immediately", badge: "Action" },
+    { kind: "action", id: "new_gst_doc", icon: "gst_billing", tone: "tone-amber", title: "New GST Invoice / Quotation", sub: "Jump to GST Billing & Inventory", badge: "Action" },
+    { kind: "action", id: "run_actual", icon: "sheets_actual", tone: "tone-emerald", title: "Run Actual Salary Sheet", sub: "Open monthly direct payout sheet", badge: "Action" },
+    { kind: "action", id: "record_adv", icon: "advances", tone: "tone-sky", title: "Record Advance / Payout", sub: "Jump to Advances & Bulk Payout", badge: "Action" },
+    { kind: "action", id: "clean_sites", icon: "site_command", tone: "tone-emerald", title: "Clean Site Typos & Verify Firms", sub: "Audit and normalize all site names", badge: "Tool" }
+  ].filter((a) => !q || `${a.title} ${a.sub}`.toLowerCase().includes(q));
+
   const routeHits = Object.entries(ROUTE_META)
     .filter(([id, meta]) => !q || meta.title.toLowerCase().includes(q) || id.toLowerCase().includes(q))
-    .slice(0, q ? 12 : 10)
-    .map(([id, meta]) => ({ kind: "route", id, title: meta.title, sub: `#${id}` }));
+    .slice(0, q ? 10 : 8)
+    .map(([id, meta]) => ({ kind: "route", id, title: meta.title, sub: `#${id}`, badge: "Open" }));
 
-  const workerHits = (state.employees || [])
-    .filter((e) => {
-      if (!q) return false;
-      const hay = `${e.fullName || ""} ${e.empCode || ""} ${e.siteLocation || ""} ${e.mobile || ""} ${e.designation || ""}`.toLowerCase();
-      return hay.includes(q);
-    })
-    .slice(0, 10)
-    .map((e) => ({
-      kind: "worker",
-      id: e.id,
-      title: e.fullName || "Worker",
-      sub: [e.empCode, e.siteLocation, e.designation].filter(Boolean).join(" • ")
-    }));
+  const workerHits = q
+    ? (state.employees || [])
+      .filter((e) => `${e.fullName || ""} ${e.empCode || ""} ${e.siteLocation || ""} ${e.mobile || ""} ${e.designation || ""}`.toLowerCase().includes(q))
+      .slice(0, 8)
+      .map((e) => ({
+        kind: "worker", id: e.id, title: e.fullName || "Worker",
+        sub: [e.empCode, e.siteLocation, e.designation].filter(Boolean).join(" • ") || "Profile",
+        badge: "Worker"
+      }))
+    : [];
 
-  qjItems = [...routeHits, ...workerHits];
+  const siteHits = q
+    ? allSitesList(state, getFirms())
+      .filter((s) => s.toLowerCase().includes(q))
+      .slice(0, 6)
+      .map((s) => ({ kind: "site", id: s, title: s, sub: "Filter workspace & open Site Command", badge: "Site" }))
+    : [];
+
+  const gstDocHits = q
+    ? (gstStateCache.documents || [])
+      .filter((d) => `${d.docNumber || ""} ${d.partyName || ""} ${d.docType || ""}`.toLowerCase().includes(q))
+      .slice(0, 6)
+      .map((d) => ({
+        kind: "gst_route", id: d.id, title: d.docNumber || d.docType || "GST Document",
+        sub: `${d.partyName || "Party"} • ${formatInr(d.grandTotal || 0)}`,
+        badge: d.docType || "GST"
+      }))
+    : [];
+
+  const gstPartyHits = q
+    ? (gstStateCache.parties || [])
+      .filter((p) => `${p.name || ""} ${p.gstin || ""} ${p.phone || ""}`.toLowerCase().includes(q))
+      .slice(0, 5)
+      .map((p) => ({
+        kind: "gst_route", id: p.id, title: p.name || "Party",
+        sub: [p.type, p.gstin || p.phone].filter(Boolean).join(" • "),
+        badge: "Party"
+      }))
+    : [];
+
+  const gstItemHits = q
+    ? (gstStateCache.items || [])
+      .filter((it) => `${it.name || ""} ${it.hsnSac || ""} ${it.sku || ""}`.toLowerCase().includes(q))
+      .slice(0, 5)
+      .map((it) => ({
+        kind: "gst_route", id: it.id, title: it.name || "Item",
+        sub: [it.hsnSac ? `HSN ${it.hsnSac}` : "", formatInr(it.salePrice || 0)].filter(Boolean).join(" • "),
+        badge: "Item"
+      }))
+    : [];
+
+  const groups = [
+    { label: "Quick Actions", items: quickActions, pillCls: "ok", tone: "tone-emerald", icon: "home" },
+    { label: "Modules", items: routeHits, pillCls: "", tone: null, icon: null },
+    { label: "Crew Directory", items: workerHits, pillCls: "ok", tone: "tone-indigo", icon: "crew" },
+    { label: "Sites", items: siteHits, pillCls: "", tone: "tone-sky", icon: "site_command" },
+    { label: "GST Invoices & Documents", items: gstDocHits, pillCls: "warn", tone: "tone-amber", icon: "gst_billing" },
+    { label: "GST Parties", items: gstPartyHits, pillCls: "", tone: "tone-amber", icon: "crew" },
+    { label: "GST Items & Stock", items: gstItemHits, pillCls: "", tone: "tone-amber", icon: "skills" }
+  ].filter((g) => g.items.length > 0);
+
+  qjItems = groups.flatMap((g) => g.items);
   qjActiveIdx = 0;
 
   if (!qjItems.length) {
-    qjList.innerHTML = `<div class="small muted" style="padding:18px;text-align:center">No matching modules or workers for "${esc(query)}"</div>`;
+    qjList.innerHTML = `<div class="small muted" style="padding:20px;text-align:center">No matching actions, modules, workers, sites, or GST records for "${esc(query)}"</div>`;
     return;
   }
 
@@ -1077,31 +1200,24 @@ const renderQuickJumpList = (query = "") => {
     return "tone-emerald";
   };
 
+  let cursor = 0;
   let html = "";
-  if (routeHits.length) {
-    html += `<div class="qj-group">Modules</div>`;
-    html += routeHits.map((it, i) => `
-      <button type="button" class="qj-item ${i === qjActiveIdx ? "active" : ""}" data-qj-idx="${i}">
-        <span class="row" style="gap:10px;min-width:0;flex-wrap:nowrap">
-          <span class="ico-tile sm ${qjTone(it.id)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS[it.id] || NAV_ICONS.home}</svg></span>
-          <span style="min-width:0"><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub mono">${esc(it.sub)}</div></span>
-        </span>
-        <span class="pill">Open</span>
-      </button>
-    `).join("");
-  }
-  if (workerHits.length) {
-    const offset = routeHits.length;
-    html += `<div class="qj-group">Crew Directory</div>`;
-    html += workerHits.map((it, i) => `
-      <button type="button" class="qj-item ${offset + i === qjActiveIdx ? "active" : ""}" data-qj-idx="${offset + i}">
-        <span class="row" style="gap:10px;min-width:0;flex-wrap:nowrap">
-          <span class="ico-tile sm tone-indigo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NAV_ICONS.crew}</svg></span>
-          <span style="min-width:0"><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub">${esc(it.sub || "Profile")}</div></span>
-        </span>
-        <span class="pill ok">Worker</span>
-      </button>
-    `).join("");
+  for (const g of groups) {
+    html += `<div class="qj-group">${esc(g.label)}</div>`;
+    for (const it of g.items) {
+      const idx = cursor++;
+      const toneCls = it.tone || g.tone || qjTone(it.id);
+      const ico = NAV_ICONS[it.icon || g.icon || it.id] || NAV_ICONS.home;
+      html += `
+        <button type="button" class="qj-item ${idx === qjActiveIdx ? "active" : ""}" data-qj-idx="${idx}">
+          <span class="row" style="gap:10px;min-width:0;flex-wrap:nowrap">
+            <span class="ico-tile sm ${toneCls}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ico}</svg></span>
+            <span style="min-width:0"><div class="qj-item-title">${esc(it.title)}</div><div class="qj-item-sub">${esc(it.sub || "")}</div></span>
+          </span>
+          <span class="pill ${g.pillCls}">${esc(it.badge || "Open")}</span>
+        </button>
+      `;
+    }
   }
   qjList.innerHTML = html;
   qjList.querySelectorAll("[data-qj-idx]").forEach((btn) => {
@@ -1121,6 +1237,18 @@ const executeQuickJump = (idx) => {
   closeQuickJump();
   if (item.kind === "route") navigate(item.id);
   else if (item.kind === "worker") openEmployeeDetail(ctx, item.id);
+  else if (item.kind === "site") {
+    site = item.id;
+    populateTopbar();
+    navigate("site_command");
+  } else if (item.kind === "gst_route") navigate("gst_billing");
+  else if (item.kind === "action") {
+    if (item.id === "new_worker") openEmployeeModal(ctx, null, {});
+    else if (item.id === "new_gst_doc") navigate("gst_billing");
+    else if (item.id === "run_actual") navigate("sheets_actual");
+    else if (item.id === "record_adv") navigate("advances");
+    else if (item.id === "clean_sites") cleanSiteTyposAndVerifyFirms(true);
+  }
 };
 
 const openQuickJump = () => {
@@ -1153,11 +1281,49 @@ qjInput?.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
+    if (isDialogOpen()) return;
     if (qjRoot && !qjRoot.classList.contains("hidden")) closeQuickJump();
     else openQuickJump();
-  } else if (e.key === "Escape" && qjRoot && !qjRoot.classList.contains("hidden")) {
+  } else if (e.key === "Escape" && qjRoot && !qjRoot.classList.contains("hidden") && !isDialogOpen()) {
     e.preventDefault();
     closeQuickJump();
+  }
+});
+
+// Live Browser Online/Offline Events + Global Error Guard
+window.addEventListener("online", () => {
+  isBrowserOnline = true;
+  lastWriteError = "";
+  showRecoveredBanner = true;
+  if (recoveredBannerTimer) clearTimeout(recoveredBannerTimer);
+  recoveredBannerTimer = setTimeout(() => {
+    showRecoveredBanner = false;
+    updateSyncStatusBar();
+  }, 2600);
+  updateSyncPill();
+});
+window.addEventListener("offline", () => {
+  isBrowserOnline = false;
+  showRecoveredBanner = false;
+  if (recoveredBannerTimer) clearTimeout(recoveredBannerTimer);
+  updateSyncPill();
+});
+document.querySelector("#sync-status-retry")?.addEventListener("click", () => {
+  lastWriteError = "";
+  if (syncStatus === "error" && user) {
+    stopDataSync();
+    startDataSync();
+  } else {
+    updateSyncPill();
+    renderRoute();
+  }
+});
+installGlobalErrorBoundary({
+  onError: (err) => {
+    const msg = String(err?.message || "Unexpected error");
+    if (!msg.toLowerCase().includes("firebase")) {
+      showToast(`Recovered from issue: ${msg.slice(0, 90)}`, "err");
+    }
   }
 });
 

@@ -32,6 +32,7 @@ import java.util.UUID
 sealed interface GstBillingEvent {
     data class ShowMessage(val text: String) : GstBillingEvent
     data class ShowError(val text: String) : GstBillingEvent
+    data class ShowUndo(val text: String, val onUndo: () -> Unit) : GstBillingEvent
     data class ShareFile(val file: File, val mimeType: String, val title: String) : GstBillingEvent
     data class ShareText(val text: String, val title: String) : GstBillingEvent
 }
@@ -122,8 +123,25 @@ class GstBillingViewModel(
         onSaved()
     }
 
-    fun deleteParty(partyId: String) = runOp("Party removed.") {
-        repo.deleteParty(userId, partyId).getOrThrow()
+    fun deleteParty(partyId: String) {
+        val snap = snapshot.value.parties.firstOrNull { it.id == partyId }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.deleteParty(userId, partyId).getOrThrow()
+                if (snap != null) {
+                    _events.tryEmit(GstBillingEvent.ShowUndo("Removed ${snap.name}") {
+                        runOp("Restored ${snap.name}.") { repo.saveParty(userId, snap).getOrThrow() }
+                    })
+                } else {
+                    _events.tryEmit(GstBillingEvent.ShowMessage("Party removed."))
+                }
+            } catch (err: Throwable) {
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Operation failed."))
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun saveItem(item: GstItem, onSaved: () -> Unit = {}) = runOp("Item saved.") {
@@ -131,8 +149,25 @@ class GstBillingViewModel(
         onSaved()
     }
 
-    fun deleteItem(itemId: String) = runOp("Item removed.") {
-        repo.deleteItem(userId, itemId).getOrThrow()
+    fun deleteItem(itemId: String) {
+        val snap = snapshot.value.items.firstOrNull { it.id == itemId }
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.deleteItem(userId, itemId).getOrThrow()
+                if (snap != null) {
+                    _events.tryEmit(GstBillingEvent.ShowUndo("Deleted ${snap.name}") {
+                        runOp("Restored ${snap.name}.") { repo.saveItem(userId, snap).getOrThrow() }
+                    })
+                } else {
+                    _events.tryEmit(GstBillingEvent.ShowMessage("Item removed."))
+                }
+            } catch (err: Throwable) {
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Operation failed."))
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun adjustStock(itemId: String, qtyDelta: Double, moveType: GstStockMoveType, note: String, onDone: () -> Unit = {}) =
@@ -151,8 +186,23 @@ class GstBillingViewModel(
         onSaved(saved)
     }
 
-    fun deleteDocument(doc: GstDocument) = runOp("Document deleted.") {
-        repo.deleteDocument(userId, doc).getOrThrow()
+    fun deleteDocument(doc: GstDocument, firm: BusinessProfile? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.deleteDocument(userId, doc).getOrThrow()
+                val label = doc.docNumber.ifBlank { doc.docType.shortLabel }
+                _events.tryEmit(GstBillingEvent.ShowUndo("Deleted $label") {
+                    runOp("Restored $label.") {
+                        repo.saveDocument(userId, doc, firm, markLinkedQuoteConverted = false).getOrThrow()
+                    }
+                })
+            } catch (err: Throwable) {
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Operation failed."))
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun convertQuoteToInvoice(quote: GstDocument, firm: BusinessProfile?) = runOp("Converted to Tax Invoice.") {
@@ -183,8 +233,20 @@ class GstBillingViewModel(
         onSaved()
     }
 
-    fun deletePayment(payment: GstPayment) = runOp("Payment removed.") {
-        repo.deletePayment(userId, payment).getOrThrow()
+    fun deletePayment(payment: GstPayment) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                repo.deletePayment(userId, payment).getOrThrow()
+                _events.tryEmit(GstBillingEvent.ShowUndo("Payment removed") {
+                    runOp("Payment restored.") { repo.recordPayment(userId, payment).getOrThrow() }
+                })
+            } catch (err: Throwable) {
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Operation failed."))
+            } finally {
+                _isBusy.value = false
+            }
+        }
     }
 
     fun saveFirmSettings(firmId: String, settings: GstFirmSettings) = runOp("GST settings saved.") {

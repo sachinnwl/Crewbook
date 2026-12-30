@@ -219,6 +219,16 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.3", versionCode: 29, date: "29 Dec 2026",
+    changes: [
+      "Zero Raw Popups & Stacked In-App Modals: Replaced all 19 native browser confirm/prompt popups across Operations, Payroll, GST Billing, and Admin with styled, accessible in-app dialogs that stack cleanly above open editors.",
+      "In-App Confirmations + Timed Undo: Destructive deletes now show impact-aware confirmations and a 6-second hover-pausable Undo toast with automatic GST stock re-deduction and linked payment balance restore.",
+      "Live Global Offline & Sync Status Bar: Shows offline caching, live pending write sync count, brief Back Online confirmation, and 1-tap Retry across every screen.",
+      "Expanded Cmd/Ctrl+K Quick Jump Palette: Search Quick Actions, Modules, Workers, Sites, GST Invoices, Parties, and Items from anywhere with full keyboard navigation.",
+      "Crash-Proof Error Boundary & Reduced Motion: Global error/promise guard and inline view recovery card prevent blank screens, plus respects system reduced-motion preferences."
+    ]
+  },
+  {
     versionName: "4.2", versionCode: 28, date: "29 Dec 2026",
     changes: [
       "Native GST Billing & Inventory Module (Android & Desktop): Create Tax Invoices (HSN/SAC + auto intra-state CGST/SGST vs inter-state IGST), Quotations, Bills of Supply, Credit Notes, and Delivery Challans with live cloud sync.",

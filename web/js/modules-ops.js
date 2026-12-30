@@ -19,7 +19,13 @@ function wireSiteAddSelect(selectEl, ctx, firmIdGetter) {
   if (!selectEl) return;
   selectEl.addEventListener("change", async () => {
     if (selectEl.value !== "__ADD_NEW__") return;
-    const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+    const raw = await ctx.prompt({
+      title: "Add New Site",
+      label: "Site name",
+      placeholder: "e.g. Everest Tower",
+      helper: "Auto-formatted to clean Title Case across CrewBook.",
+      confirmLabel: "Add Site"
+    });
     const canon = canonicalSiteName(raw || "");
     if (!canon) { selectEl.selectedIndex = 0; return; }
     let opt = [...selectEl.options].find((o) => o.value.toLowerCase() === canon.toLowerCase());
@@ -93,10 +99,26 @@ export function renderAdvances(el, ctx) {
       if (s) { s.focus(); s.setSelectionRange(pos, pos); }
     };
     el.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
-      if (!confirm("Delete this entry?")) return;
+      const targetId = b.dataset.del;
+      const snap = (ctx.state.advances || []).find((a) => a.id === targetId);
+      const ok = await ctx.confirm({
+        title: "Delete Advance Entry?",
+        message: "This removes the advance/deduction entry from the ledger.",
+        confirmLabel: "Delete",
+        danger: true
+      });
+      if (!ok) return;
       try {
-        await ctx.deleteDoc("advances", b.dataset.del);
-        ctx.toast("Advance entry removed", "ok");
+        await ctx.deleteDoc("advances", targetId);
+        if (snap && ctx.toastUndo) {
+          const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = snap;
+          ctx.toastUndo("Advance entry removed", async () => {
+            await ctx.saveDoc("advances", targetId, rest);
+            ctx.toast("Advance entry restored", "ok");
+          });
+        } else {
+          ctx.toast("Advance entry removed", "ok");
+        }
       } catch (err) { ctx.toast(`Delete failed: ${err.message}`, "err"); }
     });
     el.querySelector("#adv-add").onclick = () => {
@@ -341,7 +363,13 @@ export function renderSkillLevels(el, ctx) {
           lastSite = siteSel.value;
           return;
         }
-        const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+        const raw = await ctx.prompt({
+          title: "Add New Site",
+          label: "Site name",
+          placeholder: "e.g. Everest Tower",
+          helper: "Auto-formatted to clean Title Case and added to this firm.",
+          confirmLabel: "Add Site"
+        });
         const clean = canonicalSiteName(raw || "");
         if (!clean) { siteSel.value = lastSite; return; }
         const fObj = firms.find((f) => f.id === firmSel.value);
@@ -401,13 +429,12 @@ export function renderSkillLevels(el, ctx) {
       const bkSum = breakupTotal(bk);
       if (bkSum > 0 && prevCompDaily > 0 && Math.abs(bkSum - prevCompDaily) > 0.01) {
         const diff = bkSum - prevCompDaily;
-        const ok = confirm(
-          `Compliance rate mismatch detected!\n\n` +
-          `Previously assigned Compliance Rate: ₹${fmtNum(prevCompDaily)}/d\n` +
-          `New Breakup TOTAL: ₹${fmtNum(bkSum)}/d\n` +
-          `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d\n\n` +
-          `Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`
-        );
+        const ok = await ctx.confirm({
+          title: "Compliance Rate Mismatch",
+          message: `Previously assigned rate: ₹${fmtNum(prevCompDaily)}/d vs new breakup total: ₹${fmtNum(bkSum)}/d.`,
+          detail: `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d. Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`,
+          confirmLabel: "Overwrite & Save"
+        });
         if (!ok) return;
       }
       const btn = form.querySelector('button[type="submit"]');
@@ -711,7 +738,12 @@ export function renderSkillLevels(el, ctx) {
         (!isSkillSiteSpecific(sk) || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(sk.siteLocation).toLowerCase())
       );
       if (!targets.length) return;
-      if (!confirm(`Push "${sk.name}" Actual & Compliance rates to ${targets.length} assigned worker(s)?`)) return;
+      const ok = await ctx.confirm({
+        title: "Sync Skill Rates to Workers?",
+        message: `Push "${sk.name}" Actual & Compliance rates to ${targets.length} assigned worker(s)?`,
+        confirmLabel: `Push to ${targets.length}`
+      });
+      if (!ok) return;
       b.disabled = true;
       try {
         await ctx.batchSave("employees", targets.map((e) => {
@@ -736,11 +768,27 @@ export function renderSkillLevels(el, ctx) {
     });
     el.querySelectorAll("[data-sk-del]").forEach((b) => b.onclick = async () => {
       const sk = getAllSkills().find((s) => s.id === b.dataset.skDel);
-      if (!sk || !confirm(`Delete skill level "${sk.name}"? Assigned workers keep their current rates.`)) return;
+      if (!sk) return;
+      const ok = await ctx.confirm({
+        title: `Delete "${sk.name}"?`,
+        message: "Assigned workers will keep their current wage rates.",
+        confirmLabel: "Delete Skill",
+        danger: true
+      });
+      if (!ok) return;
       b.disabled = true;
       try {
         await ctx.deleteDoc("skill_levels", sk.id);
-        ctx.toast(`Deleted "${sk.name}"`, "ok");
+        if (ctx.toastUndo) {
+          const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = sk;
+          ctx.toastUndo(`Deleted "${sk.name}"`, async () => {
+            await ctx.saveDoc("skill_levels", sk.id, rest);
+            ctx.toast(`Restored "${sk.name}"`, "ok");
+            draw();
+          });
+        } else {
+          ctx.toast(`Deleted "${sk.name}"`, "ok");
+        }
         draw();
       } catch (err) {
         ctx.toast(`Delete failed: ${err.message}`, "err");

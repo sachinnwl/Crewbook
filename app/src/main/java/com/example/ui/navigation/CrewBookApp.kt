@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.foundation.layout.Column
@@ -45,8 +46,10 @@ import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -93,11 +96,15 @@ import com.example.data.model.PpeStatus
 import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
+import com.example.ui.components.GlobalSyncStatusBanner
+import com.example.ui.components.QuickJumpPaletteDialog
+import com.example.ui.components.rememberCrewBookHaptics
 import com.example.ui.screens.AdvancesScreen
 import com.example.ui.screens.AttendanceUploadScreen
 import com.example.ui.screens.BankPayoutScreen
 import com.example.ui.screens.ChallanSummaryScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.util.rememberIsOnline
 import com.example.ui.screens.DeductionConfigScreen
 import com.example.ui.screens.EcrImportScreen
 import com.example.ui.screens.EmployeeDetailScreen
@@ -163,7 +170,7 @@ import com.example.util.XlsxEngine
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
-private object Routes {
+internal object Routes {
     const val DASHBOARD = "dashboard"
     const val EMPLOYEES = "employees"
     const val SHEETS = "sheets"
@@ -307,6 +314,9 @@ fun CrewBookApp(
     val currentTab = TopTab.entries.firstOrNull { it.route == currentRoute }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val haptics = rememberCrewBookHaptics()
+    val isOnline = rememberIsOnline()
+    var showQuickJump by remember { mutableStateOf(false) }
 
     val firms by viewModel.firmsState.collectAsStateWithLifecycle()
     val skillLevels by viewModel.skillLevelsState.collectAsStateWithLifecycle()
@@ -341,6 +351,17 @@ fun CrewBookApp(
             when (ev) {
                 is GstBillingEvent.ShowMessage -> snackbarHostState.showSnackbar(ev.text)
                 is GstBillingEvent.ShowError -> snackbarHostState.showSnackbar(ev.text)
+                is GstBillingEvent.ShowUndo -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = ev.text,
+                        actionLabel = "UNDO",
+                        duration = SnackbarDuration.Long
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        haptics.confirm()
+                        ev.onUndo()
+                    }
+                }
                 is GstBillingEvent.ShareText -> {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -607,12 +628,27 @@ fun CrewBookApp(
                                 )
                             },
                             actions = {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        showQuickJump = true
+                                    },
+                                    modifier = Modifier.testTag("topbar_quick_jump_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Search,
+                                        contentDescription = "Quick jump search"
+                                    )
+                                }
                                 val hasUpdate = updateState is com.example.util.UpdateState.UpdateAvailable ||
                                     updateState is com.example.util.UpdateState.ReadyToInstall ||
                                     updateState is com.example.util.UpdateState.Downloading
                                 AppVersionBadgeButton(
                                     hasUpdate = hasUpdate,
-                                    onClick = { showChangelogDialog = true }
+                                    onClick = {
+                                        haptics.tap()
+                                        showChangelogDialog = true
+                                    }
                                 )
                             },
                             colors = TopAppBarDefaults.topAppBarColors(
@@ -637,6 +673,7 @@ fun CrewBookApp(
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = {
+                                        haptics.tap()
                                         navController.navigate(tab.route) {
                                             popUpTo(Routes.DASHBOARD) { saveState = true }
                                             launchSingleTop = true
@@ -669,6 +706,7 @@ fun CrewBookApp(
                     TopTab.CREW -> {
                         ExtendedFloatingActionButton(
                             onClick = {
+                                haptics.tap()
                                 pendingHireCandidate = null
                                 navController.navigate(Routes.EMPLOYEE_ADD)
                             },
@@ -681,7 +719,10 @@ fun CrewBookApp(
                     }
                     TopTab.SLIPS -> {
                         ExtendedFloatingActionButton(
-                            onClick = { navController.navigate(Routes.slipGenerator()) },
+                            onClick = {
+                                haptics.tap()
+                                navController.navigate(Routes.slipGenerator())
+                            },
                             icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                             text = { Text("New Slip") },
                             containerColor = MaterialTheme.colorScheme.secondary,
@@ -736,10 +777,12 @@ fun CrewBookApp(
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = Routes.DASHBOARD,
-                    modifier = Modifier.weight(1f),
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    GlobalSyncStatusBanner(isOnline = isOnline)
+                    NavHost(
+                        navController = navController,
+                        startDestination = Routes.DASHBOARD,
+                        modifier = Modifier.weight(1f),
                     enterTransition = {
                         fadeIn(animationSpec = tween(220, easing = FastOutSlowInEasing)) +
                             slideInVertically(animationSpec = tween(220, easing = FastOutSlowInEasing)) { it / 28 }
@@ -1929,6 +1972,7 @@ fun CrewBookApp(
                         )
                     }
                 }
+                }
             }
         }
     }
@@ -1957,6 +2001,37 @@ fun CrewBookApp(
                 }
             },
             onDismiss = { showChangelogDialog = false }
+        )
+    }
+
+    if (showQuickJump) {
+        val allEmps = (employeesState as? UiState.Success)?.data.orEmpty()
+        val allSites = remember(firms, allEmps) {
+            (firms.flatMap { it.sitesCsv.split(",") } + allEmps.map { it.siteLocation })
+                .map { it.trim() }
+                .filter { it.isNotBlank() }
+                .distinctBy { it.lowercase() }
+                .sorted()
+        }
+        QuickJumpPaletteDialog(
+            employees = allEmps,
+            sites = allSites,
+            gstDocs = gstSnapshot.documents,
+            gstParties = gstSnapshot.parties,
+            gstItems = gstSnapshot.items,
+            onNavigate = { targetRoute ->
+                navController.navigate(targetRoute) {
+                    launchSingleTop = true
+                }
+            },
+            onOpenEmployee = { empId ->
+                navController.navigate(Routes.employeeDetail(empId))
+            },
+            onOpenAddEmployee = {
+                pendingHireCandidate = null
+                navController.navigate(Routes.EMPLOYEE_ADD)
+            },
+            onDismiss = { showQuickJump = false }
         )
     }
 
@@ -2009,12 +2084,19 @@ private fun ModuleScaffold(
     onBack: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val haptics = rememberCrewBookHaptics()
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("module_back_button")) {
+                    IconButton(
+                        onClick = {
+                            haptics.tap()
+                            onBack()
+                        },
+                        modifier = Modifier.testTag("module_back_button")
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },

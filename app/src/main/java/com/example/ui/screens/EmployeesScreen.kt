@@ -288,9 +288,12 @@ fun EmployeesScreen(
 
         when (employeesState) {
             is UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
+                com.example.ui.components.ShimmerListSkeleton(
+                    count = 6,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                )
             }
             is UiState.Error -> {
                 Box(

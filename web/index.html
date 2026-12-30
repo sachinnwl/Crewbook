@@ -79,7 +79,7 @@
           <div class="brand-mark sm">CB</div>
           <div class="brand-text">
             <div class="brand-title">CrewBook</div>
-            <div class="brand-sub">v4.2 Desktop Sync</div>
+            <div class="brand-sub">v4.3 Desktop Sync</div>
           </div>
         </div>
         <button id="btn-sidebar-collapse" class="sidebar-collapse-btn" type="button" title="Collapse sidebar" aria-label="Toggle sidebar">
@@ -114,9 +114,17 @@
           </button>
           <button id="btn-install-app" class="btn btn-sm" type="button" title="Install as Chrome App or Bookmark">Install</button>
           <button id="btn-lock-pc" class="btn btn-sm" type="button" title="Lock this PC session">Lock PC</button>
-          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v4.2</button>
+          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v4.3</button>
         </div>
       </header>
+
+      <div id="sync-status-bar" class="sync-status-bar hidden" role="status" aria-live="polite">
+        <div class="sync-status-inner">
+          <span class="sync-status-dot"></span>
+          <span id="sync-status-bar-text" class="sync-status-text">Offline — changes are cached locally.</span>
+          <button id="sync-status-retry" class="btn btn-sm sync-status-retry hidden" type="button">Retry</button>
+        </div>
+      </div>
 
       <main id="page-content" class="page-content" tabindex="-1"></main>
     </div>
@@ -132,13 +140,17 @@
       <div id="qj-list" class="qj-list"></div>
       <div class="qj-footer">
         <span>↑↓ Navigate &nbsp; ↵ Open</span>
-        <span class="mono">CrewBook v4.2</span>
+        <span class="mono">CrewBook v4.3</span>
       </div>
     </div>
   </div>
 
   <div id="modal-root" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div id="modal-panel" class="modal-panel"></div>
+  </div>
+
+  <div id="dialog-root" class="dialog-backdrop hidden" role="alertdialog" aria-modal="true">
+    <div id="dialog-panel" class="dialog-panel"></div>
   </div>
 
   <div id="toast-root" class="toast-stack" aria-live="polite"></div>

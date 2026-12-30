@@ -22,7 +22,13 @@ function wireFirmAndSiteDropdown(firmSel, siteSel, ctx, preferredSite = "") {
   firmSel.addEventListener("change", () => syncSites(siteSel.value === "__ADD_NEW__" ? "" : siteSel.value));
   siteSel.addEventListener("change", async () => {
     if (siteSel.value !== "__ADD_NEW__") return;
-    const raw = prompt("Enter new site name (auto-formatted to Title Case):");
+    const raw = await ctx.prompt({
+      title: "Add New Site",
+      label: "Site name",
+      placeholder: "e.g. Everest Tower",
+      helper: "Auto-formatted to Title Case and saved to this firm.",
+      confirmLabel: "Add Site"
+    });
     const canon = canonicalSiteName(raw || "");
     if (!canon) { siteSel.selectedIndex = 0; return; }
     syncSites(canon);
@@ -184,9 +190,25 @@ export function renderRaBills(el, ctx) {
   });
   el.querySelectorAll("[data-radel]").forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm("Delete this RA bill permanently?")) return;
-      await ctx.deleteDoc("client_ra_bills", btn.dataset.radel);
-      ctx.toast("RA bill deleted", "ok");
+      const targetId = btn.dataset.radel;
+      const snap = (ctx.state.client_ra_bills || []).find((x) => x.id === targetId);
+      const ok = await ctx.confirm({
+        title: "Delete Client RA Bill?",
+        message: "This removes the RA bill record from receivables.",
+        confirmLabel: "Delete RA Bill",
+        danger: true
+      });
+      if (!ok) return;
+      await ctx.deleteDoc("client_ra_bills", targetId);
+      if (snap && ctx.toastUndo) {
+        const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = snap;
+        ctx.toastUndo("RA bill deleted", async () => {
+          await ctx.saveDoc("client_ra_bills", targetId, rest);
+          ctx.toast("RA bill restored", "ok");
+        });
+      } else {
+        ctx.toast("RA bill deleted", "ok");
+      }
     };
   });
 }
@@ -796,9 +818,25 @@ export function renderComplianceVault(el, ctx) {
   el.querySelectorAll("[data-cedit]").forEach((btn) => { btn.onclick = () => openComplianceModal(ctx, ctx.state.compliance_records.find((r) => r.id === btn.dataset.cedit)); });
   el.querySelectorAll("[data-cdel]").forEach((btn) => {
     btn.onclick = async () => {
-      if (!confirm("Delete this compliance record?")) return;
-      await ctx.deleteDoc("compliance_records", btn.dataset.cdel);
-      ctx.toast("Compliance record deleted", "ok");
+      const targetId = btn.dataset.cdel;
+      const snap = (ctx.state.compliance_records || []).find((x) => x.id === targetId);
+      const ok = await ctx.confirm({
+        title: "Delete Compliance Record?",
+        message: "This removes the compliance document from your vault.",
+        confirmLabel: "Delete Record",
+        danger: true
+      });
+      if (!ok) return;
+      await ctx.deleteDoc("compliance_records", targetId);
+      if (snap && ctx.toastUndo) {
+        const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = snap;
+        ctx.toastUndo("Compliance record deleted", async () => {
+          await ctx.saveDoc("compliance_records", targetId, rest);
+          ctx.toast("Compliance record restored", "ok");
+        });
+      } else {
+        ctx.toast("Compliance record deleted", "ok");
+      }
     };
   });
 }
@@ -890,9 +928,25 @@ export function renderIncidents(el, ctx) {
   el.querySelectorAll("[data-iedit]").forEach((b) => { b.onclick = () => openIncidentModal(ctx, ctx.state.site_incidents.find((x) => x.id === b.dataset.iedit)); });
   el.querySelectorAll("[data-idel]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("Delete this HSE incident?")) return;
-      await ctx.deleteDoc("site_incidents", b.dataset.idel);
-      ctx.toast("Incident deleted", "ok");
+      const targetId = b.dataset.idel;
+      const snap = (ctx.state.site_incidents || []).find((x) => x.id === targetId);
+      const ok = await ctx.confirm({
+        title: "Delete HSE Incident?",
+        message: "This removes the safety incident from your register.",
+        confirmLabel: "Delete Incident",
+        danger: true
+      });
+      if (!ok) return;
+      await ctx.deleteDoc("site_incidents", targetId);
+      if (snap && ctx.toastUndo) {
+        const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = snap;
+        ctx.toastUndo("Incident deleted", async () => {
+          await ctx.saveDoc("site_incidents", targetId, rest);
+          ctx.toast("Incident restored", "ok");
+        });
+      } else {
+        ctx.toast("Incident deleted", "ok");
+      }
     };
   });
 }

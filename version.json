@@ -1,14 +1,14 @@
 {
-  "versionCode": 28,
-  "versionName": "4.2",
+  "versionCode": 29,
+  "versionName": "4.3",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.2 (Build 28): Native GST Billing & Inventory Module synced live across Android & Desktop — Tax Invoices (HSN/SAC, auto CGST/SGST/IGST), Quotations, Bills of Supply, Credit Notes, Delivery Challans, Customer/Vendor Ledgers, Item Stock Tracking, Salary Sheet Pre-fill, Formal A4 PDFs, Monthly GST Summary CSV export, plus Desktop v4.1 blank-page fix.",
+  "releaseNotes": "CrewBook v4.3 (Build 29): Flagship Polish, Reliability & Speed Pass across Android & Desktop — zero native browser popups, stacked in-app confirm/prompt modals, 6-second Undo restores (including GST stock re-apply), live global offline/sync status bar, expanded Cmd/Ctrl+K Quick Jump palette, Android haptics & shimmer skeletons, and crash-proof Desktop error recovery.",
   "changes": [
-    "Native GST Billing & Inventory Module (Android & Desktop): Tax Invoices, Quotations, Bills of Supply, Credit Notes, and Delivery Challans with live cloud sync.",
-    "One-Tap Salary Sheet Bridge & Formal A4 GST PDF: Pre-fill invoices from any monthly Salary Sheet with HSN 998519 + Agency Service Charge, and print/share formal A4 PDFs.",
-    "Customer/Vendor Ledgers & Payments: Running debit/credit account statements, WhatsApp payment reminders, partial/full receipts, and overdue aging buckets.",
-    "Item Catalog & Automatic Stock Tracking: Goods/Services catalog with low-stock alerts, auto stock deduction/return on invoices & credit notes, and movement log.",
-    "Monthly GST Output Summary & Backup: Taxable/CGST/SGST/IGST totals + HSN/SAC breakup with CSV export, FY-sharded cloud sync, JSON backup/restore, and Desktop blank-page fix."
+    "Zero Raw Popups & Stacked In-App Modals (Desktop): Replaced all 19 native browser confirm/prompt popups with accessible in-app dialogs.",
+    "In-App Confirmations + Timed Undo (Android & Desktop): Reversible Undo on deletes across workers, salary slips, advances, RA bills, compliance, incidents, and GST docs/parties/items/payments.",
+    "Live Global Offline & Sync Status Bar: Shows offline caching, pending write sync counts, brief online recovery confirmation, and 1-tap Retry across every screen.",
+    "Expanded Cmd/Ctrl+K Quick Jump Palette & Android Search: Fuzzy jump across Quick Actions, Modules, Workers, Sites, GST Invoices, Parties, and Items.",
+    "Flagship Tactile Polish & Error Recovery: Added Android haptics, shimmer loading skeletons, global Desktop error boundary, and reduced-motion support."
   ],
   "publishedAt": "2026-12-29"
 }

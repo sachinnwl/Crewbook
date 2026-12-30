@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.3",
+            versionCode = 29,
+            date = "29 Dec 2026",
+            changes = listOf(
+                "Zero Raw Popups & Stacked In-App Modals (Desktop): Replaced all 19 native browser confirm/prompt popups across Operations, Payroll, GST Billing, and Admin with styled, accessible in-app dialogs that stack cleanly above open editors.",
+                "In-App Confirmations + Timed Undo (Android & Desktop): Destructive deletes now show impact-aware confirmation dialogs followed by a reversible Undo bar (with automatic stock restoration/re-deduction on GST documents and hover-pause on Desktop).",
+                "Live Global Offline & Sync Status Bar (Android & Desktop): Collapsible slim status banner visible on every screen whenever offline, syncing pending changes, recovering back online, or hitting a sync error with 1-tap Retry.",
+                "Expanded Cmd/Ctrl+K Quick Jump Palette & Android Search: Instant fuzzy jump across Quick Actions, Modules, Workers, Sites, GST Invoices, Parties, and Items right from the top bar or keyboard.",
+                "Flagship Tactile Polish & Crash-Proof Recovery: Added crisp Android haptics, silky shimmer loading skeletons, global Desktop runtime error boundary + inline view recovery card, and reduced-motion accessibility support."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.2",
             versionCode = 28,
             date = "29 Dec 2026",

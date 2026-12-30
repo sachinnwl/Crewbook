@@ -458,7 +458,15 @@ export function renderCrew(el, ctx) {
           ctx.closeModal();
           draw();
           ctx.toast(`Upgraded ${targetIds.length} worker(s) to "${sk.name}"!`, "ok");
-          if (updatedEmps.length && confirm(`Print batch Promotion / Revision Letters for ${updatedEmps.length} upgraded worker(s)?`)) {
+          const wantPrint = updatedEmps.length
+            ? await ctx.confirm({
+              title: "Print Promotion Letters?",
+              message: `Print batch Promotion / Revision Letters for ${updatedEmps.length} upgraded worker(s)?`,
+              confirmLabel: "Print Batch",
+              cancelLabel: "Later"
+            })
+            : false;
+          if (wantPrint) {
             const firmObj = firmsList.find((f) => f.id === (commonFirm || updatedEmps[0].firmId)) || firmsList[0];
             ctx.printHtml(buildHrLetterHtml("PROMOTION", firmObj, updatedEmps, {
               rateBasis: applyA ? "ACTUAL" : "COMPLIANCE",
@@ -693,11 +701,26 @@ export function openEmployeeDetail(ctx, empId) {
   };
   document.querySelector("#det-edit").onclick = () => openEmployeeModal(ctx, emp);
   document.querySelector("#det-del").onclick = async () => {
-    if (!confirm(`Delete ${emp.fullName}?`)) return;
+    const ok = await ctx.confirm({
+      title: `Delete ${emp.fullName}?`,
+      message: "This removes the worker profile from your active Crew Directory.",
+      detail: emp.empCode ? `Employee Code: ${emp.empCode}` : "",
+      confirmLabel: "Delete Worker",
+      danger: true
+    });
+    if (!ok) return;
     try {
+      const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = emp;
       await ctx.deleteDoc("employees", emp.id);
       ctx.closeModal();
-      ctx.toast("Worker deleted", "ok");
+      if (ctx.toastUndo) {
+        ctx.toastUndo(`Deleted ${emp.fullName}`, async () => {
+          await ctx.saveDoc("employees", emp.id, rest);
+          ctx.toast(`Restored ${emp.fullName}`, "ok");
+        });
+      } else {
+        ctx.toast("Worker deleted", "ok");
+      }
     } catch (err) {
       ctx.toast(`Delete failed: ${err.message}`, "err");
     }
@@ -876,7 +899,13 @@ export function openEmployeeModal(ctx, existing, prefill = null) {
         refreshSkillDropdown();
         return;
       }
-      const raw = prompt("Enter new site name (auto-formatted to Title Case, e.g. Everest):");
+      const raw = await ctx.prompt({
+        title: "Add New Site",
+        label: "Site name",
+        placeholder: "e.g. Everest",
+        helper: "Auto-formatted to Title Case across your firms.",
+        confirmLabel: "Add Site"
+      });
       const clean = canonicalSiteName(raw || "");
       const f = firms.find((x) => x.id === firmSel?.value) || initialFirmObj;
       if (!clean) {
@@ -1020,13 +1049,12 @@ export function openEmployeeModal(ctx, existing, prefill = null) {
     const bkSum = breakupTotal(bk);
     if (bkSum > 0 && prevAssignedCompDaily > 0 && Math.abs(bkSum - prevAssignedCompDaily) > 0.01) {
       const diff = bkSum - prevAssignedCompDaily;
-      const ok = confirm(
-        `Compliance rate mismatch detected!\n\n` +
-        `Previously assigned Compliance Rate: ₹${fmtNum(prevAssignedCompDaily)}/d\n` +
-        `New Breakup TOTAL: ₹${fmtNum(bkSum)}/d\n` +
-        `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d\n\n` +
-        `Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`
-      );
+      const ok = await ctx.confirm({
+        title: "Compliance Rate Mismatch",
+        message: `Previously assigned rate: ₹${fmtNum(prevAssignedCompDaily)}/d vs new breakup total: ₹${fmtNum(bkSum)}/d.`,
+        detail: `Difference: ${diff > 0 ? "+" : "-"}₹${fmtNum(Math.abs(diff))}/d. Overwrite Compliance Daily Rate with ₹${fmtNum(bkSum)}/d and save?`,
+        confirmLabel: "Overwrite & Save"
+      });
       if (!ok) return;
     }
     const submitBtn = formEl.querySelector('button[type="submit"]');
@@ -1478,12 +1506,27 @@ export function renderSlips(el, ctx) {
     });
     el.querySelectorAll("[data-del]").forEach((b) => b.onclick = async () => {
       const s = slips.find((x) => x.id === b.dataset.del);
-      if (!s || !confirm(`Delete ${s.sheetType || "ACTUAL"} salary slip for ${s.employeeName}?`)) return;
+      if (!s) return;
+      const ok = await ctx.confirm({
+        title: "Delete Salary Slip?",
+        message: `Delete ${s.sheetType || "ACTUAL"} salary slip for ${s.employeeName}?`,
+        confirmLabel: "Delete Slip",
+        danger: true
+      });
+      if (!ok) return;
       b.disabled = true;
       try {
+        const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = s;
         await ctx.deleteDoc("salary_slips", s.id);
         selected.delete(s.id);
-        ctx.toast("Slip deleted", "ok");
+        if (ctx.toastUndo) {
+          ctx.toastUndo("Slip deleted", async () => {
+            await ctx.saveDoc("salary_slips", s.id, rest);
+            ctx.toast("Salary slip restored", "ok");
+          });
+        } else {
+          ctx.toast("Slip deleted", "ok");
+        }
       } catch (err) {
         ctx.toast(`Delete failed: ${err.message}`, "err");
         b.disabled = false;
