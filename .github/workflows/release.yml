@@ -173,6 +173,24 @@ jobs:
             echo "label=Debug (fallback signing)" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Restore app/google-services.json (if provided via secret)
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret"
+          elif [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n ' | base64 -d > app/google-services.json
+            echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret"
+          fi
+          if [ ! -f "app/google-services.json" ]; then
+            echo "::warning::app/google-services.json is missing. Add it as a GitHub Actions secret named GOOGLE_SERVICES_JSON (raw JSON) or GOOGLE_SERVICES_JSON_BASE64 so Firebase Auth, Firestore, and AI Logic work in the built APK."
+          else
+            python3 -c 'import json; from pathlib import Path; d=json.loads(Path("app/google-services.json").read_text("utf-8")); ok=any(any(c.get("client_type")==3 for c in cl.get("oauth_client",[])) for cl in d.get("client",[])); print("Verified app/google-services.json contains Web OAuth client (client_type: 3)." if ok else "::warning::app/google-services.json has no Web OAuth client (client_type: 3); default_web_client_id will not be generated.")'
+          fi
+
       - name: Build Android APK
         env:
           RESOLVED_KEYSTORE: ${{ steps.signing.outputs.keystore_path }}
