@@ -10,6 +10,18 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.4",
+            versionCode = 30,
+            date = "30 Dec 2026",
+            changes = listOf(
+                "Calm 4-Second Live Sync Indicator: Steady crisp core dot with a slow 4s breathing halo across Android & Desktop (static amber offline, static crimson on error).",
+                "Strict Per-Site Skill Levels & Rate Cards: Dedicated site tabs separating Site-Owned Custom Cards from muted Inherited Shared Defaults, 1-tap Customize, and Copy Rate Card from Site A → Site B.",
+                "Zero-Duplication Navigation & Version Parity: Streamlined Desktop sidebar (27 → 23 links) and Android Settings with Importer tab deep-links, single Salary Sheets entry, and live version.json parity guard.",
+                "GST Billing Pro Audit & Fixes: Per-firm GSTR-1 summary & prefixes, exact calendar aging buckets, focus-preserving invoice editor, 1-click Duplicate Invoice, GST-inclusive rate toggle, GSTIN validator, configurable service charge %, Transport/E-Way fields, UPI QR PDF, Stock Valuation, and Desktop JSON Restore.",
+                "CrewBook AI Business Copilot (Zero API Keys): Powered by Firebase AI Logic with App Check — Morning Executive Briefing (synced live to Desktop), Smart Bill/KYC Vision Scanner, English/Hindi/Hinglish WhatsApp & HR Drafter, and Ask CrewBook Advisor."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.3",
             versionCode = 29,
             date = "29 Dec 2026",

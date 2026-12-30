@@ -135,7 +135,13 @@ object GstPdfGenerator {
         metaPair("Issue Date", GstTaxEngine.formatDisplayDate(doc.issueDate).ifBlank { doc.issueDate }, y + 29f)
         metaPair("Due Date", GstTaxEngine.formatDisplayDate(doc.dueDate).ifBlank { "—" }, y + 42f)
         if (doc.siteLocation.isNotBlank()) metaPair("Site", doc.siteLocation.take(20), y + 55f)
-        if (doc.poNumber.isNotBlank()) metaPair("PO / Ref", doc.poNumber.take(18), y + 68f)
+        val extraRef = listOfNotNull(
+            doc.poNumber.takeIf { it.isNotBlank() }?.let { "PO: $it" },
+            doc.vehicleNumber.takeIf { it.isNotBlank() }?.let { "Veh: $it" },
+            doc.transportMode.takeIf { it.isNotBlank() },
+            doc.dispatchFrom.takeIf { it.isNotBlank() }?.let { "From: $it" }
+        ).joinToString(" · ")
+        if (extraRef.isNotBlank()) metaPair("Dispatch", extraRef.take(24), y + 68f)
         else if (doc.linkedDocNumber.isNotBlank()) metaPair("Ref Doc", doc.linkedDocNumber.take(18), y + 68f)
 
         y += metaH
@@ -158,7 +164,7 @@ object GstPdfGenerator {
         canvas.drawText("ITEM / DESCRIPTION", colDesc, y + 14f, thPaint)
         canvas.drawText("HSN/SAC", colHsn, y + 14f, thPaint)
         canvas.drawText("QTY", colQty, y + 14f, thPaint)
-        canvas.drawText("RATE", colRate, y + 14f, thPaint)
+        canvas.drawText(if (doc.isTaxInclusive) "RATE(I)" else "RATE", colRate, y + 14f, thPaint)
         canvas.drawText("DISC", colDisc, y + 14f, thPaint)
         canvas.drawText(if (doc.docType.appliesGst) "GST %" else "TAX", colTax, y + 14f, thPaint)
         drawRight(canvas, "TOTAL (₹)", colAmt, y + 14f, thPaint)
@@ -218,7 +224,15 @@ object GstPdfGenerator {
                 canvas.drawText("A/c: ${firmSettings.bankAccountNumber}  IFSC: ${firmSettings.bankIfsc}", MARGIN + 10f, by, monoPaint); by += 10.5f
             }
             if (firmSettings.upiId.isNotBlank()) {
-                canvas.drawText("UPI ID: ${firmSettings.upiId}", MARGIN + 10f, by, monoBold)
+                canvas.drawText("UPI ID: ${firmSettings.upiId}", MARGIN + 10f, by, monoBold); by += 10.5f
+                val dueAmt = if (doc.balanceDue > 0.5) doc.balanceDue else doc.grandTotal
+                val upiPill = RectF(MARGIN + 10f, by - 2f, MARGIN + 224f, by + 16f)
+                canvas.drawRoundRect(upiPill, 4f, 4f, fillEmerald)
+                canvas.drawText(
+                    "UPI PAY · ₹ ${formatPlain(dueAmt)} · Ref ${doc.docNumber.ifBlank { "INV" }.take(14)}",
+                    MARGIN + 16f, by + 10f,
+                    textPaint(EMERALD, 6.9f, bold = true, mono = true)
+                )
             }
         }
 

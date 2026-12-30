@@ -58,23 +58,24 @@ fun GstSummarySettingsTab(
     firms: List<BusinessProfile>,
     initialMonth: String,
     onSaveFirmSettings: (String, GstFirmSettings) -> Unit,
-    onExportCsv: (String) -> Unit,
+    onExportCsv: (String, String) -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: (String) -> Unit
 ) {
     var monthKey by remember { mutableStateOf(initialMonth) }
-    val summary = remember(snapshot.documents, monthKey) {
-        GstTaxEngine.buildMonthlySummary(snapshot.documents, monthKey)
-    }
-
     var selectedFirmId by remember { mutableStateOf(firms.firstOrNull()?.id.orEmpty()) }
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: firms.firstOrNull()
+    val summary = remember(snapshot.documents, monthKey, selectedFirmId) {
+        GstTaxEngine.buildMonthlySummary(snapshot.documents, monthKey, selectedFirmId)
+    }
     val loadedSettings = snapshot.settings.forFirm(selectedFirmId, selectedFirm?.gstNumber.orEmpty())
 
     var stateCode by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.stateCode) }
     var invPrefix by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.invoicePrefix) }
     var qtPrefix by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.quotationPrefix) }
     var bosPrefix by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bosPrefix) }
+    var cnPrefix by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.creditNotePrefix) }
+    var dcPrefix by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.challanPrefix) }
     var bankName by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankName) }
     var bankAc by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankAccountNumber) }
     var bankIfsc by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankIfsc) }
@@ -120,9 +121,15 @@ fun GstSummarySettingsTab(
                         SummaryStat("IGST", summary.igstTotal)
                     }
                     HorizontalDivider()
+                    Text(
+                        "Firm: ${selectedFirm?.companyName ?: "All Firms"}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Total Output Tax: ${PayrollFormatters.formatInr(summary.totalTax)}", style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                        OutlinedButton(onClick = { onExportCsv(monthKey) }, modifier = Modifier.testTag("gst_export_csv_btn")) {
+                        OutlinedButton(onClick = { onExportCsv(monthKey, selectedFirmId) }, modifier = Modifier.testTag("gst_export_csv_btn")) {
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(4.dp))
                             Text("CSV")
@@ -175,6 +182,10 @@ fun GstSummarySettingsTab(
                         OutlinedTextField(value = qtPrefix, onValueChange = { qtPrefix = it.uppercase() }, label = { Text("QT Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = bosPrefix, onValueChange = { bosPrefix = it.uppercase() }, label = { Text("BOS Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = cnPrefix, onValueChange = { cnPrefix = it.uppercase() }, label = { Text("CN Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = dcPrefix, onValueChange = { dcPrefix = it.uppercase() }, label = { Text("DC Prefix") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
                     OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = bankAc, onValueChange = { bankAc = it }, label = { Text("Account Number") }, singleLine = true, modifier = Modifier.weight(1.2f))
@@ -191,6 +202,8 @@ fun GstSummarySettingsTab(
                                     invoicePrefix = invPrefix.trim().ifBlank { "INV" },
                                     quotationPrefix = qtPrefix.trim().ifBlank { "QT" },
                                     bosPrefix = bosPrefix.trim().ifBlank { "BOS" },
+                                    creditNotePrefix = cnPrefix.trim().ifBlank { "CN" },
+                                    challanPrefix = dcPrefix.trim().ifBlank { "DC" },
                                     bankName = bankName.trim(),
                                     bankAccountNumber = bankAc.trim(),
                                     bankIfsc = bankIfsc.trim().uppercase(),

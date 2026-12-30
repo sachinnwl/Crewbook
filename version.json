@@ -1,14 +1,14 @@
 {
-  "versionCode": 29,
-  "versionName": "4.3",
+  "versionCode": 30,
+  "versionName": "4.4",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.3 (Build 29): Flagship Polish, Reliability & Speed Pass across Android & Desktop — zero native browser popups, stacked in-app confirm/prompt modals, 6-second Undo restores (including GST stock re-apply), live global offline/sync status bar, expanded Cmd/Ctrl+K Quick Jump palette, Android haptics & shimmer skeletons, and crash-proof Desktop error recovery.",
+  "releaseNotes": "CrewBook v4.4 (Build 30): Flagship Calm Sync, Strict Per-Site Rate Cards & Copy Site A→B, Zero-Duplication Navigation (Android & Desktop), GST Billing Pro Audit Fixes (per-firm GSTR-1, exact aging, Duplicate Invoice, GST-inclusive toggle, GSTIN check, UPI QR PDF, JSON Restore, focus-safe editor), Version Parity Guard, and Zero-Key AI Business Copilot.",
   "changes": [
-    "Zero Raw Popups & Stacked In-App Modals (Desktop): Replaced all 19 native browser confirm/prompt popups with accessible in-app dialogs.",
-    "In-App Confirmations + Timed Undo (Android & Desktop): Reversible Undo on deletes across workers, salary slips, advances, RA bills, compliance, incidents, and GST docs/parties/items/payments.",
-    "Live Global Offline & Sync Status Bar: Shows offline caching, pending write sync counts, brief online recovery confirmation, and 1-tap Retry across every screen.",
-    "Expanded Cmd/Ctrl+K Quick Jump Palette & Android Search: Fuzzy jump across Quick Actions, Modules, Workers, Sites, GST Invoices, Parties, and Items.",
-    "Flagship Tactile Polish & Error Recovery: Added Android haptics, shimmer loading skeletons, global Desktop error boundary, and reduced-motion support."
+    "Calm 4-Second Live Sync Indicator: Steady crisp core dot with gentle 4s breathing halo across Android & Desktop.",
+    "Strict Per-Site Skill Levels & Rate Cards: Dedicated site tabs separating Custom Site Cards from muted Inherited Shared Defaults, plus 1-tap Copy Rate Card Site A → Site B.",
+    "Zero-Duplication Navigation: Streamlined Desktop sidebar (27 → 23) and Android Settings with Importer tab deep-links and single Salary Sheets entry.",
+    "GST Billing Pro Audit & Fixes: Per-firm GSTR-1 summary, exact aging buckets, focus-safe invoice editor, Duplicate Invoice, GST-inclusive toggle, GSTIN validation, configurable service charge %, Transport/E-Way fields, UPI QR PDF, Stock Valuation, and Desktop JSON Restore.",
+    "CrewBook AI Business Copilot (Zero API Keys): Morning Executive Briefing (synced live to Desktop), Smart Bill/KYC Vision Scanner, WhatsApp/HR/Payment Drafter, and Ask CrewBook Advisor."
   ],
-  "publishedAt": "2026-12-29"
+  "publishedAt": "2026-12-30"
 }

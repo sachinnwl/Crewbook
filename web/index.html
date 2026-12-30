@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
   <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js" defer></script>
 </head>
 <body>
   <div id="auth-view" class="auth-screen hidden">
@@ -79,7 +80,7 @@
           <div class="brand-mark sm">CB</div>
           <div class="brand-text">
             <div class="brand-title">CrewBook</div>
-            <div class="brand-sub">v4.3 Desktop Sync</div>
+            <div class="brand-sub">v4.4 Desktop Sync</div>
           </div>
         </div>
         <button id="btn-sidebar-collapse" class="sidebar-collapse-btn" type="button" title="Collapse sidebar" aria-label="Toggle sidebar">
@@ -114,7 +115,7 @@
           </button>
           <button id="btn-install-app" class="btn btn-sm" type="button" title="Install as Chrome App or Bookmark">Install</button>
           <button id="btn-lock-pc" class="btn btn-sm" type="button" title="Lock this PC session">Lock PC</button>
-          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v4.3</button>
+          <button id="btn-version-badge" class="badge-btn mono" type="button" title="Version &amp; What's New">v4.4</button>
         </div>
       </header>
 
@@ -140,7 +141,7 @@
       <div id="qj-list" class="qj-list"></div>
       <div class="qj-footer">
         <span>↑↓ Navigate &nbsp; ↵ Open</span>
-        <span class="mono">CrewBook v4.3</span>
+        <span class="mono">CrewBook v4.4</span>
       </div>
     </div>
   </div>

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.GroupAdd
@@ -115,6 +116,7 @@ fun SkillLevelsScreen(
 ) {
     var editingSkill by remember { mutableStateOf<SkillLevel?>(null) }
     var showCreateDialog by remember { mutableStateOf(false) }
+    var showCopyDialog by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<SkillLevel?>(null) }
     var assignTargetSkill by remember { mutableStateOf<SkillLevel?>(null) }
 
@@ -137,14 +139,28 @@ fun SkillLevelsScreen(
         listOf(DefaultSites.ALL_SITES) + base.distinctBy { it.lowercase() }.sorted()
     }
 
-    val visibleSkills = remember(skillLevels, filterFirmId, filterSite) {
-        skillLevels.filter { sk ->
-            val firmOk = filterFirmId == DefaultFirms.ALL_FIRMS_ID || !sk.isFirmSpecific || sk.firmId == filterFirmId
-            val siteOk = filterSite == DefaultSites.ALL_SITES || !sk.isSiteSpecific ||
-                DefaultSites.canonicalSiteName(sk.siteLocation).equals(DefaultSites.canonicalSiteName(filterSite), ignoreCase = true)
-            firmOk && siteOk
+    val viewingSpecificSite = filterSite != DefaultSites.ALL_SITES
+    val inFirmScope: (SkillLevel) -> Boolean = { sk ->
+        filterFirmId == DefaultFirms.ALL_FIRMS_ID || !sk.isFirmSpecific || sk.firmId == filterFirmId
+    }
+    val siteOwnedSkills = remember(skillLevels, filterFirmId, filterSite) {
+        if (viewingSpecificSite) {
+            skillLevels.filter { sk ->
+                inFirmScope(sk) && sk.isSiteSpecific &&
+                    DefaultSites.canonicalSiteName(sk.siteLocation).equals(DefaultSites.canonicalSiteName(filterSite), ignoreCase = true)
+            }
+        } else {
+            skillLevels.filter { sk -> inFirmScope(sk) && !sk.isSiteSpecific }
         }
     }
+    val inheritedDefaults = remember(skillLevels, filterFirmId, filterSite, siteOwnedSkills) {
+        if (!viewingSpecificSite) emptyList()
+        else skillLevels.filter { sk ->
+            inFirmScope(sk) && !sk.isSiteSpecific &&
+                siteOwnedSkills.none { owned -> owned.name.trim().equals(sk.name.trim(), ignoreCase = true) }
+        }
+    }
+    val visibleSkills = siteOwnedSkills
 
     val activeEmployees = remember(employees) {
         employees.filter { it.statusEnum != EmploymentStatus.INACTIVE }
@@ -175,6 +191,13 @@ fun SkillLevelsScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = { showCopyDialog = true },
+                        enabled = !isSaving,
+                        modifier = Modifier.testTag("skill_levels_copy_card_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = "Copy Rate Card")
+                    }
                     TextButton(
                         onClick = { onSeedDefaults(seedFirmId, seedSite) },
                         enabled = !isSaving,
@@ -312,7 +335,53 @@ fun SkillLevelsScreen(
                     }
                 }
 
-                if (visibleSkills.isEmpty()) {
+                // Horizontal Per-Site Rate Card Tab Strip
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val sharedCount = remember(skillLevels, filterFirmId) {
+                            skillLevels.count { sk -> inFirmScope(sk) && !sk.isSiteSpecific }
+                        }
+                        FilterChip(
+                            selected = !viewingSpecificSite,
+                            onClick = { filterSite = DefaultSites.ALL_SITES },
+                            label = { Text("Shared ($sharedCount)", maxLines = 1) },
+                            modifier = Modifier.testTag("skill_tab_shared")
+                        )
+                        filterSites.filter { it != DefaultSites.ALL_SITES }.forEach { sName ->
+                            val siteCount = remember(skillLevels, filterFirmId, sName) {
+                                skillLevels.count { sk ->
+                                    inFirmScope(sk) && sk.isSiteSpecific &&
+                                        DefaultSites.canonicalSiteName(sk.siteLocation).equals(DefaultSites.canonicalSiteName(sName), ignoreCase = true)
+                                }
+                            }
+                            FilterChip(
+                                selected = viewingSpecificSite && filterSite.equals(sName, ignoreCase = true),
+                                onClick = { filterSite = sName },
+                                label = { Text("$sName ($siteCount)", maxLines = 1) },
+                                modifier = Modifier.testTag("skill_tab_${sName.lowercase().replace(Regex("[^a-z0-9]+"), "_")}")
+                            )
+                        }
+                    }
+                }
+
+                if (viewingSpecificSite) {
+                    item {
+                        Text(
+                            text = "${filterSite.uppercase()} CUSTOM RATE CARD (${siteOwnedSkills.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(top = 4.dp, start = 2.dp)
+                        )
+                    }
+                }
+
+                if (siteOwnedSkills.isEmpty()) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
@@ -322,7 +391,7 @@ fun SkillLevelsScreen(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 24.dp, vertical = 32.dp),
+                                    .padding(horizontal = 24.dp, vertical = 28.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -330,32 +399,46 @@ fun SkillLevelsScreen(
                                     imageVector = Icons.Rounded.WorkspacePremium,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = "No Skill Levels for This Scope",
+                                    text = if (viewingSpecificSite) "No Custom Card for $filterSite" else "No Shared Defaults Yet",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Load standard tiers (Unskilled, Semi-Skilled, Skilled, Highly Skilled) for the selected firm/site or tap Add Skill to create custom trades.",
+                                    text = if (viewingSpecificSite) {
+                                        "Customize an inherited default below, copy a rate card from another site, or load starter presets."
+                                    } else {
+                                        "Load standard tiers (Unskilled, Semi-Skilled, Skilled, Highly Skilled) or tap Add Skill."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
-                                Spacer(Modifier.height(4.dp))
-                                Button(
-                                    onClick = { onSeedDefaults(seedFirmId, seedSite) },
-                                    enabled = !isSaving,
-                                    modifier = Modifier.testTag("skill_levels_seed_empty_button")
-                                ) {
-                                    Text("Load Default Tiers")
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (viewingSpecificSite) {
+                                        OutlinedButton(
+                                            onClick = { showCopyDialog = true },
+                                            enabled = !isSaving,
+                                            modifier = Modifier.testTag("skill_levels_copy_empty_button")
+                                        ) {
+                                            Text("Copy Site")
+                                        }
+                                    }
+                                    Button(
+                                        onClick = { onSeedDefaults(seedFirmId, seedSite) },
+                                        enabled = !isSaving,
+                                        modifier = Modifier.testTag("skill_levels_seed_empty_button")
+                                    ) {
+                                        Text("Load Defaults")
+                                    }
                                 }
                             }
                         }
                     }
                 } else {
-                    items(visibleSkills, key = { it.id }) { skill ->
+                    items(siteOwnedSkills, key = { it.id }) { skill ->
                         val assignedCount = countsBySkillId[skill.id] ?: 0
                         SkillLevelCard(
                             skill = skill,
@@ -378,8 +461,88 @@ fun SkillLevelsScreen(
                         )
                     }
                 }
+
+                if (viewingSpecificSite && inheritedDefaults.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "INHERITED SHARED DEFAULTS (${inheritedDefaults.size}) • TAP CUSTOMIZE TO ISOLATE",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp, start = 2.dp)
+                        )
+                    }
+                    items(inheritedDefaults, key = { "inh_${it.id}" }) { shared ->
+                        val targetFirm = if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) {
+                            shared.firmId.ifBlank { availableFirms.first().id }
+                        } else filterFirmId
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(shared.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = "Actual ${if (shared.actualDailyRate > 0) "₹${PayrollFormatters.formatNumber(shared.actualDailyRate)}/d" else "—"} • Comp ${if (shared.complianceDailyRate > 0) "₹${PayrollFormatters.formatNumber(shared.complianceDailyRate)}/d" else "—"}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = JetBrainsMono,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val slug = listOf(targetFirm, filterSite, shared.name)
+                                            .map { it.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_') }
+                                            .filter { it.isNotBlank() }
+                                            .joinToString("_")
+                                        val cloned = shared.copy(
+                                            id = slug,
+                                            firmId = targetFirm,
+                                            siteLocation = DefaultSites.canonicalSiteName(filterSite)
+                                        )
+                                        onSaveSkill(cloned, false, false, false) {
+                                            editingSkill = cloned
+                                        }
+                                    },
+                                    enabled = !isSaving,
+                                    modifier = Modifier.testTag("customize_skill_${shared.id}")
+                                ) {
+                                    Text("Customize", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (showCopyDialog) {
+        CopyRateCardDialog(
+            firms = availableFirms,
+            employees = employees,
+            skillLevels = skillLevels,
+            defaultTargetFirmId = if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) availableFirms.first().id else filterFirmId,
+            defaultTargetSite = if (viewingSpecificSite) filterSite else "",
+            onDismiss = { showCopyDialog = false },
+            onConfirmCopy = { clonedList, dstFirm, dstSite ->
+                clonedList.forEach { sk ->
+                    onSaveSkill(sk, false, false, false) {}
+                }
+                filterFirmId = dstFirm
+                filterSite = dstSite
+                showCopyDialog = false
+            }
+        )
     }
 
     if (showCreateDialog || editingSkill != null) {

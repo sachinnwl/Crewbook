@@ -596,11 +596,199 @@ export function renderSkillLevels(el, ctx) {
     };
   };
 
+  const openCopyRateCardModal = () => {
+    const allSkills = getAllSkills();
+    const defaultTargetFirm = filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || "");
+    const defaultTargetSite = filterSite !== ALL_SITES ? canonicalSiteName(filterSite) : "";
+    const siteListFor = (fid) => {
+      const fObj = firms.find((f) => f.id === fid);
+      return fObj ? sitesForFirm(fObj, ctx.state.employees) : allSitesList(firms, ctx.state.employees);
+    };
+
+    const buildSiteOpts = (fid, sel, includeShared = true) => {
+      const list = siteListFor(fid);
+      const canon = sel ? canonicalSiteName(sel) : "";
+      return (includeShared ? `<option value="" ${!canon ? "selected" : ""}>Shared / All Sites Defaults</option>` : "") +
+        list.map((s) => `<option value="${esc(s)}" ${canon && s.toLowerCase() === canon.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("");
+    };
+
+    ctx.openModal(`
+      <div class="row-between" style="margin-bottom:12px">
+        <div>
+          <h3 style="margin:0">Copy Rate Card (Site A → Site B)</h3>
+          <div class="small muted">Clone all skill tiers &amp; full 7-part Compliance breakup in one step.</div>
+        </div>
+        <button type="button" class="btn btn-sm" data-close>Close</button>
+      </div>
+      <div class="form-grid">
+        <div class="field"><label>Source Firm</label><select id="cp-src-firm">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defaultTargetFirm ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
+        <div class="field"><label>Source Site</label><select id="cp-src-site">${buildSiteOpts(defaultTargetFirm, "", true)}</select></div>
+        <div class="field"><label>Target Firm</label><select id="cp-dst-firm">${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defaultTargetFirm ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}</select></div>
+        <div class="field"><label>Target Site *</label><select id="cp-dst-site">${buildSiteOpts(defaultTargetFirm, defaultTargetSite, false)}</select></div>
+        <div class="field full">
+          <label class="row small" style="cursor:pointer;gap:8px">
+            <input type="checkbox" id="cp-overwrite" checked />
+            <span>Overwrite matching tier names if they already exist at the target site</span>
+          </label>
+        </div>
+      </div>
+      <div id="cp-preview" class="small" style="margin:12px 0;padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border)"></div>
+      <div class="row" style="justify-content:flex-end;gap:8px">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="button" class="btn btn-primary" id="cp-apply">Copy Rate Card</button>
+      </div>
+    `);
+
+    const srcFirmEl = document.querySelector("#cp-src-firm");
+    const srcSiteEl = document.querySelector("#cp-src-site");
+    const dstFirmEl = document.querySelector("#cp-dst-firm");
+    const dstSiteEl = document.querySelector("#cp-dst-site");
+    const ovwEl = document.querySelector("#cp-overwrite");
+    const prevEl = document.querySelector("#cp-preview");
+    const applyBtn = document.querySelector("#cp-apply");
+
+    const getSources = () => {
+      const sf = srcFirmEl.value;
+      const ss = canonicalSiteName(srcSiteEl.value || "");
+      return allSkills.filter((sk) => {
+        if (!ss) {
+          return (!isSkillSiteSpecific(sk)) && (!isSkillFirmSpecific(sk) || sk.firmId === sf);
+        }
+        return isSkillSiteSpecific(sk) && canonicalSiteName(sk.siteLocation).toLowerCase() === ss.toLowerCase() &&
+          (!isSkillFirmSpecific(sk) || sk.firmId === sf);
+      });
+    };
+
+    const updatePreview = () => {
+      const ss = canonicalSiteName(srcSiteEl.value || "");
+      const ds = canonicalSiteName(dstSiteEl.value || "");
+      const same = srcFirmEl.value === dstFirmEl.value && ss.toLowerCase() === ds.toLowerCase();
+      const sources = getSources();
+      if (!ds) {
+        prevEl.textContent = "Please choose a target site (add a site in Firms & Settings if none exist yet).";
+        applyBtn.disabled = true;
+      } else if (same) {
+        prevEl.textContent = "Source and Target are identical. Pick a different site.";
+        applyBtn.disabled = true;
+      } else if (!sources.length) {
+        prevEl.textContent = `No tiers found in ${ss || "Shared Defaults"} to copy.`;
+        applyBtn.disabled = true;
+      } else {
+        const existingAtDst = allSkills.filter((sk) => sk.firmId === dstFirmEl.value && canonicalSiteName(sk.siteLocation).toLowerCase() === ds.toLowerCase());
+        const existingKeys = new Set(existingAtDst.map((x) => normSkillKey(x.name)));
+        const willOverwrite = sources.filter((x) => existingKeys.has(normSkillKey(x.name))).length;
+        const willCreate = sources.length - willOverwrite;
+        prevEl.innerHTML = `Ready to copy <b>${sources.length} tier(s)</b> from <b>${esc(ss || "Shared Defaults")}</b> → <b>${esc(ds)}</b> (${willCreate} new${willOverwrite ? `, ${ovwEl.checked ? `overwrite ${willOverwrite}` : `skip ${willOverwrite}`}` : ""}).`;
+        applyBtn.disabled = !ovwEl.checked && willCreate === 0;
+      }
+    };
+
+    srcFirmEl.onchange = () => { srcSiteEl.innerHTML = buildSiteOpts(srcFirmEl.value, "", true); updatePreview(); };
+    dstFirmEl.onchange = () => { dstSiteEl.innerHTML = buildSiteOpts(dstFirmEl.value, "", false); updatePreview(); };
+    [srcSiteEl, dstSiteEl, ovwEl].forEach((n) => n.onchange = updatePreview);
+    updatePreview();
+
+    applyBtn.onclick = async () => {
+      const df = dstFirmEl.value;
+      const ds = canonicalSiteName(dstSiteEl.value || "");
+      const sources = getSources();
+      const existingAtDst = allSkills.filter((sk) => sk.firmId === df && canonicalSiteName(sk.siteLocation).toLowerCase() === ds.toLowerCase());
+      const byName = new Map(existingAtDst.map((x) => [normSkillKey(x.name), x]));
+      const items = [];
+      for (const src of sources) {
+        const key = normSkillKey(src.name);
+        const hit = byName.get(key);
+        if (hit && !ovwEl.checked) continue;
+        const slugParts = [df, ds, key].filter(Boolean).map((p) => String(p).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
+        const id = hit ? hit.id : (slugParts.join("_") || `skill_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
+        const bk = normalizeBreakup(src.complianceBreakup || src);
+        items.push({
+          id,
+          data: {
+            firmId: df, siteLocation: ds, name: src.name, shortCode: src.shortCode || "",
+            actualDailyRate: num(src.actualDailyRate), actualOtHourlyRate: num(src.actualOtHourlyRate),
+            complianceDailyRate: num(src.complianceDailyRate), complianceOtHourlyRate: num(src.complianceOtHourlyRate),
+            compBasic: bk.basic, compDa: bk.da, compHra: bk.hra, compTeaCanteen: bk.teaCanteen,
+            compConveyance: bk.conveyance, compWashing: bk.washing, compLeaveWithWages: bk.leaveWithWages,
+            complianceBreakup: bk, sortOrder: num(src.sortOrder) || 1, notes: src.notes || ""
+          }
+        });
+      }
+      if (!items.length) return;
+      applyBtn.disabled = true;
+      try {
+        await ctx.batchSave("skill_levels", items);
+        ctx.closeModal();
+        filterFirmId = df;
+        filterSite = ds;
+        ctx.toast(`Copied ${items.length} tier(s) to ${ds}!`, "ok");
+        draw();
+      } catch (err) {
+        ctx.toast(`Copy failed: ${err.message}`, "err");
+        applyBtn.disabled = false;
+      }
+    };
+  };
+
+  const renderCard = (sk, opts = {}) => {
+    const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
+    const cnt = activeCrew.filter((e) => e.skillLevelId === sk.id).length;
+    const isInherited = Boolean(opts.inherited);
+    return `
+      <div class="card ${isInherited ? "inherited-card" : ""}" style="margin:0">
+        <div class="row-between" style="margin-bottom:10px">
+          <div>
+            <div class="bold" style="font-size:15.5px">${esc(sk.name)} ${sk.shortCode ? `<span class="pill info">${esc(sk.shortCode)}</span>` : ""} ${isInherited ? `<span class="pill">Inherited</span>` : ""}</div>
+            <div class="small" style="color:${isInherited ? "var(--muted)" : "var(--primary)"};font-weight:600;margin-top:2px">${esc(skillScopeBadge(sk, firms))}</div>
+            ${sk.notes ? `<div class="small muted">${esc(sk.notes)}</div>` : ""}
+          </div>
+          <span class="pill ${cnt ? "ok" : ""}">${cnt} crew</span>
+        </div>
+        <div class="grid-2" style="margin-bottom:12px">
+          <div class="stat-tile">
+            <div class="stat-label">Actual (Direct Payout)</div>
+            <div class="mono bold" style="font-size:15.5px">${num(sk.actualDailyRate) > 0 ? `${formatInr(sk.actualDailyRate)}/d` : "Not set"}</div>
+            <div class="small muted mono">OT: ${num(sk.actualOtHourlyRate) > 0 ? `${formatInr(sk.actualOtHourlyRate)}/hr` : "Auto"}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">Compliance (PF/ESIC)</div>
+            <div class="mono bold" style="font-size:15.5px">${num(sk.complianceDailyRate) > 0 ? `${formatInr(sk.complianceDailyRate)}/d` : "Not set"}</div>
+            <div class="small muted mono">OT: ${num(sk.complianceOtHourlyRate) > 0 ? `${formatInr(sk.complianceOtHourlyRate)}/hr` : "Auto"}</div>
+            ${breakupSummaryText(sk.complianceBreakup || sk) ? `<div class="small muted" style="font-size:10px;margin-top:4px">${esc(breakupSummaryText(sk.complianceBreakup || sk))}</div>` : ""}
+          </div>
+        </div>
+        <div class="row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px">
+          ${isInherited
+            ? `<button type="button" class="btn btn-primary btn-sm" data-sk-customize="${esc(sk.id)}">Customize for ${esc(opts.targetSiteLabel || "Site")}</button>`
+            : `
+              <button type="button" class="btn btn-sm" data-sk-assign="${esc(sk.id)}">Assign Crew</button>
+              ${cnt > 0 ? `<button type="button" class="btn btn-sm" data-sk-sync="${esc(sk.id)}">Sync ${cnt}</button>` : ""}
+              <button type="button" class="btn btn-sm" data-sk-edit="${esc(sk.id)}">Edit</button>
+              <button type="button" class="btn btn-danger btn-sm" data-sk-del="${esc(sk.id)}">Delete</button>
+            `}
+        </div>
+      </div>`;
+  };
+
   const draw = () => {
-    const skills = getVisibleSkills();
+    const allSkills = getAllSkills();
     const filterSites = filterFirmId === ALL_FIRMS_ID
       ? allSitesList(firms, ctx.state.employees)
       : sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
+    const inFirm = (sk) => filterFirmId === ALL_FIRMS_ID || !isSkillFirmSpecific(sk) || sk.firmId === filterFirmId;
+    const isExactSite = (sk, sName) => isSkillSiteSpecific(sk) && canonicalSiteName(sk.siteLocation).toLowerCase() === canonicalSiteName(sName).toLowerCase();
+
+    const customSiteCount = (sName) => allSkills.filter((sk) => inFirm(sk) && isExactSite(sk, sName)).length;
+    const sharedCount = allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk)).length;
+
+    const viewingSpecificSite = filterSite !== ALL_SITES;
+    const siteOwnedSkills = viewingSpecificSite
+      ? allSkills.filter((sk) => inFirm(sk) && isExactSite(sk, filterSite))
+      : allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk));
+    const inheritedSkills = viewingSpecificSite
+      ? allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk) && !siteOwnedSkills.some((c) => normSkillKey(c.name) === normSkillKey(sk.name)))
+      : [];
+
     const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
     const scopedCrew = activeCrew.filter((e) =>
       (filterFirmId === ALL_FIRMS_ID || e.firmId === filterFirmId) &&
@@ -615,74 +803,56 @@ export function renderSkillLevels(el, ctx) {
       <div class="card">
         <div class="row-between" style="flex-wrap:wrap;gap:10px">
           <div>
-            <h3 class="card-title">Skill Levels &amp; Rate Cards (Per Firm &amp; Site)</h3>
-            <div class="small muted">Keep separate skill rate cards for each Firm and optional Site. Pick a skill during registration or bulk-assign to Crew.</div>
+            <h3 class="card-title">Skill Levels &amp; Rate Cards</h3>
+            <div class="small muted">Each site owns an isolated rate card. Inherited defaults apply only where a site has no custom override.</div>
           </div>
-          <div class="row">
-            <button type="button" class="btn btn-sm" id="sk-seed">Load Starter Presets${seedFirm ? ` (${esc(firmShort(firms.find((f) => f.id === seedFirm)))})` : ""}</button>
-            <button type="button" class="btn btn-primary btn-sm" id="sk-add">+ Add Skill Level</button>
+          <div class="row" style="flex-wrap:wrap;gap:6px">
+            <select id="sk-filter-firm" class="select-compact" aria-label="Filter by Firm">
+              <option value="${ALL_FIRMS_ID}" ${filterFirmId === ALL_FIRMS_ID ? "selected" : ""}>All Firms</option>
+              ${firms.map((f) => `<option value="${esc(f.id)}" ${filterFirmId === f.id ? "selected" : ""}>${esc(firmShort(f))}</option>`).join("")}
+            </select>
+            <button type="button" class="btn btn-sm" id="sk-copy-card">Copy Site A → B</button>
+            <button type="button" class="btn btn-sm" id="sk-seed">Presets</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sk-add">+ Add Skill</button>
           </div>
         </div>
-        <div class="row" style="flex-wrap:wrap;gap:8px;margin-top:12px">
-          <select id="sk-filter-firm" class="select-compact" aria-label="Filter by Firm">
-            <option value="${ALL_FIRMS_ID}" ${filterFirmId === ALL_FIRMS_ID ? "selected" : ""}>All Firms</option>
-            ${firms.map((f) => `<option value="${esc(f.id)}" ${filterFirmId === f.id ? "selected" : ""}>${esc(firmShort(f))}</option>`).join("")}
-          </select>
-          <select id="sk-filter-site" class="select-compact" aria-label="Filter by Site">
-            <option value="${ALL_SITES}" ${filterSite === ALL_SITES ? "selected" : ""}>All Sites</option>
-            ${filterSites.map((s) => `<option value="${esc(s)}" ${filterSite.toLowerCase() === s.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("")}
-          </select>
+        <div class="site-tab-strip" style="margin-top:12px" role="tablist" aria-label="Site Rate Cards">
+          <button type="button" class="site-tab-pill ${!viewingSpecificSite ? "active" : ""}" data-sk-tab="${ALL_SITES}">
+            <span>Shared Defaults</span><span class="site-tab-count">${sharedCount}</span>
+          </button>
+          ${filterSites.map((s) => {
+            const c = customSiteCount(s);
+            const active = viewingSpecificSite && filterSite.toLowerCase() === s.toLowerCase();
+            return `<button type="button" class="site-tab-pill ${active ? "active" : ""}" data-sk-tab="${esc(s)}">
+              <span>${esc(s)}</span><span class="site-tab-count">${c}</span>
+            </button>`;
+          }).join("")}
         </div>
         <div class="grid-3" style="margin-top:12px">
-          <div class="stat-tile"><div class="stat-label">Skill Tiers Shown</div><div class="stat-value">${skills.length}</div></div>
+          <div class="stat-tile"><div class="stat-label">${viewingSpecificSite ? `${esc(filterSite)} Custom Tiers` : "Shared Default Tiers"}</div><div class="stat-value">${siteOwnedSkills.length}</div></div>
           <div class="stat-tile"><div class="stat-label">Assigned Crew</div><div class="stat-value">${assignedTotal}</div></div>
           <div class="stat-tile"><div class="stat-label">Unassigned Crew</div><div class="stat-value" style="color:${unassignedTotal ? "var(--warn, #d97706)" : "inherit"}">${unassignedTotal}</div></div>
         </div>
       </div>
 
-      ${skills.length ? `
-        <div class="grid-2">
-          ${skills.map((sk) => {
-            const cnt = activeCrew.filter((e) => e.skillLevelId === sk.id).length;
-            return `
-              <div class="card" style="margin:0">
-                <div class="row-between" style="margin-bottom:10px">
-                  <div>
-                    <div class="bold" style="font-size:16px">${esc(sk.name)} ${sk.shortCode ? `<span class="pill info">${esc(sk.shortCode)}</span>` : ""}</div>
-                    <div class="small" style="color:var(--primary);font-weight:600;margin-top:2px">${esc(skillScopeBadge(sk, firms))}</div>
-                    ${sk.notes ? `<div class="small muted">${esc(sk.notes)}</div>` : ""}
-                  </div>
-                  <span class="pill ${cnt ? "ok" : ""}">${cnt} crew</span>
-                </div>
-                <div class="grid-2" style="margin-bottom:12px">
-                  <div class="stat-tile">
-                    <div class="stat-label">Actual (Direct Payout)</div>
-                    <div class="mono bold" style="font-size:16px">${num(sk.actualDailyRate) > 0 ? `${formatInr(sk.actualDailyRate)}/d` : "Not set"}</div>
-                    <div class="small muted mono">OT: ${num(sk.actualOtHourlyRate) > 0 ? `${formatInr(sk.actualOtHourlyRate)}/hr` : "Auto"}</div>
-                  </div>
-                  <div class="stat-tile">
-                    <div class="stat-label">Compliance (PF/ESIC)</div>
-                    <div class="mono bold" style="font-size:16px">${num(sk.complianceDailyRate) > 0 ? `${formatInr(sk.complianceDailyRate)}/d` : "Not set"}</div>
-                    <div class="small muted mono">OT: ${num(sk.complianceOtHourlyRate) > 0 ? `${formatInr(sk.complianceOtHourlyRate)}/hr` : "Auto"}</div>
-                    ${breakupSummaryText(sk.complianceBreakup || sk) ? `<div class="small muted" style="font-size:10px;margin-top:4px">${esc(breakupSummaryText(sk.complianceBreakup || sk))}</div>` : ""}
-                  </div>
-                </div>
-                <div class="row" style="justify-content:flex-end">
-                  <button type="button" class="btn btn-sm" data-sk-assign="${esc(sk.id)}">Assign Crew</button>
-                  ${cnt > 0 ? `<button type="button" class="btn btn-sm" data-sk-sync="${esc(sk.id)}">Sync ${cnt}</button>` : ""}
-                  <button type="button" class="btn btn-sm" data-sk-edit="${esc(sk.id)}">Edit</button>
-                  <button type="button" class="btn btn-danger btn-sm" data-sk-del="${esc(sk.id)}">Delete</button>
-                </div>
-              </div>`;
-          }).join("")}
-        </div>
+      ${viewingSpecificSite ? `<div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:2px 4px">${esc(filterSite)} Custom Rate Card (${siteOwnedSkills.length})</div>` : ""}
+      ${siteOwnedSkills.length ? `
+        <div class="grid-2">${siteOwnedSkills.map((sk) => renderCard(sk)).join("")}</div>
       ` : `
-        <div class="card" style="text-align:center;padding:36px">
-          <div class="bold" style="font-size:16px;margin-bottom:6px">No skill levels for this firm / site yet</div>
-          <div class="small muted" style="margin-bottom:14px">Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets for the selected firm/site in one click, then set your rates.</div>
-          <button type="button" class="btn btn-primary" id="sk-seed-empty">Load 4 Starter Skill Levels</button>
+        <div class="card" style="text-align:center;padding:28px">
+          <div class="bold" style="font-size:15.5px;margin-bottom:6px">${viewingSpecificSite ? `No custom rate card for ${esc(filterSite)} yet` : "No shared default skill levels yet"}</div>
+          <div class="small muted" style="margin-bottom:14px">${viewingSpecificSite ? "Customize an inherited default below, copy a complete rate card from another site, or load starter presets." : "Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets in one click."}</div>
+          <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">
+            ${viewingSpecificSite ? `<button type="button" class="btn btn-sm" id="sk-copy-empty">Copy from Another Site</button>` : ""}
+            <button type="button" class="btn btn-primary btn-sm" id="sk-seed-empty">Load 4 Starter Tiers</button>
+          </div>
         </div>
       `}
+
+      ${viewingSpecificSite && inheritedSkills.length ? `
+        <div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:10px 4px 2px">Inherited Shared Defaults (${inheritedSkills.length}) — click Customize to isolate for ${esc(filterSite)}</div>
+        <div class="grid-2">${inheritedSkills.map((sk) => renderCard(sk, { inherited: true, targetSiteLabel: filterSite })).join("")}</div>
+      ` : ""}
     `;
 
     el.querySelector("#sk-filter-firm").onchange = (e) => {
@@ -693,7 +863,10 @@ export function renderSkillLevels(el, ctx) {
       }
       draw();
     };
-    el.querySelector("#sk-filter-site").onchange = (e) => { filterSite = e.target.value; draw(); };
+    el.querySelectorAll("[data-sk-tab]").forEach((b) => b.onclick = () => {
+      filterSite = b.dataset.skTab;
+      draw();
+    });
 
     const doSeed = async () => {
       try {
@@ -711,7 +884,7 @@ export function renderSkillLevels(el, ctx) {
           id,
           data: { firmId: seedFirm, siteLocation: seedSite, name: p.name, shortCode: p.shortCode, actualDailyRate: p.actualDailyRate, actualOtHourlyRate: p.actualOtHourlyRate, complianceDailyRate: p.complianceDailyRate, complianceOtHourlyRate: p.complianceOtHourlyRate, sortOrder: p.sortOrder, notes: p.notes }
         })));
-        ctx.toast(`Loaded ${toAdd.length} starter skill level(s)! Edit rates to apply.`, "ok");
+        ctx.toast(`Loaded ${toAdd.length} starter skill level(s)!`, "ok");
         draw();
       } catch (err) {
         ctx.toast(`Preset load failed: ${err.message}`, "err");
@@ -719,8 +892,36 @@ export function renderSkillLevels(el, ctx) {
     };
 
     el.querySelector("#sk-add").onclick = () => openSkillFormModal(null);
+    el.querySelector("#sk-copy-card").onclick = openCopyRateCardModal;
+    el.querySelector("#sk-copy-empty")?.addEventListener("click", openCopyRateCardModal);
     el.querySelector("#sk-seed").onclick = doSeed;
     el.querySelector("#sk-seed-empty")?.addEventListener("click", doSeed);
+
+    el.querySelectorAll("[data-sk-customize]").forEach((b) => b.onclick = async () => {
+      const src = getAllSkills().find((s) => s.id === b.dataset.skCustomize);
+      if (!src || !viewingSpecificSite) return;
+      const targetFirm = filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (src.firmId || firms[0]?.id || "");
+      const targetSite = canonicalSiteName(filterSite);
+      const bk = normalizeBreakup(src.complianceBreakup || src);
+      const slug = [targetFirm, targetSite, normSkillKey(src.name)].filter(Boolean).map((p) => String(p).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "")).join("_");
+      const newDoc = {
+        firmId: targetFirm, siteLocation: targetSite, name: src.name, shortCode: src.shortCode || "",
+        actualDailyRate: num(src.actualDailyRate), actualOtHourlyRate: num(src.actualOtHourlyRate),
+        complianceDailyRate: num(src.complianceDailyRate), complianceOtHourlyRate: num(src.complianceOtHourlyRate),
+        compBasic: bk.basic, compDa: bk.da, compHra: bk.hra, compTeaCanteen: bk.teaCanteen,
+        compConveyance: bk.conveyance, compWashing: bk.washing, compLeaveWithWages: bk.leaveWithWages,
+        complianceBreakup: bk, sortOrder: num(src.sortOrder) || 1, notes: src.notes || ""
+      };
+      try {
+        await ctx.saveDoc("skill_levels", slug, newDoc);
+        ctx.toast(`Created custom "${src.name}" card for ${targetSite}!`, "ok");
+        draw();
+        openSkillFormModal({ id: slug, ...newDoc });
+      } catch (err) {
+        ctx.toast(`Could not customize: ${err.message}`, "err");
+      }
+    });
+
     el.querySelectorAll("[data-sk-assign]").forEach((b) => b.onclick = () => {
       const sk = getAllSkills().find((s) => s.id === b.dataset.skAssign);
       if (sk) openAssignCrewModal(sk);

@@ -1,4 +1,4 @@
-// CrewBook v4.2 — Pure GST Tax, Indian Numbering, Stock Ledger & Print Engine
+// CrewBook v4.4 — Pure GST Tax, Indian Numbering, Stock Ledger & Print Engine
 // Field schema matches Android GstBillingModels.kt / GstTaxEngine.kt 1:1 for live cloud sync.
 
 export const GST_DOC_ID_SETTINGS = "cb_gst_settings";
@@ -96,6 +96,80 @@ export function inferStateCode(gstin, fallback = "27") {
   return String(fallback || "27").trim().padStart(2, "0").slice(0, 2) || "27";
 }
 
+const GSTIN_REGEX = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
+
+export function validateGstin(gstin) {
+  const clean = String(gstin || "").trim().toUpperCase();
+  if (!clean) return { valid: true, message: "", stateCode: "" };
+  if (clean.length !== 15) {
+    return { valid: false, message: `GSTIN must be 15 characters (${clean.length}/15)`, stateCode: clean.slice(0, 2).match(/^\d{2}$/) ? clean.slice(0, 2) : "" };
+  }
+  if (!GSTIN_REGEX.test(clean)) {
+    return { valid: false, message: "Invalid GSTIN format (e.g. 27ABCDE1234F1Z5)", stateCode: clean.slice(0, 2).match(/^\d{2}$/) ? clean.slice(0, 2) : "" };
+  }
+  const st = clean.slice(0, 2);
+  const validState = INDIAN_STATES.some(([c]) => c === st);
+  if (!validState) {
+    return { valid: false, message: `Unknown state code "${st}"`, stateCode: "" };
+  }
+  return { valid: true, message: `Valid · ${stateLabelForCode(st)}`, stateCode: st };
+}
+
+export function buildUpiPaymentUri(upiId, firmName, amount, docNumber) {
+  const pa = String(upiId || "").trim();
+  if (!pa || !pa.includes("@")) return "";
+  const pn = encodeURIComponent(String(firmName || "CrewBook").slice(0, 40));
+  const am = round2(Math.max(0, Number(amount) || 0));
+  const tn = encodeURIComponent(String(docNumber ? `Inv ${docNumber}` : "Invoice Payment").slice(0, 40));
+  const amtPart = am > 0 ? `&am=${am.toFixed(2)}` : "";
+  return `upi://pay?pa=${encodeURIComponent(pa)}&pn=${pn}${amtPart}&tn=${tn}&cu=INR`;
+}
+
+export function buildUpiQrSvg(uri) {
+  if (!uri) return "";
+  try {
+    const qrFn = typeof window !== "undefined" ? window.qrcode : null;
+    if (typeof qrFn !== "function") return "";
+    const qr = qrFn(0, "M");
+    qr.addData(uri);
+    qr.make();
+    return qr.createSvgTag(2, 2);
+  } catch {
+    return "";
+  }
+}
+
+export function computeStockValuation(items) {
+  let totalValue = 0;
+  let goodsCount = 0;
+  let lowStockCount = 0;
+  for (const it of items || []) {
+    if (it.type !== "GOODS") continue;
+    goodsCount++;
+    const qty = Math.max(0, Number(it.currentStock) || 0);
+    const unitCost = Number(it.purchasePrice) > 0 ? Number(it.purchasePrice) : Number(it.salePrice) || 0;
+    totalValue += qty * unitCost;
+    if (Number(it.currentStock) <= Number(it.lowStockThreshold || 5)) lowStockCount++;
+  }
+  return { totalValue: round2(totalValue), goodsCount, lowStockCount };
+}
+
+export function duplicateAsDraft(doc, todayIso = new Date().toISOString().slice(0, 10)) {
+  const dueIso = new Date(new Date(todayIso + "T00:00:00Z").getTime() + 30 * 86400000).toISOString().slice(0, 10);
+  return {
+    ...doc,
+    id: "",
+    docNumber: "",
+    issueDate: todayIso,
+    dueDate: dueIso,
+    paidAmount: 0,
+    status: "DRAFT",
+    linkedDocId: "",
+    linkedDocNumber: "",
+    lines: (doc.lines || []).map((l) => ({ ...l }))
+  };
+}
+
 export function defaultFirmSettings(firmId, gstNumber = "") {
   return {
     firmId,
@@ -118,7 +192,7 @@ export function getFirmSettings(settings, firmId, gstNumber = "") {
   return settings?.byFirm?.[firmId] || defaultFirmSettings(firmId, gstNumber);
 }
 
-export function computeLine(line, docType, interState) {
+export function computeLine(line, docType, interState, isTaxInclusive = false) {
   const meta = GST_DOC_TYPE_MAP[docType] || GST_DOC_TYPES[0];
   const qty = Number.isFinite(Number(line.quantity)) && Number(line.quantity) >= 0 ? Number(line.quantity) : 0;
   const rate = Number.isFinite(Number(line.rate)) && Number(line.rate) >= 0 ? Number(line.rate) : 0;
@@ -127,7 +201,10 @@ export function computeLine(line, docType, interState) {
 
   const gross = round2(qty * rate);
   const discAmt = round2(gross * (discPct / 100));
-  const taxable = round2(Math.max(0, gross - discAmt));
+  const netEntered = round2(Math.max(0, gross - discAmt));
+  const taxable = (isTaxInclusive && meta.appliesGst && gstRate > 0)
+    ? round2(netEntered / (1 + gstRate / 100))
+    : netEntered;
 
   let cgstRate = 0, sgstRate = 0, igstRate = 0;
   let cgstAmount = 0, sgstAmount = 0, igstAmount = 0;
@@ -135,13 +212,19 @@ export function computeLine(line, docType, interState) {
   if (meta.appliesGst && gstRate > 0) {
     if (interState) {
       igstRate = gstRate;
-      igstAmount = round2(taxable * gstRate / 100);
+      igstAmount = isTaxInclusive ? round2(netEntered - taxable) : round2(taxable * gstRate / 100);
     } else {
       const half = round2(gstRate / 2);
       cgstRate = half;
       sgstRate = half;
-      cgstAmount = round2(taxable * half / 100);
-      sgstAmount = round2(taxable * half / 100);
+      if (isTaxInclusive) {
+        const totalTax = round2(netEntered - taxable);
+        cgstAmount = round2(totalTax / 2);
+        sgstAmount = round2(totalTax - cgstAmount);
+      } else {
+        cgstAmount = round2(taxable * half / 100);
+        sgstAmount = round2(taxable * half / 100);
+      }
     }
   }
 
@@ -172,7 +255,8 @@ export function computeDocumentTotals(doc) {
   const sellerState = inferStateCode(doc.firmGstin, doc.firmStateCode || "27");
   const posState = String(doc.placeOfSupplyCode || sellerState).trim().padStart(2, "0");
   const interState = sellerState !== posState;
-  const lines = (doc.lines || []).map((l) => computeLine(l, doc.docType, interState));
+  const inclusive = Boolean(doc.isTaxInclusive);
+  const lines = (doc.lines || []).map((l) => computeLine(l, doc.docType, interState, inclusive));
 
   const subtotal = round2(lines.reduce((s, l) => s + l.grossAmount, 0));
   const discountTotal = round2(lines.reduce((s, l) => s + l.discountAmount, 0));
@@ -192,6 +276,7 @@ export function computeDocumentTotals(doc) {
     firmStateCode: sellerState,
     placeOfSupplyCode: posState,
     isInterState: interState,
+    isTaxInclusive: inclusive,
     lines,
     subtotal,
     discountTotal,
@@ -333,9 +418,10 @@ export function buildHsnSummary(docs) {
   return [...map.values()].sort((a, b) => a.hsnSac.localeCompare(b.hsnSac));
 }
 
-export function buildMonthlySummary(docs, monthYear) {
+export function buildMonthlySummary(docs, monthYear, firmId = "") {
   const filtered = (docs || []).filter(
     (d) => String(d.issueDate || "").startsWith(monthYear) &&
+      (!firmId || d.firmId === firmId) &&
       d.status !== "DRAFT" && d.status !== "CANCELLED" &&
       (d.docType === "TAX_INVOICE" || d.docType === "CREDIT_NOTE" || d.docType === "BILL_OF_SUPPLY")
   );
@@ -516,6 +602,8 @@ export function buildGstDocumentPrintHtml(doc, firm, firmSettings) {
   const sellerName = firm?.companyName || doc.firmName || "CrewBook Firm";
   const hsnRows = buildHsnSummary([doc]);
   const due = Math.max(0, round2((doc.grandTotal || 0) - (doc.paidAmount || 0)));
+  const upiUri = buildUpiPaymentUri(fs.upiId, sellerName, due > 0.5 ? due : doc.grandTotal, doc.docNumber);
+  const qrSvg = upiUri ? buildUpiQrSvg(upiUri) : "";
 
   return `<!doctype html><html><head><meta charset="utf-8"><title>${escHtml(doc.docNumber || meta.label)}</title>
   <style>
@@ -564,11 +652,14 @@ export function buildGstDocumentPrintHtml(doc, firm, firmSettings) {
         <div class="tot-row"><span>Due Date</span><b>${escHtml(doc.dueDate || "—")}</b></div>
         ${doc.siteLocation ? `<div class="tot-row"><span>Site</span><b>${escHtml(doc.siteLocation)}</b></div>` : ""}
         ${doc.poNumber ? `<div class="tot-row"><span>PO / Ref</span><b>${escHtml(doc.poNumber)}</b></div>` : ""}
+        ${doc.vehicleNumber ? `<div class="tot-row"><span>Vehicle No.</span><b>${escHtml(doc.vehicleNumber)}</b></div>` : ""}
+        ${doc.transportMode ? `<div class="tot-row"><span>Transport</span><b>${escHtml(doc.transportMode)}</b></div>` : ""}
+        ${doc.dispatchFrom ? `<div class="tot-row"><span>Dispatch From</span><b>${escHtml(doc.dispatchFrom)}</b></div>` : ""}
         ${doc.linkedDocNumber ? `<div class="tot-row"><span>Ref Doc</span><b>${escHtml(doc.linkedDocNumber)}</b></div>` : ""}
       </div>
     </div>
     <table>
-      <thead><tr><th>#</th><th>Item / Description</th><th>HSN/SAC</th><th class="r">Qty</th><th class="r">Rate</th><th class="r">Disc</th><th class="r">${meta.appliesGst ? "GST %" : "Tax"}</th><th class="r">Total (₹)</th></tr></thead>
+      <thead><tr><th>#</th><th>Item / Description</th><th>HSN/SAC</th><th class="r">Qty</th><th class="r">Rate${doc.isTaxInclusive ? " (Incl.)" : ""}</th><th class="r">Disc</th><th class="r">${meta.appliesGst ? "GST %" : "Tax"}</th><th class="r">Total (₹)</th></tr></thead>
       <tbody>
         ${(doc.lines || []).map((l, i) => `<tr>
           <td>${i + 1}</td>
@@ -587,10 +678,16 @@ export function buildGstDocumentPrintHtml(doc, firm, firmSettings) {
         <div class="lbl">Amount in Words</div>
         <div style="font-weight:700;margin-bottom:12px">${escHtml(doc.amountInWords || amountInWordsInr(doc.grandTotal))}</div>
         ${fs.bankName || fs.bankAccountNumber || fs.upiId ? `
-          <div class="lbl">Bank & UPI Details</div>
-          ${fs.bankName ? `<div>Bank: <b>${escHtml(fs.bankName)}</b></div>` : ""}
-          ${fs.bankAccountNumber ? `<div class="mono">A/c: <b>${escHtml(fs.bankAccountNumber)}</b> · IFSC: <b>${escHtml(fs.bankIfsc)}</b></div>` : ""}
-          ${fs.upiId ? `<div class="mono">UPI ID: <b>${escHtml(fs.upiId)}</b></div>` : ""}
+          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px">
+            <div>
+              <div class="lbl">Bank & UPI Details</div>
+              ${fs.bankName ? `<div>Bank: <b>${escHtml(fs.bankName)}</b></div>` : ""}
+              ${fs.bankAccountNumber ? `<div class="mono">A/c: <b>${escHtml(fs.bankAccountNumber)}</b> · IFSC: <b>${escHtml(fs.bankIfsc)}</b></div>` : ""}
+              ${fs.upiId ? `<div class="mono">UPI ID: <b>${escHtml(fs.upiId)}</b></div>` : ""}
+              ${upiUri && !qrSvg ? `<div style="font-size:10px;color:#475569;margin-top:4px">Pay via UPI app using ID above</div>` : ""}
+            </div>
+            ${qrSvg ? `<div style="text-align:center;flex:0 0 auto;border:1px solid #cbd5e1;border-radius:6px;padding:4px;background:#fff">${qrSvg}<div style="font-size:9px;font-weight:700;color:#059669;margin-top:2px">SCAN TO PAY</div></div>` : ""}
+          </div>
         ` : ""}
       </div>
       <div class="mono" style="font-size:11.5px">

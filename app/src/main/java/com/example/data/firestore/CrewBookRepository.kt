@@ -99,7 +99,7 @@ class CrewBookRepository(
                 )
                 val mergedByCanonical = linkedMapOf<String, BusinessProfile>()
                 docs.forEach { doc ->
-                    if (doc.id == LEGACY_PROFILE_DOC_ID || doc.id == SKILL_REGISTRY_PROFILE_ID || doc.id.startsWith("cb_gst_")) return@forEach
+                    if (doc.id == LEGACY_PROFILE_DOC_ID || doc.id == SKILL_REGISTRY_PROFILE_ID || doc.id == AI_BRIEFING_PROFILE_ID || doc.id.startsWith("cb_gst_")) return@forEach
                     val canonicalId = canonicalizeFirmId(doc.id, doc.companyName)
                     val prev = mergedByCanonical[canonicalId]
                     if (prev == null) {
@@ -2015,7 +2015,7 @@ class CrewBookRepository(
 
             profileSnap.documents.forEach { doc ->
                 val rawId = doc.id
-                if (rawId == SKILL_REGISTRY_PROFILE_ID || rawId == LEGACY_PROFILE_DOC_ID || rawId.startsWith("cb_gst_") || LEGACY_FIRM_ID_MAP.containsKey(rawId)) {
+                if (rawId == SKILL_REGISTRY_PROFILE_ID || rawId == LEGACY_PROFILE_DOC_ID || rawId == AI_BRIEFING_PROFILE_ID || rawId.startsWith("cb_gst_") || LEGACY_FIRM_ID_MAP.containsKey(rawId)) {
                     return@forEach
                 }
                 val rawCsv = doc.getString("sitesCsv").orEmpty()
@@ -2627,6 +2627,57 @@ class CrewBookRepository(
         }
     }
 
+    fun observeAiBriefing(userId: String): Flow<String> =
+        db.collection("users").document(userId)
+            .collection("profile").document(AI_BRIEFING_PROFILE_ID)
+            .snapshots()
+            .map { snap ->
+                if (!snap.exists()) "" else snap.getString("defaultSlipFooter").orEmpty()
+            }
+            .catch { emit("") }
+
+    suspend fun saveAiBriefing(userId: String, json: String): Result<Unit> = try {
+        val uid = requireMatchingUid(userId)
+        val docRef = db.collection("users").document(uid)
+            .collection("profile").document(AI_BRIEFING_PROFILE_ID)
+        val existing = docRef.get().await()
+        if (existing.exists()) {
+            docRef.update(
+                mapOf(
+                    "companyName" to "AI Briefing",
+                    "shortCode" to "AI",
+                    "sitesCsv" to "",
+                    "defaultSlipFooter" to json,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } else {
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "companyName" to "AI Briefing",
+                    "shortCode" to "AI",
+                    "ownerName" to "",
+                    "phone" to "",
+                    "email" to "",
+                    "address" to "",
+                    "gstNumber" to "",
+                    "panNumber" to "",
+                    "sitesCsv" to "",
+                    "defaultSlipFooter" to json,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        }
+        Result.success(Unit)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.WRITE, "users/$userId/profile/$AI_BRIEFING_PROFILE_ID")
+        Result.failure(e)
+    }
+
     private suspend fun updateSkillRegistryAssignments(userId: String, changes: Map<String, String>) {
         if (changes.isEmpty()) return
         val current = readSkillRegistry(userId)
@@ -2893,6 +2944,7 @@ class CrewBookRepository(
     companion object {
         const val LEGACY_PROFILE_DOC_ID = "business"
         const val SKILL_REGISTRY_PROFILE_ID = "cb_skill_registry"
+        const val AI_BRIEFING_PROFILE_ID = "cb_ai_briefing"
 
         fun isPermissionDenied(error: Throwable?): Boolean {
             if (error == null) return false

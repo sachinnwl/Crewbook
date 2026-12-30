@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AssignmentReturn
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
@@ -125,6 +126,8 @@ fun GstBillingScreen(
     var payingDoc by remember { mutableStateOf<GstDocument?>(null) }
     var showPaymentDialog by remember { mutableStateOf(false) }
     var deletingDoc by remember { mutableStateOf<GstDocument?>(null) }
+    var convertingQuote by remember { mutableStateOf<GstDocument?>(null) }
+    var issuingCnInvoice by remember { mutableStateOf<GstDocument?>(null) }
     var deletingParty by remember { mutableStateOf<GstParty?>(null) }
     var deletingItem by remember { mutableStateOf<GstItem?>(null) }
     var deletingPayment by remember { mutableStateOf<GstPayment?>(null) }
@@ -215,11 +218,17 @@ fun GstBillingScreen(
                             payingDoc = d
                             showPaymentDialog = true
                         },
-                        onConvertQuote = { q ->
-                            viewModel.convertQuoteToInvoice(q, firms.firstOrNull { it.id == q.firmId } ?: activeFirm)
-                        },
-                        onIssueCreditNote = { inv ->
-                            viewModel.issueCreditNote(inv, firms.firstOrNull { it.id == inv.firmId } ?: activeFirm)
+                        onConvertQuote = { q -> convertingQuote = q },
+                        onIssueCreditNote = { inv -> issuingCnInvoice = inv },
+                        onDuplicateDoc = { src ->
+                            val today = PayrollFormatters.todayIso()
+                            editingDoc = GstTaxEngine.duplicateAsDraft(
+                                doc = src,
+                                newDocId = "",
+                                todayIso = today,
+                                dueIso = GstBillingViewModel.addDaysIso(today, 30)
+                            )
+                            showDocEditor = true
                         }
                     )
                     1 -> GstPartiesTab(
@@ -270,7 +279,7 @@ fun GstBillingScreen(
                         firms = firms,
                         initialMonth = currentMonthKey,
                         onSaveFirmSettings = { firmId, fs -> viewModel.saveFirmSettings(firmId, fs) },
-                        onExportCsv = { m -> viewModel.exportMonthlyCsv(context, m) },
+                        onExportCsv = { m, fId -> viewModel.exportMonthlyCsv(context, m, fId) },
                         onExportBackup = { viewModel.exportBackupJson(context) },
                         onImportBackup = { json -> viewModel.importBackupJson(json) }
                     )
@@ -371,10 +380,14 @@ fun GstBillingScreen(
     }
 
     deletingDoc?.let { target ->
+        val linkedPays = snapshot.payments.filter { it.docId == target.id }
+        val orphanNote = if (linkedPays.isNotEmpty()) {
+            " Note: ${linkedPays.size} linked payment(s) (${PayrollFormatters.formatInr(linkedPays.sumOf { it.amount })}) will remain on-account in the party ledger."
+        } else ""
         FlagshipConfirmDialog(
             title = "Delete ${target.docType.shortLabel}?",
             message = "Remove ${target.docNumber.ifBlank { "this draft" }} from your GST register.",
-            detail = "Any stock deducted from Goods lines will be restored automatically. You can undo right after.",
+            detail = "Any stock deducted from Goods lines will be restored automatically. You can undo right after.$orphanNote",
             confirmLabel = "Delete",
             isDanger = true,
             onConfirm = {
@@ -382,6 +395,34 @@ fun GstBillingScreen(
                 deletingDoc = null
             },
             onDismiss = { deletingDoc = null }
+        )
+    }
+
+    convertingQuote?.let { quote ->
+        FlagshipConfirmDialog(
+            title = "Convert to Tax Invoice?",
+            message = "Convert ${quote.docNumber.ifBlank { "this quotation" }} for ${quote.partyName} (${PayrollFormatters.formatInr(quote.grandTotal)}) into a numbered Tax Invoice.",
+            detail = "Goods line items will deduct from current stock.",
+            confirmLabel = "Convert",
+            onConfirm = {
+                viewModel.convertQuoteToInvoice(quote, firms.firstOrNull { it.id == quote.firmId } ?: activeFirm)
+                convertingQuote = null
+            },
+            onDismiss = { convertingQuote = null }
+        )
+    }
+
+    issuingCnInvoice?.let { inv ->
+        FlagshipConfirmDialog(
+            title = "Issue Credit Note?",
+            message = "Create a Credit Note for ${inv.partyName} (${PayrollFormatters.formatInr(inv.grandTotal)}) linked to ${inv.docNumber}.",
+            detail = "Goods line items will be returned to stock automatically.",
+            confirmLabel = "Issue CN",
+            onConfirm = {
+                viewModel.issueCreditNote(inv, firms.firstOrNull { it.id == inv.firmId } ?: activeFirm)
+                issuingCnInvoice = null
+            },
+            onDismiss = { issuingCnInvoice = null }
         )
     }
 
@@ -528,7 +569,8 @@ private fun GstDocsTab(
     onPrintPdf: (GstDocument) -> Unit,
     onRecordPayment: (GstDocument) -> Unit,
     onConvertQuote: (GstDocument) -> Unit,
-    onIssueCreditNote: (GstDocument) -> Unit
+    onIssueCreditNote: (GstDocument) -> Unit,
+    onDuplicateDoc: (GstDocument) -> Unit
 ) {
     var search by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf<GstDocType?>(null) }
@@ -603,7 +645,8 @@ private fun GstDocsTab(
                         onPrintPdf = { onPrintPdf(doc) },
                         onRecordPayment = { onRecordPayment(doc) },
                         onConvertQuote = { onConvertQuote(doc) },
-                        onIssueCreditNote = { onIssueCreditNote(doc) }
+                        onIssueCreditNote = { onIssueCreditNote(doc) },
+                        onDuplicate = { onDuplicateDoc(doc) }
                     )
                 }
             }
@@ -620,7 +663,8 @@ private fun GstDocCard(
     onPrintPdf: () -> Unit,
     onRecordPayment: () -> Unit,
     onConvertQuote: () -> Unit,
-    onIssueCreditNote: () -> Unit
+    onIssueCreditNote: () -> Unit,
+    onDuplicate: () -> Unit
 ) {
     val statusColor = when (doc.status) {
         GstDocStatus.PAID -> Color(0xFF059669)
@@ -719,6 +763,9 @@ private fun GstDocCard(
             ) {
                 IconButton(onClick = onPrintPdf, modifier = Modifier.testTag("gst_doc_pdf_${doc.id}")) {
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Share A4 GST PDF", modifier = Modifier.size(20.dp))
+                }
+                IconButton(onClick = onDuplicate, modifier = Modifier.testTag("gst_doc_dup_${doc.id}")) {
+                    Icon(Icons.Rounded.ContentCopy, contentDescription = "Duplicate as Draft", modifier = Modifier.size(18.dp))
                 }
                 if (doc.docType == GstDocType.QUOTATION && doc.status != GstDocStatus.CONVERTED) {
                     IconButton(onClick = onConvertQuote, modifier = Modifier.testTag("gst_doc_convert_${doc.id}")) {

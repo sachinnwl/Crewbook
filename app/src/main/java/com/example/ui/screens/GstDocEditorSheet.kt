@@ -96,8 +96,14 @@ fun GstDocEditorDialog(
     var issueDate by remember { mutableStateOf(initialDoc.issueDate.ifBlank { PayrollFormatters.todayIso() }) }
     var dueDate by remember { mutableStateOf(initialDoc.dueDate.ifBlank { issueDate }) }
     var poNumber by remember { mutableStateOf(initialDoc.poNumber) }
+    var vehicleNumber by remember { mutableStateOf(initialDoc.vehicleNumber) }
+    var transportMode by remember { mutableStateOf(initialDoc.transportMode) }
+    var dispatchFrom by remember { mutableStateOf(initialDoc.dispatchFrom) }
+    var isTaxInclusive by remember { mutableStateOf(initialDoc.isTaxInclusive) }
+    var serviceChargePctText by remember { mutableStateOf("10") }
     var notes by remember { mutableStateOf(initialDoc.notes) }
     var isDraft by remember { mutableStateOf(initialDoc.status == GstDocStatus.DRAFT) }
+    val gstinCheck = remember(partyGstin) { GstTaxEngine.validateGstin(partyGstin) }
 
     val lines = remember {
         mutableStateListOf<GstLineItem>().apply {
@@ -114,7 +120,8 @@ fun GstDocEditorDialog(
     val previewDoc = remember(
         docType, docNumber, firmId, selectedFirm, firmSettings, siteLocation,
         partyId, partyName, partyGstin, partyPhone, partyAddress, posCode,
-        issueDate, dueDate, poNumber, notes, isDraft, lines.toList()
+        issueDate, dueDate, poNumber, vehicleNumber, transportMode, dispatchFrom,
+        isTaxInclusive, notes, isDraft, lines.toList()
     ) {
         GstTaxEngine.computeDocumentTotals(
             initialDoc.copy(
@@ -134,6 +141,10 @@ fun GstDocEditorDialog(
                 issueDate = issueDate,
                 dueDate = dueDate,
                 poNumber = poNumber.trim(),
+                vehicleNumber = vehicleNumber.trim().uppercase(),
+                transportMode = transportMode.trim(),
+                dispatchFrom = dispatchFrom.trim(),
+                isTaxInclusive = isTaxInclusive,
                 notes = notes.trim(),
                 status = if (isDraft) GstDocStatus.DRAFT else if (initialDoc.status == GstDocStatus.DRAFT) GstDocStatus.SENT else initialDoc.status,
                 lines = lines.filter { it.name.isNotBlank() || it.rate > 0.0 }
@@ -266,12 +277,22 @@ fun GstDocEditorDialog(
                         OutlinedTextField(
                             value = partyGstin,
                             onValueChange = {
-                                partyGstin = it.uppercase()
-                                if (it.length >= 2 && it.take(2).all { ch -> ch.isDigit() }) {
-                                    posCode = it.take(2)
+                                val up = it.uppercase().take(15)
+                                partyGstin = up
+                                if (up.length >= 2 && up.take(2).all { ch -> ch.isDigit() }) {
+                                    posCode = up.take(2)
                                 }
                             },
                             label = { Text("Buyer GSTIN") },
+                            isError = !gstinCheck.valid,
+                            supportingText = if (gstinCheck.message.isNotBlank()) {
+                                {
+                                    Text(
+                                        gstinCheck.message,
+                                        color = if (gstinCheck.valid) Color(0xFF059669) else MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            } else null,
                             singleLine = true,
                             modifier = Modifier.weight(1f)
                         )
@@ -333,34 +354,83 @@ fun GstDocEditorDialog(
                         )
                     }
 
-                    // One-Tap CrewBook Salary Sheet Bridge
-                    OutlinedButton(
-                        onClick = {
-                            val matchingSlips = salarySlips.filter {
-                                it.firmId == firmId &&
-                                    it.monthYear == currentMonthKey &&
-                                    it.sheetType == SalarySheetType.ACTUAL.name &&
-                                    (siteLocation.isBlank() || it.siteLocation.equals(siteLocation, ignoreCase = true))
-                            }
-                            val totalGross = matchingSlips.sumOf { it.grossEarnings }
-                            val prefill = GstTaxEngine.buildPrefillLinesFromPayroll(
-                                monthLabel = PayrollFormatters.monthLabelFromKey(currentMonthKey),
-                                siteLabel = siteLocation.ifBlank { DefaultSites.ALL_SITES },
-                                workerCount = matchingSlips.size,
-                                grossWageValue = totalGross,
-                                serviceChargePct = 10.0,
-                                gstRate = 18.0
-                            )
-                            if (prefill.isNotEmpty()) {
-                                lines.clear()
-                                lines.addAll(prefill)
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth().testTag("gst_prefill_salary_btn")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = vehicleNumber,
+                            onValueChange = { vehicleNumber = it.uppercase() },
+                            label = { Text("Vehicle No.") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = transportMode,
+                            onValueChange = { transportMode = it },
+                            label = { Text("Transport") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = dispatchFrom,
+                            onValueChange = { dispatchFrom = it },
+                            label = { Text("Dispatch From") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    // One-Tap CrewBook Salary Sheet Bridge (configurable service charge %)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.size(6.dp))
-                        Text("Pre-fill from ${PayrollFormatters.monthLabelFromKey(currentMonthKey)} Salary Sheet")
+                        OutlinedTextField(
+                            value = serviceChargePctText,
+                            onValueChange = { serviceChargePctText = it },
+                            label = { Text("Fee %") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.weight(0.32f)
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                val matchingSlips = salarySlips.filter {
+                                    it.firmId == firmId &&
+                                        it.monthYear == currentMonthKey &&
+                                        it.sheetType == SalarySheetType.ACTUAL.name &&
+                                        (siteLocation.isBlank() || it.siteLocation.equals(siteLocation, ignoreCase = true))
+                                }
+                                val totalGross = matchingSlips.sumOf { it.grossEarnings }
+                                val feePct = (serviceChargePctText.toDoubleOrNull() ?: 10.0).coerceIn(0.0, 100.0)
+                                val prefill = GstTaxEngine.buildPrefillLinesFromPayroll(
+                                    monthLabel = PayrollFormatters.monthLabelFromKey(currentMonthKey),
+                                    siteLabel = siteLocation.ifBlank { DefaultSites.ALL_SITES },
+                                    workerCount = matchingSlips.size,
+                                    grossWageValue = totalGross,
+                                    serviceChargePct = feePct,
+                                    gstRate = 18.0
+                                )
+                                if (prefill.isNotEmpty()) {
+                                    lines.clear()
+                                    lines.addAll(prefill)
+                                }
+                            },
+                            modifier = Modifier.weight(0.68f).height(54.dp).testTag("gst_prefill_salary_btn")
+                        ) {
+                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.size(4.dp))
+                            Text("Pre-fill ${PayrollFormatters.monthLabelFromKey(currentMonthKey)}", maxLines = 1)
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(
+                            selected = isTaxInclusive,
+                            onClick = { isTaxInclusive = !isTaxInclusive },
+                            enabled = docType.appliesGst,
+                            label = { Text("Rates include GST") },
+                            modifier = Modifier.testTag("gst_inclusive_toggle")
+                        )
                     }
 
                     // Line Items Header + Item Catalog Picker
@@ -543,7 +613,7 @@ fun GstDocEditorDialog(
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                     Button(
                         onClick = { onSave(previewDoc, selectedFirm) },
-                        enabled = !isBusy && previewDoc.partyName.isNotBlank() && previewDoc.lines.isNotEmpty(),
+                        enabled = !isBusy && gstinCheck.valid && previewDoc.partyName.isNotBlank() && previewDoc.lines.isNotEmpty(),
                         modifier = Modifier.weight(1.4f).testTag("gst_save_doc_btn")
                     ) { Text(if (isBusy) "Saving..." else "Save Document") }
                 }

@@ -175,10 +175,14 @@ html, body {
 .approval-banner.err { background: var(--danger-soft); color: var(--danger); border-color: rgba(190, 18, 60, 0.2); }
 .pulse-dot {
   width: 8px; height: 8px; border-radius: 50%; background: var(--primary);
-  animation: cbPulse 1.4s ease-in-out infinite;
+  box-shadow: 0 0 0 3px rgba(4, 120, 87, 0.14);
+  animation: cbBreath 4s ease-in-out infinite;
 }
-.approval-banner.err .pulse-dot { background: var(--danger); animation: none; }
-@keyframes cbPulse { 0%, 100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.15); } }
+.approval-banner.err .pulse-dot { background: var(--danger); box-shadow: none; animation: none; }
+@keyframes cbBreath {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(5, 150, 105, 0.10); }
+  50% { box-shadow: 0 0 0 6px rgba(5, 150, 105, 0.24); }
+}
 .approval-divider {
   display: flex; align-items: center; gap: 10px; margin: 16px 0 12px;
   font-size: 10px; font-weight: 700; letter-spacing: 0.08em; color: var(--muted);
@@ -253,8 +257,12 @@ html, body {
 }
 .sync-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
 .sync-pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex-shrink: 0; }
-.sync-pill.online .dot { background: var(--success); box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.16); }
-.sync-pill.error .dot { background: var(--danger); }
+.sync-pill.online .dot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.14);
+  animation: cbBreath 4s ease-in-out infinite;
+}
+.sync-pill.error .dot { background: var(--danger); animation: none; }
 
 /* Collapsed Sidebar Rail */
 @media (min-width: 821px) {
@@ -347,7 +355,15 @@ html, body {
 .global-status-pill.ok { background: var(--success-soft); color: var(--success); border-color: rgba(5, 150, 105, 0.24); }
 .global-status-pill.warn { background: var(--warn-soft); color: var(--warn); border-color: rgba(180, 83, 9, 0.26); }
 .global-status-pill.crit { background: var(--danger-soft); color: var(--danger); border-color: rgba(190, 18, 60, 0.26); }
-.global-status-pill .pulse { width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: cbPulse 1.6s ease-in-out infinite; }
+.global-status-pill .pulse {
+  width: 7px; height: 7px; border-radius: 50%; background: currentColor;
+  animation: cbStatusBreath 4s ease-in-out infinite;
+}
+.global-status-pill.crit .pulse, .global-status-pill.warn .pulse { animation: none; }
+@keyframes cbStatusBreath {
+  0%, 100% { opacity: 0.72; box-shadow: 0 0 0 1px currentColor; }
+  50% { opacity: 1; box-shadow: 0 0 0 3.5px rgba(5, 150, 105, 0.22); }
+}
 
 /* Semantic Category Squircle Icon Tiles */
 .ico-tile {
@@ -737,9 +753,54 @@ td.num, th.num { text-align: right; font-family: var(--font-mono); font-variant-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+/* v4.4 Per-Site Rate Card Tabs, AI Briefing Card & Parity Banner */
+.site-tab-strip {
+  display: flex; align-items: center; gap: 6px; overflow-x: auto; padding-bottom: 4px;
+  scrollbar-width: thin;
+}
+.site-tab-pill {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  height: 34px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.site-tab-pill:hover { border-color: var(--primary); }
+.site-tab-pill.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.site-tab-count {
+  font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+  padding: 1px 6px; border-radius: 999px;
+  background: rgba(100, 116, 139, 0.14); color: inherit;
+}
+.site-tab-pill.active .site-tab-count { background: rgba(255, 255, 255, 0.22); color: #fff; }
+.inherited-card {
+  background: var(--surface-alt);
+  border: 1px dashed var(--border-strong);
+  opacity: 0.92;
+}
+.ai-briefing-card {
+  background: linear-gradient(135deg, rgba(5, 150, 105, 0.08), rgba(67, 56, 202, 0.05));
+  border: 1px solid rgba(5, 150, 105, 0.26);
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+.ai-briefing-bullet {
+  display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.45;
+  padding: 4px 0;
+}
+.version-drift-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 8px 14px; font-size: 12.5px; font-weight: 600;
+  background: var(--warn-soft); color: var(--warn);
+  border-bottom: 1px solid rgba(180, 83, 9, 0.22);
+}
+.gst-field-err { font-size: 11px; color: var(--danger); margin-top: 2px; font-weight: 600; }
+.gst-field-ok { font-size: 11px; color: var(--success); margin-top: 2px; font-weight: 600; }
+
+/* Print */
 @media print {
   body { background: #fff !important; color: #000 !important; }
-  .app-shell, .auth-screen, .modal-backdrop, .dialog-backdrop, .qj-backdrop, .toast-stack, .sync-status-bar { display: none !important; }
+  .app-shell, .auth-screen, .modal-backdrop, .dialog-backdrop, .qj-backdrop, .toast-stack, .sync-status-bar, .version-drift-banner { display: none !important; }
   .print-only { display: block !important; padding: 16px; font-size: 12px; }
   .print-sheet { page-break-after: always; border: 1px solid #333; padding: 16px; margin-bottom: 16px; }
   .print-sheet:last-child { page-break-after: auto; }

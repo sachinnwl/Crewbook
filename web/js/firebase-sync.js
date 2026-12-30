@@ -139,10 +139,11 @@ export const ALLOWED_FIELDS = {
 
 export const COLLECTIONS = Object.keys(ALLOWED_FIELDS);
 export const SKILL_REGISTRY_ID = "cb_skill_registry";
+export const AI_BRIEFING_DOC_ID = "cb_ai_briefing";
 export const GST_DOC_PREFIX = "cb_gst_";
 export function isInternalProfileDocId(id) {
   const s = String(id || "");
-  return s === "business" || s === SKILL_REGISTRY_ID || s.startsWith(GST_DOC_PREFIX);
+  return s === "business" || s === SKILL_REGISTRY_ID || s === AI_BRIEFING_DOC_ID || s.startsWith(GST_DOC_PREFIX);
 }
 
 export function isPermissionDenied(err) {

@@ -149,4 +149,119 @@ class GstTaxEngineTest {
         assertEquals(200000.0, lines[0].rate, 0.01)
         assertEquals(20000.0, lines[1].rate, 0.01)
     }
+
+    @Test
+    fun validateGstin_checksFormatAndOptionalBlank() {
+        assertTrue(GstTaxEngine.validateGstin("").valid)
+        val validMh = GstTaxEngine.validateGstin("27ABCDE1234F1Z5")
+        assertTrue(validMh.valid)
+        assertEquals("27", validMh.stateCode)
+        assertFalse(GstTaxEngine.validateGstin("27ABCDE1234F").valid)
+        assertFalse(GstTaxEngine.validateGstin("99ZZZZZ9999Z9Z9").valid)
+    }
+
+    @Test
+    fun buildUpiPaymentUri_encodesParams() {
+        val uri = GstTaxEngine.buildUpiPaymentUri("merchant@upi", "Utility Services", 11800.5, "INV/UES/001")
+        assertTrue(uri.startsWith("upi://pay?"))
+        assertTrue(uri.contains("pa=merchant%40upi") || uri.contains("pa=merchant@upi"))
+        assertTrue(uri.contains("am=11800.50"))
+        assertTrue(uri.contains("cu=INR"))
+    }
+
+    @Test
+    fun exactDaysBetween_handlesMonthAndLeapYearBoundaries() {
+        assertEquals(1L, GstTaxEngine.exactDaysBetween("2024-02-28", "2024-02-29"))
+        assertEquals(2L, GstTaxEngine.exactDaysBetween("2024-02-28", "2024-03-01"))
+        assertEquals(1L, GstTaxEngine.exactDaysBetween("2025-02-28", "2025-03-01"))
+        assertEquals(31L, GstTaxEngine.exactDaysBetween("2026-01-01", "2026-02-01"))
+        assertEquals(0L, GstTaxEngine.exactDaysBetween("2026-05-10", "2026-05-10"))
+    }
+
+    @Test
+    fun taxInclusiveInvoice_backCalculatesTaxableAndSplitTaxes() {
+        val intra = GstTaxEngine.computeDocumentTotals(
+            GstDocument(
+                id = "inc1",
+                docType = GstDocType.TAX_INVOICE,
+                firmStateCode = "27",
+                placeOfSupplyCode = "27",
+                issueDate = "2026-12-29",
+                isTaxInclusive = true,
+                lines = listOf(GstLineItem(name = "Service", quantity = 1.0, rate = 1180.0, gstRate = 18.0))
+            )
+        )
+        assertEquals(1000.0, intra.taxableTotal, 0.01)
+        assertEquals(90.0, intra.cgstTotal, 0.01)
+        assertEquals(90.0, intra.sgstTotal, 0.01)
+        assertEquals(1180.0, intra.grandTotal, 0.01)
+
+        val inter = GstTaxEngine.computeDocumentTotals(
+            GstDocument(
+                id = "inc2",
+                docType = GstDocType.TAX_INVOICE,
+                firmStateCode = "27",
+                placeOfSupplyCode = "24",
+                issueDate = "2026-12-29",
+                isTaxInclusive = true,
+                lines = listOf(GstLineItem(name = "Goods", quantity = 1.0, rate = 1120.0, gstRate = 12.0))
+            )
+        )
+        assertEquals(1000.0, inter.taxableTotal, 0.01)
+        assertEquals(120.0, inter.igstTotal, 0.01)
+        assertEquals(1120.0, inter.grandTotal, 0.01)
+    }
+
+    @Test
+    fun duplicateAsDraft_resetsStatusPaidAndDates() {
+        val orig = GstDocument(
+            id = "orig1",
+            firmId = "utility",
+            docType = GstDocType.TAX_INVOICE,
+            docNumber = "INV/UES/2026-27/010",
+            status = GstDocStatus.PAID,
+            paidAmount = 5000.0,
+            grandTotal = 5000.0,
+            issueDate = "2026-12-01",
+            dueDate = "2026-12-15",
+            transportMode = "Road",
+            dispatchFrom = "Pune",
+            vehicleNumber = "MH12AB1234",
+            isTaxInclusive = true,
+            lines = listOf(GstLineItem(name = "Work", quantity = 1.0, rate = 5000.0, gstRate = 18.0))
+        )
+        val dup = GstTaxEngine.duplicateAsDraft(orig, "dup1", "2026-12-30", "2027-01-14")
+        assertEquals("dup1", dup.id)
+        assertEquals(GstDocStatus.DRAFT, dup.status)
+        assertEquals("", dup.docNumber)
+        assertEquals(0.0, dup.paidAmount, 0.001)
+        assertEquals("2026-12-30", dup.issueDate)
+        assertEquals("2027-01-14", dup.dueDate)
+        assertEquals("Road", dup.transportMode)
+        assertTrue(dup.isTaxInclusive)
+    }
+
+    @Test
+    fun stockValuation_andFirmScopedMonthlySummary() {
+        val items = listOf(
+            com.example.data.model.GstItem(id = "i1", type = GstItemType.GOODS, name = "Helmet", currentStock = 10.0, purchasePrice = 150.0, salePrice = 250.0),
+            com.example.data.model.GstItem(id = "i2", type = GstItemType.SERVICE, name = "Labor", currentStock = 0.0, purchasePrice = 500.0, salePrice = 800.0)
+        )
+        val valuation = GstTaxEngine.computeStockValuation(items)
+        assertEquals(1500.0, valuation.totalValue, 0.01)
+        assertEquals(1, valuation.goodsCount)
+
+        val d1 = GstTaxEngine.computeDocumentTotals(
+            GstDocument(id = "u1", firmId = "utility", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-10",
+                lines = listOf(GstLineItem(name = "A", quantity = 1.0, rate = 1000.0, gstRate = 18.0)))
+        )
+        val d2 = GstTaxEngine.computeDocumentTotals(
+            GstDocument(id = "v1", firmId = "vedant", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-12",
+                lines = listOf(GstLineItem(name = "B", quantity = 1.0, rate = 2000.0, gstRate = 18.0)))
+        )
+        val sumAll = GstTaxEngine.buildMonthlySummary(listOf(d1, d2), "2026-12")
+        val sumUtil = GstTaxEngine.buildMonthlySummary(listOf(d1, d2), "2026-12", "utility")
+        assertEquals(3000.0, sumAll.taxableTotal, 0.01)
+        assertEquals(1000.0, sumUtil.taxableTotal, 0.01)
+    }
 }

@@ -21,6 +21,7 @@ import com.example.data.model.PartyLedgerEntry
 import com.example.data.model.PartyLedgerSummary
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Calendar
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.floor
@@ -90,10 +91,95 @@ object GstTaxEngine {
         return s != p
     }
 
+    data class GstinValidation(val valid: Boolean, val message: String, val stateCode: String = "")
+    data class StockValuation(val totalValue: Double, val goodsCount: Int, val lowStockCount: Int)
+
+    private val GSTIN_REGEX = Regex("^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
+
+    fun validateGstin(gstin: String): GstinValidation {
+        val clean = gstin.trim().uppercase(Locale.US)
+        if (clean.isEmpty()) return GstinValidation(true, "")
+        val prefix = if (clean.length >= 2 && clean[0].isDigit() && clean[1].isDigit()) clean.take(2) else ""
+        if (clean.length != 15) {
+            return GstinValidation(false, "GSTIN must be 15 characters (${clean.length}/15)", prefix)
+        }
+        if (!GSTIN_REGEX.matches(clean)) {
+            return GstinValidation(false, "Invalid GSTIN format (e.g. 27ABCDE1234F1Z5)", prefix)
+        }
+        val state = com.example.data.model.IndianStates.ALL.firstOrNull { it.code == prefix }
+            ?: return GstinValidation(false, "Unknown state code \"$prefix\"", "")
+        return GstinValidation(true, "Valid · ${state.code} - ${state.name}", state.code)
+    }
+
+    fun buildUpiPaymentUri(upiId: String, firmName: String, amount: Double, docNumber: String): String {
+        val pa = upiId.trim()
+        if (pa.isBlank() || !pa.contains("@")) return ""
+        val pn = java.net.URLEncoder.encode(firmName.ifBlank { "CrewBook" }.take(40), "UTF-8")
+        val tn = java.net.URLEncoder.encode((if (docNumber.isNotBlank()) "Inv $docNumber" else "Invoice Payment").take(40), "UTF-8")
+        val am = round2(amount.coerceAtLeast(0.0))
+        val amtPart = if (am > 0.0) String.format(Locale.US, "&am=%.2f", am) else ""
+        return "upi://pay?pa=${java.net.URLEncoder.encode(pa, "UTF-8")}&pn=$pn$amtPart&tn=$tn&cu=INR"
+    }
+
+    /** Exact calendar days difference (toIso - fromIso) using midnight Calendar math. */
+    fun exactDaysBetween(fromIso: String, toIso: String): Long {
+        fun toMidnightMs(iso: String): Long? {
+            val p = iso.trim().take(10).split("-")
+            if (p.size != 3) return null
+            val y = p[0].toIntOrNull() ?: return null
+            val m = p[1].toIntOrNull() ?: return null
+            val d = p[2].toIntOrNull() ?: return null
+            val cal = Calendar.getInstance(Locale.US).apply {
+                clear()
+                set(y, (m - 1).coerceIn(0, 11), d.coerceIn(1, 31), 0, 0, 0)
+            }
+            return cal.timeInMillis
+        }
+        val f = toMidnightMs(fromIso) ?: return 0L
+        val t = toMidnightMs(toIso) ?: return 0L
+        return (t - f) / 86_400_000L
+    }
+
+    fun computeStockValuation(items: List<GstItem>): StockValuation {
+        var total = 0.0
+        var count = 0
+        var low = 0
+        for (it in items) {
+            if (it.type != GstItemType.GOODS) continue
+            count++
+            val qty = it.currentStock.coerceAtLeast(0.0)
+            val cost = if (it.purchasePrice > 0.0) it.purchasePrice else it.salePrice
+            total += qty * cost
+            if (it.isLowStock) low++
+        }
+        return StockValuation(round2(total), count, low)
+    }
+
+    fun duplicateAsDraft(
+        doc: GstDocument,
+        newDocId: String,
+        todayIso: String,
+        dueIso: String
+    ): GstDocument = computeDocumentTotals(
+        doc.copy(
+            id = newDocId,
+            docNumber = "",
+            fyKey = financialYearKey(todayIso),
+            issueDate = todayIso,
+            dueDate = dueIso,
+            linkedDocId = "",
+            linkedDocNumber = "",
+            paidAmount = 0.0,
+            status = GstDocStatus.DRAFT,
+            updatedAtMs = System.currentTimeMillis()
+        )
+    )
+
     fun computeLine(
         line: GstLineItem,
         docType: GstDocType,
-        interState: Boolean
+        interState: Boolean,
+        isTaxInclusive: Boolean = false
     ): GstLineItem {
         val qty = if (line.quantity.isFinite() && line.quantity >= 0.0) line.quantity else 0.0
         val rate = if (line.rate.isFinite() && line.rate >= 0.0) line.rate else 0.0
@@ -102,7 +188,12 @@ object GstTaxEngine {
 
         val gross = round2(qty * rate)
         val discount = round2(gross * (discPct / 100.0))
-        val taxable = round2((gross - discount).coerceAtLeast(0.0))
+        val netEntered = round2((gross - discount).coerceAtLeast(0.0))
+        val taxable = if (isTaxInclusive && docType.appliesGst && gstRate > 0.0) {
+            round2(netEntered / (1.0 + gstRate / 100.0))
+        } else {
+            netEntered
+        }
 
         val cgstRate: Double
         val sgstRate: Double
@@ -116,12 +207,19 @@ object GstTaxEngine {
             cgstAmt = 0.0; sgstAmt = 0.0; igstAmt = 0.0
         } else if (interState) {
             cgstRate = 0.0; sgstRate = 0.0; igstRate = gstRate
-            cgstAmt = 0.0; sgstAmt = 0.0; igstAmt = round2(taxable * gstRate / 100.0)
+            cgstAmt = 0.0; sgstAmt = 0.0
+            igstAmt = if (isTaxInclusive) round2(netEntered - taxable) else round2(taxable * gstRate / 100.0)
         } else {
             val half = round2(gstRate / 2.0)
             cgstRate = half; sgstRate = half; igstRate = 0.0
-            cgstAmt = round2(taxable * half / 100.0)
-            sgstAmt = round2(taxable * half / 100.0)
+            if (isTaxInclusive) {
+                val totalTax = round2(netEntered - taxable)
+                cgstAmt = round2(totalTax / 2.0)
+                sgstAmt = round2(totalTax - cgstAmt)
+            } else {
+                cgstAmt = round2(taxable * half / 100.0)
+                sgstAmt = round2(taxable * half / 100.0)
+            }
             igstAmt = 0.0
         }
 
@@ -148,7 +246,7 @@ object GstTaxEngine {
         val sellerState = inferStateCodeFromGstin(doc.firmGstin, doc.firmStateCode)
         val posState = doc.placeOfSupplyCode.trim().padStart(2, '0').ifBlank { sellerState }
         val interState = isInterState(sellerState, posState)
-        val computedLines = doc.lines.map { computeLine(it, doc.docType, interState) }
+        val computedLines = doc.lines.map { computeLine(it, doc.docType, interState, doc.isTaxInclusive) }
 
         val subtotal = round2(computedLines.sumOf { it.grossAmount })
         val discountTotal = round2(computedLines.sumOf { it.discountAmount })
@@ -368,9 +466,10 @@ object GstTaxEngine {
         }.sortedBy { it.hsnSac }
     }
 
-    fun buildMonthlySummary(docs: List<GstDocument>, monthYear: String): GstMonthlySummary {
+    fun buildMonthlySummary(docs: List<GstDocument>, monthYear: String, firmId: String = ""): GstMonthlySummary {
         val filtered = docs.filter {
             it.issueDate.startsWith(monthYear) &&
+                (firmId.isBlank() || it.firmId == firmId) &&
                 it.status != GstDocStatus.DRAFT &&
                 it.status != GstDocStatus.CANCELLED &&
                 (it.docType == GstDocType.TAX_INVOICE || it.docType == GstDocType.CREDIT_NOTE || it.docType == GstDocType.BILL_OF_SUPPLY)
@@ -821,6 +920,9 @@ object GstTaxEngine {
                 put("linkedDocNumber", d.linkedDocNumber)
                 put("poNumber", d.poNumber)
                 put("vehicleNumber", d.vehicleNumber)
+                put("transportMode", d.transportMode)
+                put("dispatchFrom", d.dispatchFrom)
+                put("isTaxInclusive", d.isTaxInclusive)
                 put("lines", linesArr)
                 put("subtotal", d.subtotal)
                 put("discountTotal", d.discountTotal)
@@ -894,6 +996,9 @@ object GstTaxEngine {
                     linkedDocNumber = o.optString("linkedDocNumber"),
                     poNumber = o.optString("poNumber"),
                     vehicleNumber = o.optString("vehicleNumber"),
+                    transportMode = o.optString("transportMode"),
+                    dispatchFrom = o.optString("dispatchFrom"),
+                    isTaxInclusive = o.optBoolean("isTaxInclusive", false),
                     lines = lines,
                     subtotal = o.optDouble("subtotal", 0.0),
                     discountTotal = o.optDouble("discountTotal", 0.0),

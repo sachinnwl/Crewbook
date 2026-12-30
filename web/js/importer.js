@@ -219,8 +219,9 @@ function buildMatcher(employees) {
   };
 }
 
-export function renderAllInOneImporter(el, ctx) {
+export function renderAllInOneImporter(el, ctx, initialTab = "") {
   const firms = ctx.firms();
+  const focusTab = String(initialTab || "").toUpperCase();
   let expFirmId = ctx.firmId === ALL_FIRMS_ID ? firms[0].id : ctx.firmId;
   let expSite = ctx.site;
   let expPrefill = true;
@@ -543,10 +544,10 @@ export function renderAllInOneImporter(el, ctx) {
             <button type="button" class="chip ${!expPrefill ? "active" : ""}" id="exp-mode-blank">Blank Template</button>
           </div>
           <button type="button" class="btn btn-primary btn-lg" id="btn-export-all">Export All-in-One Excel (6 Tabs)</button>
-          <div class="small muted" style="margin:12px 0 6px;font-weight:600">Or download a single tab:</div>
+          <div class="small muted" style="margin:12px 0 6px;font-weight:600">${focusTab ? `Quick focus: ${esc(focusTab.replace("_", " "))} — or download any tab:` : "Or download a single tab:"}</div>
           <div class="row">
             ${[["EMPLOYEES", "Employees"], ["ACTUAL_RATES", "Actual Rates"], ["COMPLIANCE_RATES", "Comp. Rates"], ["MANDAYS", "Mandays & OT"], ["ADVANCES", "Advances"], ["BANK", "Bank Details"]].map(([k, l]) =>
-              `<button type="button" class="btn btn-sm" data-exp-single="${k}">${l}</button>`
+              `<button type="button" class="btn btn-sm ${focusTab === k ? "btn-primary" : ""}" data-exp-single="${k}">${l}</button>`
             ).join("")}
           </div>
         </div>

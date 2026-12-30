@@ -67,6 +67,7 @@ import com.example.ui.components.CategoryTone
 import com.example.ui.components.CompactEmptyState
 import com.example.ui.theme.JetBrainsMono
 import com.example.ui.viewmodel.GstKpiStats
+import com.example.util.GstTaxEngine
 
 @Composable
 fun GstItemsTab(
@@ -77,6 +78,11 @@ fun GstItemsTab(
     onAdjustStock: (String, Double, GstStockMoveType, String) -> Unit
 ) {
     var adjustingItem by remember { mutableStateOf<GstItem?>(null) }
+    var lowStockOnly by remember { mutableStateOf(false) }
+    val valuation = remember(snapshot.items) { GstTaxEngine.computeStockValuation(snapshot.items) }
+    val visibleItems = remember(snapshot.items, lowStockOnly) {
+        if (lowStockOnly) snapshot.items.filter { it.isLowStock } else snapshot.items
+    }
 
     if (snapshot.items.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
@@ -95,7 +101,40 @@ fun GstItemsTab(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(snapshot.items, key = { it.id }) { item ->
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                            Text("Stock Value (${valuation.goodsCount} Goods)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(PayrollFormatters.formatInr(valuation.totalValue), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    FilterChip(
+                        selected = lowStockOnly,
+                        onClick = { lowStockOnly = !lowStockOnly },
+                        label = { Text("Low Stock (${valuation.lowStockCount})") },
+                        modifier = Modifier.testTag("gst_low_stock_filter")
+                    )
+                }
+            }
+            if (visibleItems.isEmpty() && lowStockOnly) {
+                item {
+                    Text(
+                        "No low-stock items — all stocked goods are above their threshold.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                }
+            }
+            items(visibleItems, key = { it.id }) { item ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().testTag("gst_item_card_${item.id}"),
                     shape = RoundedCornerShape(14.dp),
@@ -442,12 +481,27 @@ fun GstPaymentDialog(
                     }
                 }
                 OutlinedTextField(value = refNo, onValueChange = { refNo = it }, label = { Text("UTR / Cheque / Ref No.") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                val enteredAmt = amount.toDoubleOrNull() ?: 0.0
+                val isOverpay = prefillDoc != null && direction == GstPaymentDirection.RECEIPT_IN && enteredAmt > prefillDoc.balanceDue + 0.5
+                if (isOverpay) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0xFFD97706).copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            "Overpayment: exceeds balance due (${PayrollFormatters.formatInr(prefillDoc!!.balanceDue)}). Extra ${PayrollFormatters.formatInr(enteredAmt - prefillDoc.balanceDue)} stays as advance credit in party ledger.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF92400E),
+                            modifier = Modifier.padding(8.dp)
+                        )
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                     Button(
                         onClick = {
-                            val amt = amount.toDoubleOrNull() ?: 0.0
-                            if (amt > 0 && partyName.isNotBlank()) {
+                            if (enteredAmt > 0 && partyName.isNotBlank()) {
                                 onSave(
                                     GstPayment(
                                         partyId = partyId,
@@ -456,7 +510,7 @@ fun GstPaymentDialog(
                                         docNumber = docNumber,
                                         firmId = prefillDoc?.firmId ?: defaultFirmId,
                                         direction = direction,
-                                        amount = amt,
+                                        amount = enteredAmt,
                                         mode = mode,
                                         referenceNo = refNo.trim(),
                                         paymentDate = payDate.trim()
@@ -464,9 +518,9 @@ fun GstPaymentDialog(
                                 )
                             }
                         },
-                        enabled = !isBusy && (amount.toDoubleOrNull() ?: 0.0) > 0 && partyName.isNotBlank(),
+                        enabled = !isBusy && enteredAmt > 0 && partyName.isNotBlank(),
                         modifier = Modifier.weight(1f).testTag("gst_save_payment_btn")
-                    ) { Text("Save") }
+                    ) { Text(if (isOverpay) "Save Anyway" else "Save") }
                 }
             }
         }

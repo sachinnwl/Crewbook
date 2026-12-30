@@ -1,4 +1,4 @@
-// CrewBook v4.2 — Desktop GST Billing, Ledgers & Inventory Workspace
+// CrewBook v4.4 — Desktop GST Billing, Ledgers & Inventory Workspace
 import {
   GST_DOC_ID_SETTINGS,
   GST_DOC_ID_PARTIES,
@@ -19,6 +19,9 @@ import {
   financialYearKey,
   shardDocIdForFy,
   inferStateCode,
+  validateGstin,
+  computeStockValuation,
+  duplicateAsDraft,
   getFirmSettings,
   computeDocumentTotals,
   resolveDocStatus,
@@ -36,7 +39,9 @@ let activeSubTab = "docs";
 let docTypeFilter = "ALL";
 let docSearch = "";
 let partyTypeFilter = "ALL";
+let lowStockOnly = false;
 let summaryMonth = "";
+let summaryFirmId = "";
 
 function mkId(prefix) {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
@@ -206,6 +211,7 @@ function renderDocsTab(body, rootEl, ctx, gst, firms) {
                 <td><span class="badge ${sCls}">${escHtml(d.status)}</span></td>
                 <td style="white-space:nowrap">
                   <button class="btn btn-sm" data-dpdf="${d.id}" title="Print / PDF">PDF</button>
+                  <button class="btn btn-sm" data-ddup="${d.id}" title="Duplicate as fresh Draft">Dup</button>
                   ${d.docType === "QUOTATION" && d.status !== "CONVERTED" ? `<button class="btn btn-sm" data-dconv="${d.id}" title="Convert to Tax Invoice">→ Inv</button>` : ""}
                   ${(d.docType === "TAX_INVOICE" || d.docType === "BILL_OF_SUPPLY") && due > 0.5 ? `<button class="btn btn-sm btn-primary" data-dpay="${d.id}">Pay</button>` : ""}
                   ${d.docType === "TAX_INVOICE" && d.status !== "DRAFT" ? `<button class="btn btn-sm" data-dcn="${d.id}" title="Issue Credit Note">CN</button>` : ""}
@@ -252,10 +258,24 @@ function renderDocsTab(body, rootEl, ctx, gst, firms) {
   body.querySelectorAll("[data-dpay]").forEach((b) => {
     b.onclick = () => openPaymentModal(rootEl, ctx, gst.documents.find((x) => x.id === b.dataset.dpay));
   });
+  body.querySelectorAll("[data-ddup]").forEach((b) => {
+    b.onclick = () => {
+      const src = gst.documents.find((x) => x.id === b.dataset.ddup);
+      if (!src) return;
+      openDocEditor(rootEl, ctx, duplicateAsDraft(src));
+    };
+  });
   body.querySelectorAll("[data-dconv]").forEach((b) => {
     b.onclick = async () => {
       const q = gst.documents.find((x) => x.id === b.dataset.dconv);
       if (!q) return;
+      const ok = await ctx.confirm({
+        title: `Convert ${q.docNumber || "Quotation"} to Tax Invoice?`,
+        message: `Creates a numbered Tax Invoice for ${q.partyName} (${fmtInr(q.grandTotal)}) and marks this quotation Converted.`,
+        detail: "Goods line items will deduct from current stock.",
+        confirmLabel: "Convert to Invoice"
+      });
+      if (!ok) return;
       const today = new Date().toISOString().slice(0, 10);
       const due = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
       await persistDocument(ctx, {
@@ -270,6 +290,13 @@ function renderDocsTab(body, rootEl, ctx, gst, firms) {
     b.onclick = async () => {
       const inv = gst.documents.find((x) => x.id === b.dataset.dcn);
       if (!inv) return;
+      const ok = await ctx.confirm({
+        title: `Issue Credit Note for ${inv.docNumber || "Invoice"}?`,
+        message: `Creates a Credit Note for ${inv.partyName} (${fmtInr(inv.grandTotal)}) linked to this invoice.`,
+        detail: "Any Goods line items will be returned to stock automatically.",
+        confirmLabel: "Issue Credit Note"
+      });
+      if (!ok) return;
       const today = new Date().toISOString().slice(0, 10);
       await persistDocument(ctx, {
         ...inv, id: "", docType: "CREDIT_NOTE", docNumber: "", issueDate: today, dueDate: today,
@@ -284,10 +311,14 @@ function renderDocsTab(body, rootEl, ctx, gst, firms) {
     b.onclick = async () => {
       const doc = gst.documents.find((x) => x.id === b.dataset.ddel);
       if (!doc) return;
+      const linkedPays = gst.payments.filter((p) => p.docId === doc.id);
+      const orphanWarn = linkedPays.length
+        ? ` Warning: ${linkedPays.length} linked payment(s) (${fmtInr(linkedPays.reduce((s, p) => s + (Number(p.amount) || 0), 0))}) remain on-account in the party ledger.`
+        : "";
       const ok = await ctx.confirm({
         title: `Delete ${doc.docNumber || "GST Document"}?`,
         message: "This removes the document from your register.",
-        detail: "Any stock deducted by Goods lines will be restored automatically.",
+        detail: `Any stock deducted by Goods lines will be restored automatically.${orphanWarn}`,
         confirmLabel: "Delete Document",
         danger: true
       });
@@ -415,6 +446,10 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     issueDate: initial.issueDate || today,
     dueDate: initial.dueDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
     poNumber: initial.poNumber || "",
+    vehicleNumber: initial.vehicleNumber || "",
+    transportMode: initial.transportMode || "",
+    dispatchFrom: initial.dispatchFrom || "",
+    isTaxInclusive: Boolean(initial.isTaxInclusive),
     notes: initial.notes || "",
     status: initial.status || "SENT",
     paidAmount: initial.paidAmount || 0,
@@ -432,12 +467,43 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     840
   );
 
+  const updateTotalsLive = () => {
+    const firm = firms.find((f) => f.id === working.firmId) || firms[0];
+    working.firmGstin = firm?.gstNumber || "";
+    working.firmStateCode = inferStateCode(firm?.gstNumber, getFirmSettings(gst.settings, firm?.id, firm?.gstNumber).stateCode);
+    const preview = computeDocumentTotals(working);
+    const appliesGst = GST_DOC_TYPE_MAP[working.docType]?.appliesGst !== false;
+    preview.lines.forEach((pl, i) => {
+      const cell = modal.querySelector(`[data-ltotal="${i}"]`);
+      if (cell) cell.textContent = fmtInr(pl.lineTotal || 0);
+    });
+    const box = modal.querySelector("#ged-totals-box");
+    if (box) {
+      box.innerHTML = `
+        <div style="display:flex;justify-content:space-between;font-size:12.5px"><span>Taxable Value</span><b class="mono">${fmtInr(preview.taxableTotal)}</b></div>
+        ${appliesGst ? (preview.isInterState
+          ? `<div style="display:flex;justify-content:space-between;font-size:12.5px"><span>IGST (Inter-State)</span><b class="mono">${fmtInr(preview.igstTotal)}</b></div>`
+          : `<div style="display:flex;justify-content:space-between;font-size:12.5px"><span>CGST</span><b class="mono">${fmtInr(preview.cgstTotal)}</b></div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span>SGST</span><b class="mono">${fmtInr(preview.sgstTotal)}</b></div>`) : `<div class="muted" style="font-size:11.5px">Zero-tax commercial document</div>`}
+        ${Math.abs(preview.roundOff || 0) > 0.001 ? `<div style="display:flex;justify-content:space-between;font-size:12px" class="muted"><span>Round Off</span><span class="mono">${preview.roundOff >= 0 ? "+" : ""}${preview.roundOff.toFixed(2)}</span></div>` : ""}
+        <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:800;border-top:1px solid var(--border);margin-top:6px;padding-top:6px;color:#059669"><span>Grand Total</span><span class="mono">${fmtInr(preview.grandTotal)}</span></div>
+        <div class="muted" style="font-size:11px;margin-top:3px">${escHtml(preview.amountInWords)}</div>
+      `;
+    }
+    const gstat = modal.querySelector("#ged-gstin-msg");
+    if (gstat) {
+      const v = validateGstin(working.partyGstin);
+      gstat.className = v.message ? (v.valid ? "gst-field-ok" : "gst-field-err") : "";
+      gstat.textContent = v.message;
+    }
+  };
+
   const rerender = () => {
     const firm = firms.find((f) => f.id === working.firmId) || firms[0];
     working.firmGstin = firm?.gstNumber || "";
     working.firmStateCode = inferStateCode(firm?.gstNumber, getFirmSettings(gst.settings, firm?.id, firm?.gstNumber).stateCode);
     const preview = computeDocumentTotals(working);
     const appliesGst = GST_DOC_TYPE_MAP[working.docType]?.appliesGst !== false;
+    const gVal = validateGstin(working.partyGstin);
 
     const host = modal.querySelector("#ged-content");
     host.innerHTML = `
@@ -457,7 +523,10 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       </div>
       <div class="grid-3" style="gap:10px;margin-bottom:10px">
         <label class="field">Party Name *<input class="input" id="ged-pname" value="${escHtml(working.partyName)}" /></label>
-        <label class="field">Buyer GSTIN<input class="input mono" id="ged-pgst" value="${escHtml(working.partyGstin)}" /></label>
+        <label class="field">Buyer GSTIN
+          <input class="input mono" id="ged-pgst" maxlength="15" value="${escHtml(working.partyGstin)}" placeholder="27ABCDE1234F1Z5" />
+          <small id="ged-gstin-msg" class="${gVal.message ? (gVal.valid ? "gst-field-ok" : "gst-field-err") : ""}">${escHtml(gVal.message)}</small>
+        </label>
         <label class="field">Place of Supply
           <select class="input" id="ged-pos">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${working.placeOfSupplyCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select>
         </label>
@@ -468,8 +537,19 @@ function openDocEditor(rootEl, ctx, initial = {}) {
         <label class="field">Site (Optional)<input class="input" id="ged-site" value="${escHtml(working.siteLocation)}" /></label>
         <label class="field">PO / Ref No.<input class="input" id="ged-po" value="${escHtml(working.poNumber)}" /></label>
       </div>
+      <div class="grid-3" style="gap:10px;margin-bottom:10px">
+        <label class="field">Vehicle No. (Optional)<input class="input mono" id="ged-veh" value="${escHtml(working.vehicleNumber)}" placeholder="MH-12-AB-1234" /></label>
+        <label class="field">Transport Mode<input class="input" id="ged-tmode" value="${escHtml(working.transportMode)}" placeholder="By Road / Courier" /></label>
+        <label class="field">Dispatch From<input class="input" id="ged-disp" value="${escHtml(working.dispatchFrom)}" placeholder="Warehouse / City" /></label>
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0;flex-wrap:wrap;gap:8px">
-        <button type="button" class="btn btn-sm" id="ged-prefill">⚡ Pre-fill from ${escHtml(ctx.month)} Salary Sheet</button>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <button type="button" class="btn btn-sm" id="ged-prefill">⚡ Pre-fill from Salary Sheet…</button>
+          <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;cursor:pointer">
+            <input type="checkbox" id="ged-inclusive" ${working.isTaxInclusive ? "checked" : ""} ${appliesGst ? "" : "disabled"} />
+            Rates include GST
+          </label>
+        </div>
         <div style="display:flex;gap:8px;align-items:center">
           <select class="input" id="ged-cat-add" style="width:auto">
             <option value="">+ Add from Catalog…</option>
@@ -480,7 +560,7 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       </div>
       <div style="overflow:auto;border:1px solid var(--border);border-radius:10px;margin-bottom:10px">
         <table class="table compact">
-          <thead><tr><th>Item / Description</th><th>HSN/SAC</th><th>Qty</th><th>Rate ₹</th><th>Disc %</th><th>GST %</th><th class="r">Total</th><th></th></tr></thead>
+          <thead><tr><th>Item / Description</th><th>HSN/SAC</th><th>Qty</th><th>Rate ₹${working.isTaxInclusive && appliesGst ? " (Incl)" : ""}</th><th>Disc %</th><th>GST %</th><th class="r">Total</th><th></th></tr></thead>
           <tbody>
             ${working.lines.map((l, idx) => `<tr>
               <td><input class="input" data-lf="name" data-li="${idx}" value="${escHtml(l.name)}" style="min-width:190px"/></td>
@@ -489,7 +569,7 @@ function openDocEditor(rootEl, ctx, initial = {}) {
               <td><input class="input mono" type="number" step="any" data-lf="rate" data-li="${idx}" value="${l.rate}" style="width:94px"/></td>
               <td><input class="input mono" type="number" step="any" data-lf="discountPct" data-li="${idx}" value="${l.discountPct || 0}" style="width:60px"/></td>
               <td><select class="input mono" data-lf="gstRate" data-li="${idx}" ${appliesGst ? "" : "disabled"} style="width:74px">${GST_SLABS.map((g) => `<option value="${g}" ${Number(l.gstRate) === g ? "selected" : ""}>${g}%</option>`).join("")}</select></td>
-              <td class="r mono"><b>${fmtInr(preview.lines[idx]?.lineTotal || 0)}</b></td>
+              <td class="r mono"><b data-ltotal="${idx}">${fmtInr(preview.lines[idx]?.lineTotal || 0)}</b></td>
               <td>${working.lines.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" data-lrm="${idx}">×</button>` : ""}</td>
             </tr>`).join("")}
           </tbody>
@@ -502,20 +582,14 @@ function openDocEditor(rootEl, ctx, initial = {}) {
             <input type="checkbox" id="ged-draft" ${working.status === "DRAFT" ? "checked" : ""} /> Save as Draft (does not deduct stock)
           </label>
         </div>
-        <div class="card" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);padding:12px">
-          <div style="display:flex;justify-content:space-between;font-size:12.5px"><span>Taxable Value</span><b class="mono">${fmtInr(preview.taxableTotal)}</b></div>
-          ${appliesGst ? (preview.isInterState
-            ? `<div style="display:flex;justify-content:space-between;font-size:12.5px"><span>IGST (Inter-State)</span><b class="mono">${fmtInr(preview.igstTotal)}</b></div>`
-            : `<div style="display:flex;justify-content:space-between;font-size:12.5px"><span>CGST</span><b class="mono">${fmtInr(preview.cgstTotal)}</b></div><div style="display:flex;justify-content:space-between;font-size:12.5px"><span>SGST</span><b class="mono">${fmtInr(preview.sgstTotal)}</b></div>`) : `<div class="muted" style="font-size:11.5px">Zero-tax commercial document</div>`}
-          <div style="display:flex;justify-content:space-between;font-size:16px;font-weight:800;border-top:1px solid var(--border);margin-top:6px;padding-top:6px;color:#059669"><span>Grand Total</span><span class="mono">${fmtInr(preview.grandTotal)}</span></div>
-          <div class="muted" style="font-size:11px;margin-top:3px">${escHtml(preview.amountInWords)}</div>
-        </div>
+        <div class="card" id="ged-totals-box" style="background:rgba(5,150,105,0.08);border-color:rgba(5,150,105,0.28);padding:12px"></div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:14px">
         <button type="button" class="btn" id="ged-cancel">Cancel</button>
         <button type="button" class="btn btn-primary" id="ged-save">Save Document</button>
       </div>
     `;
+    updateTotalsLive();
 
     host.querySelector("#ged-type").onchange = (e) => { working.docType = e.target.value; rerender(); };
     host.querySelector("#ged-firm").onchange = (e) => { working.firmId = e.target.value; rerender(); };
@@ -530,28 +604,62 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     host.querySelector("#ged-pname").oninput = (e) => { working.partyName = e.target.value; };
     host.querySelector("#ged-pgst").oninput = (e) => {
       working.partyGstin = e.target.value.toUpperCase();
-      if (/^\d{2}/.test(working.partyGstin)) { working.placeOfSupplyCode = working.partyGstin.slice(0, 2); rerender(); }
+      e.target.value = working.partyGstin;
+      if (/^\d{2}/.test(working.partyGstin)) {
+        const st = working.partyGstin.slice(0, 2);
+        if (INDIAN_STATES.some(([c]) => c === st) && working.placeOfSupplyCode !== st) {
+          working.placeOfSupplyCode = st;
+          const posEl = host.querySelector("#ged-pos");
+          if (posEl) posEl.value = st;
+        }
+      }
+      updateTotalsLive();
     };
-    host.querySelector("#ged-pos").onchange = (e) => { working.placeOfSupplyCode = e.target.value; rerender(); };
+    host.querySelector("#ged-pos").onchange = (e) => { working.placeOfSupplyCode = e.target.value; updateTotalsLive(); };
     host.querySelector("#ged-idate").onchange = (e) => { working.issueDate = e.target.value; };
     host.querySelector("#ged-ddate").onchange = (e) => { working.dueDate = e.target.value; };
     host.querySelector("#ged-site").oninput = (e) => { working.siteLocation = e.target.value; };
     host.querySelector("#ged-po").oninput = (e) => { working.poNumber = e.target.value; };
+    host.querySelector("#ged-veh").oninput = (e) => { working.vehicleNumber = e.target.value.toUpperCase(); };
+    host.querySelector("#ged-tmode").oninput = (e) => { working.transportMode = e.target.value; };
+    host.querySelector("#ged-disp").oninput = (e) => { working.dispatchFrom = e.target.value; };
     host.querySelector("#ged-notes").oninput = (e) => { working.notes = e.target.value; };
     host.querySelector("#ged-draft").onchange = (e) => { working.status = e.target.checked ? "DRAFT" : "SENT"; };
+    host.querySelector("#ged-inclusive").onchange = (e) => { working.isTaxInclusive = e.target.checked; rerender(); };
 
     host.querySelector("#ged-prefill").onclick = () => {
-      const slips = (ctx.state.salary_slips || []).filter((s) =>
-        s.firmId === working.firmId && s.monthYear === ctx.month && s.sheetType === "ACTUAL" &&
-        (!working.siteLocation || String(s.siteLocation || "").toLowerCase() === working.siteLocation.toLowerCase())
-      );
-      const gross = round2(slips.reduce((sum, s) => sum + (Number(s.grossEarnings) || 0), 0));
-      if (gross <= 0) { ctx.toast(`No Actual salary slips found for ${ctx.month}.`, "warn"); return; }
-      working.lines = [
-        { itemId: "", name: `Manpower Supply Services — ${working.siteLocation || "All Sites"} (${ctx.month}, ${slips.length} workers)`, itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: gross, discountPct: 0, gstRate: 18 },
-        { itemId: "", name: "Agency Service Charge (10%)", itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: round2(gross * 0.1), discountPct: 0, gstRate: 18 }
-      ];
-      rerender();
+      const pf = openModalShell("Pre-fill from Salary Sheet", "Choose month, site filter, and agency service charge %", `
+        <div class="grid-3" style="gap:10px">
+          <label class="field">Month<input class="input" type="month" id="pf-mo" value="${escHtml(ctx.month)}" /></label>
+          <label class="field">Site (blank = all)<input class="input" id="pf-site" value="${escHtml(working.siteLocation)}" /></label>
+          <label class="field">Service Charge %<input class="input mono" type="number" step="0.5" min="0" max="100" id="pf-pct" value="10" /></label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+          <button type="button" class="btn" id="pf-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="pf-apply">Pre-fill Lines</button>
+        </div>
+      `, 500);
+      pf.modal.querySelector("#pf-cancel").onclick = pf.close;
+      pf.modal.querySelector("#pf-apply").onclick = () => {
+        const mo = pf.modal.querySelector("#pf-mo").value || ctx.month;
+        const st = pf.modal.querySelector("#pf-site").value.trim();
+        const pct = Math.max(0, Number(pf.modal.querySelector("#pf-pct").value) || 0);
+        const slips = (ctx.state.salary_slips || []).filter((s) =>
+          s.firmId === working.firmId && s.monthYear === mo && s.sheetType === "ACTUAL" &&
+          (!st || String(s.siteLocation || "").toLowerCase() === st.toLowerCase())
+        );
+        const gross = round2(slips.reduce((sum, s) => sum + (Number(s.grossEarnings) || 0), 0));
+        if (gross <= 0) { ctx.toast(`No Actual salary slips found for ${mo}${st ? ` · ${st}` : ""}.`, "warn"); return; }
+        working.siteLocation = st || working.siteLocation;
+        working.lines = [
+          { itemId: "", name: `Manpower Supply Services — ${st || "All Sites"} (${mo}, ${slips.length} workers)`, itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: gross, discountPct: 0, gstRate: 18 }
+        ];
+        if (pct > 0) {
+          working.lines.push({ itemId: "", name: `Agency Service Charge (${round2(pct)}%)`, itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: round2(gross * pct / 100), discountPct: 0, gstRate: 18 });
+        }
+        pf.close();
+        rerender();
+      };
     };
     host.querySelector("#ged-cat-add").onchange = (e) => {
       const it = gst.items.find((x) => x.id === e.target.value);
@@ -564,12 +672,14 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       rerender();
     };
     host.querySelectorAll("[data-lf]").forEach((inp) => {
-      inp.onchange = () => {
+      const handler = () => {
         const idx = Number(inp.dataset.li);
         const f = inp.dataset.lf;
         working.lines[idx][f] = ["quantity", "rate", "discountPct", "gstRate"].includes(f) ? Number(inp.value) || 0 : inp.value;
-        rerender();
+        updateTotalsLive();
       };
+      inp.oninput = handler;
+      if (inp.tagName === "SELECT") inp.onchange = handler;
     });
     host.querySelectorAll("[data-lrm]").forEach((btn) => {
       btn.onclick = () => { working.lines.splice(Number(btn.dataset.lrm), 1); rerender(); };
@@ -577,6 +687,8 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     host.querySelector("#ged-cancel").onclick = close;
     host.querySelector("#ged-save").onclick = async () => {
       if (!working.partyName.trim()) { ctx.toast("Party name is required.", "err"); return; }
+      const gCheck = validateGstin(working.partyGstin);
+      if (!gCheck.valid) { ctx.toast(gCheck.message, "err"); return; }
       const validLines = working.lines.filter((l) => l.name.trim() || Number(l.rate) > 0);
       if (!validLines.length) { ctx.toast("Add at least one line item.", "err"); return; }
       try {
@@ -693,32 +805,57 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms) {
 function openPartyModal(rootEl, ctx, existing) {
   const gst = ctx.getGstState();
   const p = existing || { type: "CUSTOMER", name: "", gstin: "", stateCode: "27", phone: "", email: "", address: "", openingBalance: 0, openingIsDebit: true };
+  const initCheck = validateGstin(p.gstin);
   const { modal, close } = openModalShell(existing ? "Edit Party" : "Add Customer / Vendor", "", `
     <div class="grid-2" style="gap:10px">
       <label class="field">Type<select class="input" id="pm-type"><option value="CUSTOMER" ${p.type === "CUSTOMER" ? "selected" : ""}>Customer</option><option value="VENDOR" ${p.type === "VENDOR" ? "selected" : ""}>Vendor</option></select></label>
       <label class="field">Party Name *<input class="input" id="pm-name" value="${escHtml(p.name)}" /></label>
-      <label class="field">GSTIN<input class="input mono" id="pm-gstin" value="${escHtml(p.gstin)}" /></label>
+      <label class="field">GSTIN
+        <input class="input mono" id="pm-gstin" maxlength="15" value="${escHtml(p.gstin)}" placeholder="27ABCDE1234F1Z5" />
+        <small id="pm-gstin-msg" class="${initCheck.message ? (initCheck.valid ? "gst-field-ok" : "gst-field-err") : ""}">${escHtml(initCheck.message)}</small>
+      </label>
       <label class="field">State<select class="input" id="pm-state">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${p.stateCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select></label>
       <label class="field">Phone<input class="input" id="pm-phone" value="${escHtml(p.phone)}" /></label>
       <label class="field">Email<input class="input" id="pm-email" value="${escHtml(p.email)}" /></label>
       <label class="field">Opening Balance ₹<input class="input mono" type="number" step="any" id="pm-op" value="${p.openingBalance || 0}" /></label>
-      <label class="field">Address<input class="input" id="pm-addr" value="${escHtml(p.address)}" /></label>
+      <label class="field">Opening Type
+        <select class="input" id="pm-op-dir">
+          <option value="DR" ${p.openingIsDebit !== false ? "selected" : ""}>Dr — Receivable (To Collect)</option>
+          <option value="CR" ${p.openingIsDebit === false ? "selected" : ""}>Cr — Payable / Advance</option>
+        </select>
+      </label>
     </div>
+    <label class="field" style="margin-top:8px">Address<input class="input" id="pm-addr" value="${escHtml(p.address)}" /></label>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
       <button class="btn" id="pm-cancel">Cancel</button>
       <button class="btn btn-primary" id="pm-save">Save Party</button>
     </div>
-  `, 600);
+  `, 620);
+  const gInp = modal.querySelector("#pm-gstin");
+  const gMsg = modal.querySelector("#pm-gstin-msg");
+  const sSel = modal.querySelector("#pm-state");
+  gInp.oninput = () => {
+    const val = gInp.value.toUpperCase();
+    gInp.value = val;
+    const chk = validateGstin(val);
+    gMsg.className = chk.message ? (chk.valid ? "gst-field-ok" : "gst-field-err") : "";
+    gMsg.textContent = chk.message;
+    if (chk.stateCode && INDIAN_STATES.some(([c]) => c === chk.stateCode)) sSel.value = chk.stateCode;
+  };
   modal.querySelector("#pm-cancel").onclick = close;
   modal.querySelector("#pm-save").onclick = async () => {
     const name = modal.querySelector("#pm-name").value.trim();
     if (!name) { ctx.toast("Party name is required.", "err"); return; }
-    const gstin = modal.querySelector("#pm-gstin").value.trim().toUpperCase();
+    const gstin = gInp.value.trim().toUpperCase();
+    const chk = validateGstin(gstin);
+    if (!chk.valid) { ctx.toast(chk.message, "err"); return; }
     const saved = {
       ...p, id: existing?.id || mkId("pty"), type: modal.querySelector("#pm-type").value,
-      name, gstin, stateCode: inferStateCode(gstin, modal.querySelector("#pm-state").value),
+      name, gstin, stateCode: inferStateCode(gstin, sSel.value),
       phone: modal.querySelector("#pm-phone").value.trim(), email: modal.querySelector("#pm-email").value.trim(),
-      address: modal.querySelector("#pm-addr").value.trim(), openingBalance: Number(modal.querySelector("#pm-op").value) || 0,
+      address: modal.querySelector("#pm-addr").value.trim(),
+      openingBalance: Number(modal.querySelector("#pm-op").value) || 0,
+      openingIsDebit: modal.querySelector("#pm-op-dir").value !== "CR",
       updatedAtMs: Date.now()
     };
     const next = [...gst.parties.filter((x) => x.id !== saved.id), saved];
@@ -730,23 +867,30 @@ function openPartyModal(rootEl, ctx, existing) {
 }
 
 function renderItemsTab(body, rootEl, ctx, gst) {
+  const val = computeStockValuation(gst.items);
+  const shown = lowStockOnly
+    ? gst.items.filter((i) => i.type === "GOODS" && Number(i.currentStock) <= Number(i.lowStockThreshold || 5))
+    : gst.items;
   body.innerHTML = `
-    <div class="toolbar" style="margin-bottom:12px">
-      <span class="muted">Goods automatically deduct stock on Invoice / BOS / Challan and return on Credit Note.</span>
+    <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <span class="badge info">Stock Value: <b class="mono">${fmtInr(val.totalValue)}</b> (${val.goodsCount} Goods)</span>
+        <button class="btn btn-sm ${lowStockOnly ? "btn-primary" : ""}" id="gst-low-stock-toggle">${lowStockOnly ? "Showing Low Stock" : `Low Stock Only (${val.lowStockCount})`}</button>
+      </div>
       <button class="btn btn-primary btn-sm" id="gst-add-item">+ Add Item / Service</button>
     </div>
-    ${gst.items.length === 0 ? `
+    ${shown.length === 0 ? `
       <div class="card empty-state">
-        <div style="font-weight:700;margin-bottom:4px">No items or services yet</div>
-        <div class="muted" style="margin-bottom:10px">Add HSN/SAC-coded services or stock-tracked goods to speed up billing.</div>
-        <button class="btn btn-primary" id="gst-empty-item">+ Add Item / Service</button>
+        <div style="font-weight:700;margin-bottom:4px">${lowStockOnly ? "No low-stock items — all stocked goods are healthy!" : "No items or services yet"}</div>
+        <div class="muted" style="margin-bottom:10px">${lowStockOnly ? "Toggle off Low Stock Only to view the complete catalog." : "Add HSN/SAC-coded services or stock-tracked goods to speed up billing."}</div>
+        ${lowStockOnly ? `<button class="btn btn-sm" id="gst-clear-low">Show All Items</button>` : `<button class="btn btn-primary" id="gst-empty-item">+ Add Item / Service</button>`}
       </div>
     ` : `
       <div class="card" style="padding:0;overflow:auto;margin-bottom:14px">
         <table class="table compact">
           <thead><tr><th>Name</th><th>Type</th><th>HSN/SAC</th><th class="r">Sale Price</th><th class="r">GST %</th><th class="r">Stock</th><th>Actions</th></tr></thead>
           <tbody>
-            ${gst.items.map((it) => {
+            ${shown.map((it) => {
               const low = it.type === "GOODS" && Number(it.currentStock) <= Number(it.lowStockThreshold || 5);
               return `<tr>
                 <td><b>${escHtml(it.name)}</b></td>
@@ -776,6 +920,8 @@ function renderItemsTab(body, rootEl, ctx, gst) {
       </div>
     ` : ""}
   `;
+  body.querySelector("#gst-low-stock-toggle").onclick = () => { lowStockOnly = !lowStockOnly; renderItemsTab(body, rootEl, ctx, gst); };
+  const cl = body.querySelector("#gst-clear-low"); if (cl) cl.onclick = () => { lowStockOnly = false; renderItemsTab(body, rootEl, ctx, gst); };
   const openAdd = () => openItemModal(rootEl, ctx, null);
   body.querySelector("#gst-add-item").onclick = openAdd;
   const ei = body.querySelector("#gst-empty-item"); if (ei) ei.onclick = openAdd;
@@ -975,7 +1121,17 @@ function openPaymentModal(rootEl, ctx, prefillDoc) {
   modal.querySelector("#py-save").onclick = async () => {
     const amt = round2(Number(modal.querySelector("#py-amt").value) || 0);
     const partyName = modal.querySelector("#py-party").value.trim();
+    const dir = modal.querySelector("#py-dir").value;
     if (amt <= 0 || !partyName) { ctx.toast("Enter party and positive amount.", "err"); return; }
+    if (prefillDoc && dir === "RECEIPT_IN" && amt > due + 0.5) {
+      const ok = await ctx.confirm({
+        title: "Overpayment Warning",
+        message: `You entered ${fmtInr(amt)}, which exceeds ${prefillDoc.docNumber}'s balance due (${fmtInr(due)}).`,
+        detail: `The extra ${fmtInr(amt - due)} will remain as an advance credit on the party ledger.`,
+        confirmLabel: "Record Anyway"
+      });
+      if (!ok) return;
+    }
     const matchedParty = gst.parties.find((p) => p.name.toLowerCase() === partyName.toLowerCase());
     const pay = {
       id: mkId("pay"), partyId: prefillDoc?.partyId || matchedParty?.id || "", partyName,
@@ -1001,12 +1157,25 @@ function openPaymentModal(rootEl, ctx, prefillDoc) {
 }
 
 function renderSummaryTab(body, rootEl, ctx, gst, firms) {
-  const summary = buildMonthlySummary(gst.documents, summaryMonth);
-  const firm = firms[0];
+  if (!summaryFirmId || !firms.some((f) => f.id === summaryFirmId)) {
+    const ctxMatch = firms.find((f) => f.id === ctx.firmId);
+    summaryFirmId = ctxMatch?.id || firms[0]?.id || "";
+  }
+  const firm = firms.find((f) => f.id === summaryFirmId) || firms[0];
+  const summary = buildMonthlySummary(gst.documents, summaryMonth, firm?.id || "");
   const fs = getFirmSettings(gst.settings, firm?.id, firm?.gstNumber);
   const shardPct = Math.min(100, Math.round(((gst.maxShardBytes || 0) / GST_MAX_SHARD_BYTES) * 100));
 
   body.innerHTML = `
+    <div class="toolbar" style="margin-bottom:12px">
+      <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:0">
+        <span style="font-weight:700;white-space:nowrap">Active Firm</span>
+        <select class="input" id="gs-firm" style="min-width:220px">
+          ${firms.map((f) => `<option value="${f.id}" ${f.id === firm?.id ? "selected" : ""}>${escHtml(f.companyName)}</option>`).join("")}
+        </select>
+      </label>
+      <span class="muted" style="font-size:12px">Monthly GSTR-1 summary, prefixes &amp; bank details are strictly scoped per firm.</span>
+    </div>
     <div class="grid-2" style="gap:14px;align-items:start">
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px;flex-wrap:wrap">
@@ -1026,7 +1195,7 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
         ${summary.hsnRows.length ? `
           <table class="table compact"><thead><tr><th>HSN/SAC</th><th class="r">GST%</th><th class="r">Taxable</th><th class="r">Tax</th></tr></thead>
           <tbody>${summary.hsnRows.map((r) => `<tr><td class="mono">${escHtml(r.hsnSac)}</td><td class="r mono">${r.gstRate}%</td><td class="r mono">${fmtInr(r.taxableValue)}</td><td class="r mono"><b>${fmtInr(r.totalTax)}</b></td></tr>`).join("")}</tbody></table>
-        ` : `<div class="muted">No issued tax invoices in ${escHtml(summaryMonth)}.</div>`}
+        ` : `<div class="muted">No issued tax invoices for ${escHtml(firm?.companyName || "")} in ${escHtml(summaryMonth)}.</div>`}
       </div>
 
       <div class="card">
@@ -1035,11 +1204,13 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
           <label class="field">INV Prefix<input class="input mono" id="gs-invp" value="${escHtml(fs.invoicePrefix)}" /></label>
           <label class="field">QT Prefix<input class="input mono" id="gs-qtp" value="${escHtml(fs.quotationPrefix)}" /></label>
           <label class="field">BOS Prefix<input class="input mono" id="gs-bosp" value="${escHtml(fs.bosPrefix)}" /></label>
+          <label class="field">CN Prefix<input class="input mono" id="gs-cnp" value="${escHtml(fs.creditNotePrefix || "CN")}" /></label>
+          <label class="field">DC Prefix<input class="input mono" id="gs-dcp" value="${escHtml(fs.challanPrefix || "DC")}" /></label>
+          <label class="field">Seller State<select class="input" id="gs-state">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${fs.stateCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select></label>
         </div>
-        <label class="field" style="margin-bottom:8px">Seller State<select class="input" id="gs-state">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${fs.stateCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select></label>
         <div class="grid-2" style="gap:8px;margin-bottom:8px">
           <label class="field">Bank Name<input class="input" id="gs-bank" value="${escHtml(fs.bankName)}" /></label>
-          <label class="field">UPI ID<input class="input mono" id="gs-upi" value="${escHtml(fs.upiId)}" /></label>
+          <label class="field">UPI ID (prints Scan QR)<input class="input mono" id="gs-upi" value="${escHtml(fs.upiId)}" placeholder="business@upi" /></label>
           <label class="field">Account Number<input class="input mono" id="gs-ac" value="${escHtml(fs.bankAccountNumber)}" /></label>
           <label class="field">IFSC Code<input class="input mono" id="gs-ifsc" value="${escHtml(fs.bankIfsc)}" /></label>
         </div>
@@ -1055,15 +1226,19 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
           <div class="muted mono" style="font-size:12px">Largest FY shard: ${Math.round((gst.maxShardBytes || 0) / 1024)} KB / ${Math.round(GST_MAX_SHARD_BYTES / 1024)} KB (${shardPct}%) · Total: ${Math.round((gst.totalCloudBytes || 0) / 1024)} KB</div>
         </div>
         <div style="display:flex;gap:8px">
+          <input type="file" id="gs-import-file" accept=".json,application/json" style="display:none" />
+          <button class="btn btn-sm" id="gs-import-json">Import JSON Backup</button>
           <button class="btn btn-sm" id="gs-export-json">Export JSON Backup</button>
         </div>
       </div>
     </div>
   `;
 
+  body.querySelector("#gs-firm").onchange = (e) => { summaryFirmId = e.target.value; renderSummaryTab(body, rootEl, ctx, gst, firms); };
   body.querySelector("#gs-month").onchange = (e) => { summaryMonth = e.target.value; renderSummaryTab(body, rootEl, ctx, gst, firms); };
   body.querySelector("#gs-csv").onclick = () => {
-    downloadBlob(`CrewBook_GST_${summaryMonth}.csv`, buildMonthlyGstCsv(summary, gst.documents), "text/csv");
+    const firmDocs = gst.documents.filter((d) => !firm?.id || d.firmId === firm.id);
+    downloadBlob(`CrewBook_GST_${firm?.shortCode || "ALL"}_${summaryMonth}.csv`, buildMonthlyGstCsv(summary, firmDocs), "text/csv");
     ctx.toast("GST Summary CSV downloaded.", "ok");
   };
   body.querySelector("#gs-save").onclick = async () => {
@@ -1073,6 +1248,8 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
       invoicePrefix: body.querySelector("#gs-invp").value.trim().toUpperCase() || "INV",
       quotationPrefix: body.querySelector("#gs-qtp").value.trim().toUpperCase() || "QT",
       bosPrefix: body.querySelector("#gs-bosp").value.trim().toUpperCase() || "BOS",
+      creditNotePrefix: body.querySelector("#gs-cnp").value.trim().toUpperCase() || "CN",
+      challanPrefix: body.querySelector("#gs-dcp").value.trim().toUpperCase() || "DC",
       bankName: body.querySelector("#gs-bank").value.trim(),
       bankAccountNumber: body.querySelector("#gs-ac").value.trim(),
       bankIfsc: body.querySelector("#gs-ifsc").value.trim().toUpperCase(),
@@ -1081,12 +1258,51 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
     };
     const nextSettings = { ...gst.settings, byFirm: { ...(gst.settings.byFirm || {}), [firm.id]: nextFs }, updatedAtMs: Date.now() };
     await saveGstShard(ctx, GST_DOC_ID_SETTINGS, "GST Settings", "GST", { v: 1, ...nextSettings });
-    ctx.toast("GST settings saved.", "ok");
+    ctx.toast(`GST settings saved for ${firm.companyName}.`, "ok");
     renderGstBilling(rootEl, ctx);
   };
   body.querySelector("#gs-export-json").onclick = () => {
-    const backup = JSON.stringify({ app: "CrewBook GST Billing", version: "4.2", exportedAt: new Date().toISOString().slice(0, 10), settings: { v: 1, ...gst.settings }, parties: { v: 1, parties: gst.parties }, items: { v: 1, items: gst.items }, documents: { v: 1, docs: gst.documents }, payments: { v: 1, payments: gst.payments }, stockMovements: { v: 1, moves: gst.stockMovements } }, null, 2);
+    const backup = JSON.stringify({ app: "CrewBook GST Billing", version: "4.4", exportedAt: new Date().toISOString().slice(0, 10), settings: { v: 1, ...gst.settings }, parties: { v: 1, parties: gst.parties }, items: { v: 1, items: gst.items }, documents: { v: 1, docs: gst.documents }, payments: { v: 1, payments: gst.payments }, stockMovements: { v: 1, moves: gst.stockMovements } }, null, 2);
     downloadBlob(`CrewBook_GST_Backup_${new Date().toISOString().slice(0, 10)}.json`, backup, "application/json");
     ctx.toast("Backup JSON downloaded.", "ok");
+  };
+  const fileInp = body.querySelector("#gs-import-file");
+  body.querySelector("#gs-import-json").onclick = () => fileInp.click();
+  fileInp.onchange = async () => {
+    const f = fileInp.files?.[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      const ok = await ctx.confirm({
+        title: "Restore GST Backup JSON?",
+        message: `Imports settings, ${parsed.parties?.parties?.length || 0} parties, ${parsed.items?.items?.length || 0} items, ${parsed.documents?.docs?.length || 0} documents, and ${parsed.payments?.payments?.length || 0} payments.`,
+        detail: "Existing shards for included FYs will be replaced.",
+        confirmLabel: "Restore Backup"
+      });
+      if (!ok) return;
+      let count = 0;
+      if (parsed.settings) { await saveGstShard(ctx, GST_DOC_ID_SETTINGS, "GST Settings", "GST", { v: 1, ...parsed.settings }); count++; }
+      if (Array.isArray(parsed.parties?.parties)) { await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: parsed.parties.parties }); count++; }
+      if (Array.isArray(parsed.items?.items)) { await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: parsed.items.items }); count++; }
+      if (Array.isArray(parsed.payments?.payments)) { await saveGstShard(ctx, GST_DOC_ID_PAYMENTS, "GST Payments", "PAY", { v: 1, payments: parsed.payments.payments }); count++; }
+      if (Array.isArray(parsed.stockMovements?.moves)) { await saveGstShard(ctx, GST_DOC_ID_STOCK_LOG, "GST Stock Log", "STK", { v: 1, moves: parsed.stockMovements.moves.slice(0, 400) }); count++; }
+      if (Array.isArray(parsed.documents?.docs)) {
+        const byFy = {};
+        for (const d of parsed.documents.docs) {
+          const fy = d.fyKey || financialYearKey(d.issueDate);
+          (byFy[fy] = byFy[fy] || []).push(d);
+        }
+        for (const [fy, docs] of Object.entries(byFy)) {
+          await saveGstShard(ctx, shardDocIdForFy(fy), `GST Docs ${fy}`, "DOC", { v: 1, docs });
+          count++;
+        }
+      }
+      ctx.toast(`Restored ${count} GST cloud shard(s).`, "ok");
+      renderGstBilling(rootEl, ctx);
+    } catch (err) {
+      ctx.toast(err.message || "Invalid GST backup JSON.", "err");
+    } finally {
+      fileInp.value = "";
+    }
   };
 }

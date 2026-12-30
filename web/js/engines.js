@@ -219,6 +219,16 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.4", versionCode: 30, date: "30 Dec 2026",
+    changes: [
+      "Calm 4-Second Live Sync Indicator: Steady crisp core dot with a slow 4s breathing halo across Android & Desktop (static amber offline, static crimson on error).",
+      "Strict Per-Site Skill Levels & Rate Cards: Dedicated site tabs separating Site-Owned Custom Cards from muted Inherited Shared Defaults, 1-tap Customize, and Copy Rate Card from Site A → Site B.",
+      "Zero-Duplication Navigation & Version Parity: Streamlined sidebar (27 → 23 links) with Importer tab deep-links, single Salary Sheets toggle entry, alert-only badges, and live version.json parity guard.",
+      "GST Billing Pro Audit & Fixes: Per-firm GSTR-1 summary & CN/DC prefixes, focus-preserving invoice editor, 1-click Duplicate Invoice, GST-inclusive pricing, GSTIN validator, configurable service charge %, Transport/E-Way fields, UPI QR print PDF, Stock Valuation, and JSON Restore.",
+      "Live Synced AI Business Briefing: Displays the latest Gemini Executive Briefing generated on CrewBook Android right on Desktop Home with 1-tap copy & share."
+    ]
+  },
+  {
     versionName: "4.3", versionCode: 29, date: "29 Dec 2026",
     changes: [
       "Zero Raw Popups & Stacked In-App Modals: Replaced all 19 native browser confirm/prompt popups across Operations, Payroll, GST Billing, and Admin with styled, accessible in-app dialogs that stack cleanly above open editors.",

@@ -21,6 +21,7 @@ import com.example.data.UserPreferencesStore
 import com.example.ui.navigation.CrewBookApp
 import com.example.ui.screens.AuthScreen
 import com.example.ui.theme.CrewBookTheme
+import com.example.util.configureAppCheck
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -29,6 +30,8 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Configure App Check with launch intent before any UI or Firebase operations.
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
         setContent {
             val context = LocalContext.current.applicationContext

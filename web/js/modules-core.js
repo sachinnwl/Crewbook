@@ -80,6 +80,25 @@ export function renderHome(el, ctx) {
       ${progressRingSvg(closeProg, 90, 7.5, closeProg >= 0.99 ? "#34d399" : "#fbbf24", `${Math.round(closeProg * 100)}%`, "#fff")}
     </div>
 
+    ${(() => {
+      const b = ctx.getAiBriefing?.();
+      if (!b || (!b.headline && !(Array.isArray(b.bullets) && b.bullets.length))) return "";
+      const bullets = Array.isArray(b.bullets) ? b.bullets.slice(0, 5) : [];
+      const ts = b.generatedAtMs ? new Date(b.generatedAtMs).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "";
+      return `
+      <div class="card ai-briefing-card">
+        <div class="card-header" style="margin-bottom:8px">
+          <div class="row" style="gap:8px;align-items:center">
+            <span class="pill info">AI BRIEFING</span>
+            <h3 class="card-title" style="margin:0">${esc(b.headline || "Executive Briefing")}</h3>
+          </div>
+          <span class="muted" style="font-size:11px">Synced from CrewBook Android${ts ? ` • ${esc(ts)}` : ""}</span>
+        </div>
+        ${bullets.length ? `<ul style="margin:0 0 8px 18px;padding:0;display:flex;flex-direction:column;gap:4px;font-size:13px">${bullets.map((line) => `<li>${esc(String(line))}</li>`).join("")}</ul>` : ""}
+        ${b.topAction ? `<div class="small" style="padding:8px 10px;border-radius:10px;background:var(--primary-soft);color:var(--primary);font-weight:600">Top Action: ${esc(String(b.topAction))}</div>` : ""}
+      </div>`;
+    })()}
+
     <div class="grid-4">
       <button type="button" class="kpi-card" data-nav="crew">
         <span class="ico-tile tone-indigo">${icoCrew}</span>

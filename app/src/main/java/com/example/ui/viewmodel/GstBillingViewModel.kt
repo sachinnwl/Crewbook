@@ -95,13 +95,11 @@ class GstBillingViewModel(
         var a0 = 0.0
         var a31 = 0.0
         var a60 = 0.0
-        val todayEpoch = parseEpochDays(today)
         billedDocs.filter { it.balanceDue > 0.5 }.forEach { d ->
-            val refDays = parseEpochDays(d.dueDate.ifBlank { d.issueDate })
-            val age = (todayEpoch - refDays).coerceAtLeast(0)
+            val age = GstTaxEngine.exactDaysBetween(d.dueDate.ifBlank { d.issueDate }, today).coerceAtLeast(0L)
             when {
-                age <= 30 -> a0 += d.balanceDue
-                age <= 60 -> a31 += d.balanceDue
+                age <= 30L -> a0 += d.balanceDue
+                age <= 60L -> a31 += d.balanceDue
                 else -> a60 += d.balanceDue
             }
         }
@@ -286,12 +284,13 @@ class GstBillingViewModel(
         _events.tryEmit(GstBillingEvent.ShareText(msg, "Payment Reminder"))
     }
 
-    fun exportMonthlyCsv(context: Context, monthYear: String) {
+    fun exportMonthlyCsv(context: Context, monthYear: String, firmId: String = "") {
         viewModelScope.launch {
             runCatching {
-                val docs = snapshot.value.documents
-                val summary = GstTaxEngine.buildMonthlySummary(docs, monthYear)
-                val csv = GstTaxEngine.buildMonthlyCsv(summary, docs)
+                val allDocs = snapshot.value.documents
+                val scopedDocs = if (firmId.isBlank()) allDocs else allDocs.filter { it.firmId == firmId }
+                val summary = GstTaxEngine.buildMonthlySummary(scopedDocs, monthYear, firmId)
+                val csv = GstTaxEngine.buildMonthlyCsv(summary, scopedDocs)
                 GstPdfGenerator.writeCsvExport(context, summary, csv)
             }.onSuccess { file ->
                 _events.tryEmit(GstBillingEvent.ShareFile(file, "text/csv", "GST Summary $monthYear"))
@@ -331,14 +330,6 @@ class GstBillingViewModel(
             _isBusy.value = false
         }
     }
-
-    private fun parseEpochDays(iso: String): Long = runCatching {
-        val p = iso.take(10).split("-")
-        val y = p[0].toLong()
-        val m = p[1].toLong()
-        val d = p[2].toLong()
-        y * 365L + m * 30L + d
-    }.getOrDefault(0L)
 
     companion object {
         fun addDaysIso(isoDate: String, days: Int): String = runCatching {

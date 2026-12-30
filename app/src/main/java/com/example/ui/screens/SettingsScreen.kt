@@ -263,39 +263,20 @@ fun SettingsScreen(
                     HubToolEntry(
                         icon = Icons.Rounded.WorkspacePremium,
                         title = "Skill Levels & Rates",
-                        subtitle = "Set Actual & Compliance daily/OT rates per skill tier",
+                        subtitle = "Strict per-site rate cards, 7-part breakup & copy Site A → B",
                         tone = CategoryTone.EMERALD,
-                        badgeText = if (skillLevelsCount > 0) "$skillLevelsCount tiers" else "NEW",
+                        badgeText = if (skillLevelsCount > 0) "$skillLevelsCount tiers" else null,
                         testTag = "settings_skill_levels_row",
-                        keywords = "unskilled semi skilled high rate card breakup",
+                        keywords = "unskilled semi skilled high rate card breakup site copy",
                         onClick = onOpenSkillLevels
                     ),
                     HubToolEntry(
                         icon = Icons.Rounded.TableChart,
-                        title = "Actual Rate Uploader",
-                        subtitle = "Bulk Excel/CSV upload for direct payout rates & skills",
-                        tone = CategoryTone.EMERALD,
-                        testTag = "settings_actual_rates_row",
-                        keywords = "excel csv rate direct payout",
-                        onClick = onOpenActualRates
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.TableChart,
-                        title = "Compliance Rate Uploader",
-                        subtitle = "Bulk Excel/CSV upload for PF / ESIC sheet rates & skills",
-                        tone = CategoryTone.SKY,
-                        testTag = "settings_compliance_rates_row",
-                        keywords = "excel csv pf esic compliance rate",
-                        onClick = onOpenComplianceRates
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.TableChart,
                         title = "All-in-One Data Importer",
-                        subtitle = "6-tab Excel for Crew, Rates, Mandays, OT, Advances & Bank",
+                        subtitle = "Crew, Actual/Comp. Rates, Mandays, OT, Advances & Bank Excel",
                         tone = CategoryTone.SKY,
-                        badgeText = "6-TAB",
                         testTag = "settings_all_in_one_importer_row",
-                        keywords = "import export bulk template workbook",
+                        keywords = "import export bulk template workbook actual compliance rate mandays ot upload",
                         onClick = onOpenAllInOneImport
                     ),
                     HubToolEntry(
@@ -308,24 +289,6 @@ fun SettingsScreen(
                         testTag = "settings_bank_payout_row",
                         keywords = "hdfc icici sbi ifsc account payout transfer",
                         onClick = onOpenBankPayout
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.EventAvailable,
-                        title = "Upload Mandays",
-                        subtitle = "Firm & site Excel/CSV mandays import",
-                        tone = CategoryTone.SKY,
-                        testTag = "settings_upload_mandays_row",
-                        keywords = "attendance present days sheet",
-                        onClick = onOpenMandaysUpload
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.MoreTime,
-                        title = "Upload OT Days",
-                        subtitle = "Firm & site Excel/CSV OT days import",
-                        tone = CategoryTone.SKY,
-                        testTag = "settings_upload_otdays_row",
-                        keywords = "overtime hours days sheet",
-                        onClick = onOpenOtDaysUpload
                     ),
                     HubToolEntry(
                         icon = Icons.Rounded.Calculate,

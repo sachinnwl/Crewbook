@@ -1,5 +1,5 @@
 import {
-  COLLECTIONS, SKILL_REGISTRY_ID, isInternalProfileDocId, isPermissionDenied, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
+  COLLECTIONS, SKILL_REGISTRY_ID, AI_BRIEFING_DOC_ID, isInternalProfileDocId, isPermissionDenied, OWNER_EMAIL, signInGoogle, consumeRedirectResult, formatAuthError, signOutGoogle, watchAuth,
   subscribeAllCollections, upsertDoc, removeDoc, batchUpsertDocs,
   sha256Hex, detectDeviceLabel, subscribePcAccessConfig, subscribePcSession,
   createOrRequestPcSession, approvePcSessionByCode, revokePcSession
@@ -32,6 +32,7 @@ import {
 
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
 let gstStateCache = { settings: { defaultFirmId: "utility", byFirm: {}, updatedAtMs: 0 }, parties: [], items: [], documents: [], payments: [], stockMovements: [], maxShardBytes: 0, totalCloudBytes: 0 };
+let aiBriefingCache = null;
 let user = null;
 let unsubAll = null;
 let route = "home";
@@ -811,6 +812,7 @@ const ctx = {
   firms: getFirms,
   getFirms,
   getGstState: () => gstStateCache,
+  getAiBriefing: () => aiBriefingCache,
   syncText,
   setTheme: applyTheme,
   setScope(fid, st) {
@@ -862,10 +864,10 @@ const ROUTE_META = {
   ppe: { title: "PPE & Uniform Log", render: (el) => renderPpeLog(el, ctx) },
   advances: { title: "Advance & Bulk Payout", render: (el) => renderAdvances(el, ctx) },
   bank: { title: "Bank NEFT Payout", render: (el) => renderBankPayout(el, ctx) },
-  rates: { title: "Actual Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "actual_rates") },
-  rates_actual: { title: "Actual Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "actual_rates") },
-  rates_compliance: { title: "Compliance Rate Uploader", render: (el) => renderRatesAndUploads(el, ctx, "compliance_rates") },
-  uploads: { title: "Mandays & OT Upload", render: (el) => renderRatesAndUploads(el, ctx, "uploads") },
+  rates: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
+  rates_actual: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
+  rates_compliance: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "COMPLIANCE_RATES") },
+  uploads: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "MANDAYS") },
   importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
   gst_billing: { title: "GST Billing & Inventory", render: (el) => renderGstBilling(el, ctx) },
   ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
@@ -884,6 +886,7 @@ const NAV_ICONS = {
   site_command: `<circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z"/>`,
   crew: `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`,
   skills: `<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>`,
+  sheets: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>`,
   sheets_actual: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>`,
   sheets_compliance: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>`,
   slips: `<path d="M14 2H6a2 2 0 0 0-2 2v16l3-2 2 2 3-2 3 2 2-2 3 2V8z"/><path d="M8 10h8M8 14h5"/>`,
@@ -933,8 +936,7 @@ function renderSidebar() {
         ["site_command", "Site Command", "", ""],
         ["crew", "Crew", `${activeCrew}`, ""],
         ["skills", "Skill Levels & Rates", `${(state.skill_levels || []).length || ""}`, ""],
-        ["sheets_actual", "Actual Salary Sheet", "", ""],
-        ["sheets_compliance", "Compliance Sheet", "", ""],
+        ["sheets", "Salary Sheets", "", ""],
         ["slips", "Salary Slips", unpaidSlips ? `${unpaidSlips}` : "", unpaidSlips ? "warn" : ""]
       ]
     },
@@ -952,16 +954,13 @@ function renderSidebar() {
       items: [
         ["advances", "Advances & Bulk Pay", "", ""],
         ["bank", "Bank NEFT Payout", "", ""],
-        ["importer", "All-in-One Importer", "6-TAB", ""],
-        ["rates_actual", "Actual Rate Upload", "", ""],
-        ["rates_compliance", "Comp. Rate Upload", "", ""],
-        ["uploads", "Mandays & OT Upload", "", ""]
+        ["importer", "All-in-One Importer", "", ""]
       ]
     },
     {
       label: "Client & Billing",
       items: [
-        ["gst_billing", "GST Billing & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : "NEW"; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
+        ["gst_billing", "GST Billing & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : ""; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
         ["ra_bills", "Client RA Bills", overdueRa ? `${overdueRa}` : "", overdueRa ? "danger" : ""],
         ["profit", "Expenses & Profit", "", ""]
       ]
@@ -1112,13 +1111,14 @@ const renderQuickJumpList = (query = "") => {
   const quickActions = [
     { kind: "action", id: "new_worker", icon: "crew", tone: "tone-indigo", title: "Add New Worker", sub: "Open onboarding form immediately", badge: "Action" },
     { kind: "action", id: "new_gst_doc", icon: "gst_billing", tone: "tone-amber", title: "New GST Invoice / Quotation", sub: "Jump to GST Billing & Inventory", badge: "Action" },
-    { kind: "action", id: "run_actual", icon: "sheets_actual", tone: "tone-emerald", title: "Run Actual Salary Sheet", sub: "Open monthly direct payout sheet", badge: "Action" },
+    { kind: "action", id: "run_actual", icon: "sheets", tone: "tone-emerald", title: "Run Salary Sheet", sub: "Open monthly Actual / Compliance payroll sheet", badge: "Action" },
     { kind: "action", id: "record_adv", icon: "advances", tone: "tone-sky", title: "Record Advance / Payout", sub: "Jump to Advances & Bulk Payout", badge: "Action" },
     { kind: "action", id: "clean_sites", icon: "site_command", tone: "tone-emerald", title: "Clean Site Typos & Verify Firms", sub: "Audit and normalize all site names", badge: "Tool" }
   ].filter((a) => !q || `${a.title} ${a.sub}`.toLowerCase().includes(q));
 
+  const LEGACY_ALIASES = new Set(["rates", "rates_actual", "rates_compliance", "uploads", "sheets_actual", "sheets_compliance"]);
   const routeHits = Object.entries(ROUTE_META)
-    .filter(([id, meta]) => !q || meta.title.toLowerCase().includes(q) || id.toLowerCase().includes(q))
+    .filter(([id, meta]) => !LEGACY_ALIASES.has(id) && (!q || meta.title.toLowerCase().includes(q) || id.toLowerCase().includes(q)))
     .slice(0, q ? 10 : 8)
     .map(([id, meta]) => ({ kind: "route", id, title: meta.title, sub: `#${id}`, badge: "Open" }));
 
@@ -1134,7 +1134,7 @@ const renderQuickJumpList = (query = "") => {
     : [];
 
   const siteHits = q
-    ? allSitesList(state, getFirms())
+    ? allSitesList(getFirms(), state.employees)
       .filter((s) => s.toLowerCase().includes(q))
       .slice(0, 6)
       .map((s) => ({ kind: "site", id: s, title: s, sub: "Filter workspace & open Site Command", badge: "Site" }))
@@ -1225,15 +1225,21 @@ const renderQuickJumpList = (query = "") => {
   });
 };
 
+let qjReturnFocusEl = null;
 const closeQuickJump = () => {
   if (!qjRoot) return;
   qjRoot.classList.add("hidden");
   if (qjInput) qjInput.value = "";
+  if (qjReturnFocusEl && typeof qjReturnFocusEl.focus === "function") {
+    try { qjReturnFocusEl.focus(); } catch {}
+    qjReturnFocusEl = null;
+  }
 };
 
 const executeQuickJump = (idx) => {
   const item = qjItems[idx];
   if (!item) return;
+  qjReturnFocusEl = null;
   closeQuickJump();
   if (item.kind === "route") navigate(item.id);
   else if (item.kind === "worker") openEmployeeDetail(ctx, item.id);
@@ -1245,7 +1251,7 @@ const executeQuickJump = (idx) => {
   else if (item.kind === "action") {
     if (item.id === "new_worker") openEmployeeModal(ctx, null, {});
     else if (item.id === "new_gst_doc") navigate("gst_billing");
-    else if (item.id === "run_actual") navigate("sheets_actual");
+    else if (item.id === "run_actual") navigate("sheets");
     else if (item.id === "record_adv") navigate("advances");
     else if (item.id === "clean_sites") cleanSiteTyposAndVerifyFirms(true);
   }
@@ -1253,6 +1259,7 @@ const executeQuickJump = (idx) => {
 
 const openQuickJump = () => {
   if (!qjRoot || !dataSyncActive) return;
+  qjReturnFocusEl = document.activeElement;
   qjRoot.classList.remove("hidden");
   renderQuickJumpList("");
   requestAnimationFrame(() => qjInput?.focus());
@@ -1501,6 +1508,7 @@ const showView = (name) => {
 
 const clearInMemoryState = () => {
   for (const c of COLLECTIONS) state[c] = [];
+  aiBriefingCache = null;
   loadedCols = new Set();
 };
 
@@ -1531,6 +1539,12 @@ const startDataSync = () => {
         state.profile = docs;
         const regDoc = docs.find((d) => d.id === SKILL_REGISTRY_ID);
         skillRegistryCache = parseSkillRegistry(regDoc?.defaultSlipFooter || "");
+        const aiDoc = docs.find((d) => d.id === AI_BRIEFING_DOC_ID);
+        try {
+          aiBriefingCache = aiDoc?.defaultSlipFooter ? JSON.parse(aiDoc.defaultSlipFooter) : null;
+        } catch {
+          aiBriefingCache = null;
+        }
         gstStateCache = parseGstSnapshotFromProfileDocs(docs);
         rebuildMergedSkillViews();
       } else if (colName === "employees") {
@@ -1731,3 +1745,20 @@ watchAuth(async (u) => {
   );
 });
 
+// v4.4 Version Parity Guard — checks published version.json without blocking startup
+(async function checkVersionParity() {
+  try {
+    const res = await fetch(`../version.json?t=${Date.now()}`, { cache: "no-store" });
+    if (!res.ok) return;
+    const remote = await res.json();
+    const localCode = Number(CHANGELOG?.[0]?.versionCode || 0);
+    const remoteCode = Number(remote?.versionCode || 0);
+    if (remoteCode > localCode && !document.querySelector(".version-drift-banner")) {
+      const bar = document.createElement("div");
+      bar.className = "version-drift-banner";
+      bar.innerHTML = `<span>Newer CrewBook release detected (v${esc(remote.versionName)} Build ${remoteCode} vs Desktop Build ${localCode}). Refresh to stay in sync.</span><button type="button" class="btn btn-sm btn-primary" id="btn-parity-refresh">Refresh Now</button>`;
+      document.querySelector(".main-column")?.insertBefore(bar, document.querySelector("#page-content"));
+      bar.querySelector("#btn-parity-refresh")?.addEventListener("click", () => window.location.reload());
+    }
+  } catch {}
+})();

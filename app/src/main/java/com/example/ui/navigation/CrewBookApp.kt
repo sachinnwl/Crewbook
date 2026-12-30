@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.PersonAdd
@@ -142,6 +143,9 @@ import com.example.ui.screens.PcAccessScreen
 import com.example.ui.screens.RaBillsScreen
 import com.example.ui.screens.SiteIncidentsScreen
 import com.example.ui.components.AffectedWorkersDialog
+import com.example.ui.screens.AiCopilotSheet
+import com.example.ui.viewmodel.AiBusinessContext
+import com.example.ui.viewmodel.AiCopilotViewModel
 import com.example.ui.viewmodel.CrewBookEvent
 import com.example.ui.viewmodel.CrewBookViewModel
 import com.example.ui.viewmodel.EmployeeFilter
@@ -317,6 +321,22 @@ fun CrewBookApp(
     val haptics = rememberCrewBookHaptics()
     val isOnline = rememberIsOnline()
     var showQuickJump by remember { mutableStateOf(false) }
+    var showAiCopilot by remember { mutableStateOf(false) }
+    val aiCopilotViewModel: AiCopilotViewModel = viewModel(key = "ai_$currentUserId")
+    val aiBriefingRepo = remember(currentUserId, context) {
+        val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        CrewBookRepository(db)
+    }
+    val aiBriefingState by aiCopilotViewModel.briefingState.collectAsStateWithLifecycle()
+    val aiScanState by aiCopilotViewModel.scanState.collectAsStateWithLifecycle()
+    val aiDraftState by aiCopilotViewModel.draftState.collectAsStateWithLifecycle()
+    val aiChatMessages by aiCopilotViewModel.chatMessages.collectAsStateWithLifecycle()
+    val aiChatStatus by aiCopilotViewModel.chatStatus.collectAsStateWithLifecycle()
+    LaunchedEffect(currentUserId) {
+        aiBriefingRepo.observeAiBriefing(currentUserId).collect { savedJson ->
+            aiCopilotViewModel.hydrateSavedBriefing(savedJson)
+        }
+    }
 
     val firms by viewModel.firmsState.collectAsStateWithLifecycle()
     val skillLevels by viewModel.skillLevelsState.collectAsStateWithLifecycle()
@@ -628,6 +648,19 @@ fun CrewBookApp(
                                 )
                             },
                             actions = {
+                                IconButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        showAiCopilot = true
+                                    },
+                                    modifier = Modifier.testTag("topbar_ai_copilot_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = "CrewBook AI Copilot",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 IconButton(
                                     onClick = {
                                         haptics.tap()
@@ -2032,6 +2065,62 @@ fun CrewBookApp(
                 navController.navigate(Routes.EMPLOYEE_ADD)
             },
             onDismiss = { showQuickJump = false }
+        )
+    }
+
+    if (showAiCopilot) {
+        val activeFirmObj = firms.firstOrNull { it.id == selectedFirmId }
+        val firmLabel = activeFirmObj?.companyName?.ifBlank { activeFirmObj.shortCode } ?: "All Firms"
+        val aiCtx = remember(
+            firmLabel, currentMonthKey, dashboardSummary, anomalies, siteHubRows, gstKpis
+        ) {
+            AiBusinessContext(
+                firmScopeLabel = firmLabel,
+                monthLabel = PayrollFormatters.monthLabelFromKey(currentMonthKey),
+                totalActiveCrew = dashboardSummary.activeEmployees,
+                totalInactiveCrew = dashboardSummary.inactiveEmployees,
+                kycPendingCount = dashboardSummary.kycPendingCount,
+                currentMonthPayrollTotal = dashboardSummary.currentMonthPayrollTotal,
+                currentMonthPaidCount = dashboardSummary.currentMonthPaidCount,
+                pendingSlipsCount = dashboardSummary.pendingSlipsCount,
+                pendingSlipsTotal = dashboardSummary.pendingSlipsTotal,
+                alertCount = anomalies.size,
+                alertSummaries = anomalies.map { "${it.severity.name}: ${it.title} (${it.subtitle})" },
+                siteSummaries = siteHubRows.map {
+                    "${it.firmShortCode} ${it.siteLocation}: ${it.activeCrew} crew, est ₹${it.estimatedNetPay.toInt()}, ${it.criticalCount} critical"
+                },
+                gstBilledFy = gstKpis.totalBilledFy,
+                gstCollectedFy = gstKpis.totalCollectedFy,
+                gstOutstanding = gstKpis.outstanding,
+                gstOverdueCount = gstKpis.overdueCount,
+                gstLowStockCount = gstKpis.lowStockCount,
+                gstAging0To30 = gstKpis.aging0To30,
+                gstAging31To60 = gstKpis.aging31To60,
+                gstAging60Plus = gstKpis.aging60Plus
+            )
+        }
+        AiCopilotSheet(
+            businessContext = aiCtx,
+            firmName = firmLabel,
+            briefingState = aiBriefingState,
+            scanState = aiScanState,
+            draftState = aiDraftState,
+            chatMessages = aiChatMessages,
+            chatStatus = aiChatStatus,
+            onGenerateBriefing = {
+                aiCopilotViewModel.generateBriefing(aiCtx) { json ->
+                    aiBriefingRepo.saveAiBriefing(currentUserId, json)
+                }
+            },
+            onScanBitmap = aiCopilotViewModel::scanDocumentImage,
+            onClearScan = aiCopilotViewModel::clearScan,
+            onDraftMessage = { mode, lang, recipient, details ->
+                aiCopilotViewModel.draftMessage(mode, lang, recipient, details, firmLabel)
+            },
+            onSendQuestion = { q -> aiCopilotViewModel.sendAdvisorQuestion(q, aiCtx) },
+            onClearChat = aiCopilotViewModel::clearChat,
+            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+            onDismiss = { showAiCopilot = false }
         )
     }
 

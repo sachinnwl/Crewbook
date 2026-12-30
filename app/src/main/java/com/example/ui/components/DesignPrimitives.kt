@@ -337,7 +337,7 @@ fun StatusDot(
 }
 
 /**
- * Calm pulsing dot indicating live cloud sync connectivity.
+ * Calm steady dot with a slow 4-second breathing halo indicating live cloud sync connectivity.
  */
 @Composable
 fun PulsingStatusDot(
@@ -350,24 +350,24 @@ fun PulsingStatusDot(
         StatusDot(color = color, modifier = modifier, size = size)
         return
     }
-    val transition = rememberInfiniteTransition(label = "sync_pulse")
-    val pulseScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.9f,
+    val transition = rememberInfiniteTransition(label = "sync_breath")
+    val haloScale by transition.animateFloat(
+        initialValue = 1.05f,
+        targetValue = 1.55f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 4000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "sync_pulse_scale"
+        label = "sync_breath_scale"
     )
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 0f,
+    val haloAlpha by transition.animateFloat(
+        initialValue = 0.14f,
+        targetValue = 0.34f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 4000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
         ),
-        label = "sync_pulse_alpha"
+        label = "sync_breath_alpha"
     )
     Box(
         modifier = modifier.size(size * 2f),
@@ -376,8 +376,8 @@ fun PulsingStatusDot(
         Box(
             modifier = Modifier
                 .size(size)
-                .scale(pulseScale)
-                .alpha(pulseAlpha)
+                .scale(haloScale)
+                .alpha(haloAlpha)
                 .clip(CircleShape)
                 .background(color)
         )

@@ -282,7 +282,9 @@ fun GstPartyEditorDialog(
     var email by remember { mutableStateOf(initial?.email.orEmpty()) }
     var address by remember { mutableStateOf(initial?.address.orEmpty()) }
     var openingBal by remember { mutableStateOf(if ((initial?.openingBalance ?: 0.0) > 0) initial!!.openingBalance.toString() else "") }
+    var openingIsDebit by remember { mutableStateOf(initial?.openingIsDebit ?: true) }
     var stateMenu by remember { mutableStateOf(false) }
+    val gstinCheck = remember(gstin) { GstTaxEngine.validateGstin(gstin) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
@@ -300,10 +302,20 @@ fun GstPartyEditorDialog(
                 OutlinedTextField(
                     value = gstin,
                     onValueChange = {
-                        gstin = it.uppercase()
-                        if (it.length >= 2 && it.take(2).all { c -> c.isDigit() }) stateCode = it.take(2)
+                        val up = it.uppercase().take(15)
+                        gstin = up
+                        if (up.length >= 2 && up.take(2).all { c -> c.isDigit() }) stateCode = up.take(2)
                     },
                     label = { Text("GSTIN (Optional)") },
+                    isError = !gstinCheck.valid,
+                    supportingText = if (gstinCheck.message.isNotBlank()) {
+                        {
+                            Text(
+                                gstinCheck.message,
+                                color = if (gstinCheck.valid) Color(0xFF059669) else MaterialTheme.colorScheme.error
+                            )
+                        }
+                    } else null,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -327,6 +339,10 @@ fun GstPartyEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = openingIsDebit, onClick = { openingIsDebit = true }, label = { Text("Dr (Receivable)") })
+                    FilterChip(selected = !openingIsDebit, onClick = { openingIsDebit = false }, label = { Text("Cr (Payable/Adv)") })
+                }
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Billing Address") }, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -342,11 +358,12 @@ fun GstPartyEditorDialog(
                                     phone = phone.trim(),
                                     email = email.trim(),
                                     address = address.trim(),
-                                    openingBalance = openingBal.toDoubleOrNull() ?: 0.0
+                                    openingBalance = openingBal.toDoubleOrNull() ?: 0.0,
+                                    openingIsDebit = openingIsDebit
                                 )
                             )
                         },
-                        enabled = !isBusy && name.isNotBlank(),
+                        enabled = !isBusy && gstinCheck.valid && name.isNotBlank(),
                         modifier = Modifier.weight(1f).testTag("gst_save_party_btn")
                     ) { Text("Save") }
                 }
