@@ -212,12 +212,17 @@ jobs:
           cp "${{ steps.signing.outputs.apk_source }}" release-assets/CrewBook.apk
           cp version.json release-assets/version.json
           ls -lh release-assets/
-
-      - name: Print APK SHA-1 & SHA-256 fingerprint
+          
+       - name: Print APK SHA-1 & SHA-256 fingerprint
         run: |
           echo "### APK Signing Fingerprint" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          keytool -printcert -jarfile release-assets/CrewBook.apk | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY" || echo "Could not extract fingerprint" | tee -a "$GITHUB_STEP_SUMMARY"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs release-assets/CrewBook.apk | grep -E "SHA-1|SHA-256" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            keytool -printcert -jarfile release-assets/CrewBook.apk 2>&1 | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate categorized changelog
