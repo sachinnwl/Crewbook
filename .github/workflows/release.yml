@@ -95,7 +95,6 @@ jobs:
           try:
               prev_tag = run(["git", "describe", "--tags", "--abbrev=0", "--match", "v*", "HEAD~1"])
           except subprocess.CalledProcessError:
-              # Fallback: latest tag sorted by creator date that is not our target tag
               try:
                   tags_by_date = [
                       t.strip()
@@ -213,6 +212,13 @@ jobs:
           cp "${{ steps.signing.outputs.apk_source }}" release-assets/CrewBook.apk
           cp version.json release-assets/version.json
           ls -lh release-assets/
+
+      - name: Print APK SHA-1 & SHA-256 fingerprint
+        run: |
+          echo "### APK Signing Fingerprint" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          keytool -printcert -jarfile release-assets/CrewBook.apk | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY" || echo "Could not extract fingerprint" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
 
       - name: Generate categorized changelog
         env:
