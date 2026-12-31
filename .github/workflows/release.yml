@@ -131,6 +131,7 @@ jobs:
           KEYSTORE_PATH_SECRET: ${{ secrets.KEYSTORE_PATH }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           RESOLVED_KEYSTORE_PATH="${KEYSTORE_PATH_SECRET:-${GITHUB_WORKSPACE}/my-upload-key.jks}"
 
@@ -149,19 +150,24 @@ jobs:
             echo "label=Release (upload keystore)" >> "$GITHUB_OUTPUT"
             echo "Using release signing keystore at $RESOLVED_KEYSTORE_PATH"
           else
-            echo "::notice::Release signing secrets not fully configured; falling back to debug APK build."
-            if [ -f "debug.keystore.base64" ]; then
+            echo "::notice::Release signing secrets not fully configured; using CrewBook debug signing key."
+            if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+              printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '\r\n ' | base64 -d > debug.keystore
+              test -s debug.keystore || { echo "::error::DEBUG_KEYSTORE_BASE64 secret decoded to an empty file."; exit 1; }
+              echo "Decoded debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
+            elif [ -f "debug.keystore.base64" ]; then
               tr -d '\r\n ' < debug.keystore.base64 | base64 -d > debug.keystore
+              test -s debug.keystore || { echo "::error::debug.keystore.base64 decoded to an empty file."; exit 1; }
               echo "Decoded debug.keystore from debug.keystore.base64"
             elif [ ! -f "debug.keystore" ]; then
-              echo "::error::Neither release signing secrets nor debug.keystore.base64 is available. Aborting build so we never ship an APK with a mismatched random key!"
+              echo "::error::Missing signing key. Add secret DEBUG_KEYSTORE_BASE64 (contents of debug.keystore.base64) in GitHub -> Settings -> Secrets and variables -> Actions, or commit debug.keystore.base64 to the repo root."
               exit 1
             fi
             echo "mode=debug" >> "$GITHUB_OUTPUT"
             echo "keystore_path=" >> "$GITHUB_OUTPUT"
             echo "gradle_task=:app:assembleDebug" >> "$GITHUB_OUTPUT"
             echo "apk_source=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_OUTPUT"
-            echo "label=Debug (fallback signing)" >> "$GITHUB_OUTPUT"
+            echo "label=Debug (CrewBook key)" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Restore app/google-services.json (if provided via secret)
@@ -231,7 +237,7 @@ jobs:
         run: |
           echo "### APK Signing Fingerprint" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
-          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          APKSIGNER="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
           if [ -n "$APKSIGNER" ]; then
             "$APKSIGNER" verify --print-certs release-assets/CrewBook.apk | grep -E "SHA-1|SHA-256" | tee -a "$GITHUB_STEP_SUMMARY"
           else
