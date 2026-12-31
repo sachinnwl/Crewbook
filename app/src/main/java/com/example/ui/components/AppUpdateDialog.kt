@@ -545,8 +545,9 @@ fun AppUpdateSettingsCard(
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
+                        val keyTag = remember(context) { AppUpdater.getInstalledShortKeyFingerprint(context) }
                         Text(
-                            text = "Installed: v${AppUpdater.currentVersionName} (build ${AppUpdater.currentVersionCode})",
+                            text = "Installed: v${AppUpdater.currentVersionName} (build ${AppUpdater.currentVersionCode}) • Key $keyTag",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
                             color = MaterialTheme.colorScheme.primary
                         )

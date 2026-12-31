@@ -165,6 +165,7 @@ import com.example.util.AnomalyActionType
 import com.example.util.AppUpdaterController
 import com.example.util.AttendanceUploadMode
 import com.example.util.BankTransferEngine
+import com.example.util.LocalBackupManager
 import com.example.util.LocalizedText
 import com.example.util.PayrollIntelligenceEngine
 import com.example.util.PayrollStepKey
@@ -327,6 +328,12 @@ fun CrewBookApp(
         val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
         CrewBookRepository(db)
     }
+    val localGstBackupRepo = remember(currentUserId, context) {
+        val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+        GstBillingRepository(db)
+    }
+    var localBackupBusy by remember { mutableStateOf(false) }
+    var localBackupIncludePhotos by remember { mutableStateOf(false) }
     val aiBriefingState by aiCopilotViewModel.briefingState.collectAsStateWithLifecycle()
     val aiScanState by aiCopilotViewModel.scanState.collectAsStateWithLifecycle()
     val aiDraftState by aiCopilotViewModel.draftState.collectAsStateWithLifecycle()
@@ -1207,7 +1214,83 @@ fun CrewBookApp(
                             onOpenUpdateDialog = updater::reopenDialog,
                             onCleanSiteTypos = { viewModel.cleanSiteTyposAndVerifyFirms(manual = true) },
                             themeMode = userPrefs.themeMode,
-                            onThemeModeChange = onThemeModeChange
+                            onThemeModeChange = onThemeModeChange,
+                            localBackupBusy = localBackupBusy,
+                            localBackupIncludePhotos = localBackupIncludePhotos,
+                            onLocalBackupIncludePhotosChange = { localBackupIncludePhotos = it },
+                            onBuildLocalBackupJson = {
+                                LocalBackupManager.buildBackupJson(
+                                    userEmail = userEmail,
+                                    firms = firms,
+                                    skillLevels = skillLevels,
+                                    deductionConfigs = deductionConfigs,
+                                    employees = employeesList,
+                                    attendance = attendanceRecords,
+                                    salarySlips = slipsList,
+                                    advances = advances,
+                                    siteExpenses = siteExpenses,
+                                    monthlyBillings = monthlyBillings,
+                                    employeeDocs = employeeDocs,
+                                    gstSnapshot = gstSnapshot,
+                                    gstRepo = localGstBackupRepo,
+                                    includePhotos = localBackupIncludePhotos
+                                )
+                            },
+                            onShareLocalBackup = {
+                                localBackupBusy = true
+                                scope.launch {
+                                    val (json, count) = LocalBackupManager.buildBackupJson(
+                                        userEmail = userEmail,
+                                        firms = firms,
+                                        skillLevels = skillLevels,
+                                        deductionConfigs = deductionConfigs,
+                                        employees = employeesList,
+                                        attendance = attendanceRecords,
+                                        salarySlips = slipsList,
+                                        advances = advances,
+                                        siteExpenses = siteExpenses,
+                                        monthlyBillings = monthlyBillings,
+                                        employeeDocs = employeeDocs,
+                                        gstSnapshot = gstSnapshot,
+                                        gstRepo = localGstBackupRepo,
+                                        includePhotos = localBackupIncludePhotos
+                                    )
+                                    val fileName = LocalBackupManager.suggestedFileName()
+                                    val res = LocalBackupManager.shareBackupFile(context, json, fileName)
+                                    if (res.isSuccess) {
+                                        LocalBackupManager.recordBackupSaved(
+                                            context,
+                                            json.toByteArray(Charsets.UTF_8).size.toLong(),
+                                            count
+                                        )
+                                    } else {
+                                        snackbarHostState.showSnackbar(res.exceptionOrNull()?.message ?: "Could not share backup.")
+                                    }
+                                    localBackupBusy = false
+                                }
+                            },
+                            onRestoreLocalBackup = { preview, onDone ->
+                                localBackupBusy = true
+                                scope.launch {
+                                    val existingAttIds = attendanceRecords.map { it.id }.filter { it.isNotBlank() }.toSet()
+                                    val res = LocalBackupManager.restoreBackup(
+                                        userId = currentUserId,
+                                        preview = preview,
+                                        repo = aiBriefingRepo,
+                                        gstRepo = localGstBackupRepo,
+                                        existingAttendanceIds = existingAttIds
+                                    )
+                                    localBackupBusy = false
+                                    onDone()
+                                    snackbarHostState.showSnackbar(
+                                        res.fold(
+                                            onSuccess = { n -> "Restored $n records safely from local backup." },
+                                            onFailure = { e -> e.message ?: "Backup restore failed." }
+                                        )
+                                    )
+                                }
+                            },
+                            onLocalBackupMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }
 

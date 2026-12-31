@@ -219,6 +219,22 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "4.6", versionCode: 32, date: "31 Dec 2026",
+    changes: [
+      "Streamlined Google Sign-In & Dual-Key Firebase Sync (Android): Re-synced Firebase OAuth config with both registered signing certificates, prevented startup auto-sign-in races, and added automatic Credential Manager fallback.",
+      "Actionable Sign-In Diagnostics: Shows clear Play Services / Firebase error details and a one-tap Copy SHA-1 fingerprint button when needed, plus build/key tag on the sign-in screen.",
+      "GitHub Release SHA-1 Guard: Release notes now display APK SHA-1 and warn if it is missing from app/google-services.json."
+    ]
+  },
+  {
+    versionName: "4.5", versionCode: 31, date: "30 Dec 2026",
+    changes: [
+      "Offline Local Backup & Restore (Android): Save a complete JSON backup (firms, rate cards, crew, attendance, slips, advances, expenses, GST billing & optional KYC photos) to phone storage with zero permissions, even without signal.",
+      "Signing-Key-Safe In-App Updater: Pre-checks SHA-256 signing certificate, free storage, and version code before launching Android's installer, with visible key fingerprint parity in Settings and GitHub Releases.",
+      "CI Signing Safety: GitHub Actions now fails loudly if no keystore is available instead of silently generating random fallback keys."
+    ]
+  },
+  {
     versionName: "4.4", versionCode: 30, date: "30 Dec 2026",
     changes: [
       "Calm 4-Second Live Sync Indicator: Steady crisp core dot with a slow 4s breathing halo across Android & Desktop (static amber offline, static crimson on error).",

@@ -92,10 +92,12 @@ import com.example.ui.components.AppUpdateSettingsCard
 import com.example.ui.components.CategoryIconTile
 import com.example.ui.components.CategoryTone
 import com.example.ui.components.CompactEmptyState
+import com.example.ui.components.LocalBackupSettingsCard
 import com.example.ui.components.ThemeModePicker
 import com.example.ui.components.categoryToneColors
 import com.example.ui.components.pressScale
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.BackupPreview
 import com.example.util.UpdateConfig
 import com.example.util.UpdateState
 
@@ -172,7 +174,14 @@ fun SettingsScreen(
     onOpenUpdateDialog: () -> Unit = {},
     onCleanSiteTypos: () -> Unit = {},
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
-    onThemeModeChange: (AppThemeMode) -> Unit = {}
+    onThemeModeChange: (AppThemeMode) -> Unit = {},
+    localBackupBusy: Boolean = false,
+    localBackupIncludePhotos: Boolean = false,
+    onLocalBackupIncludePhotosChange: (Boolean) -> Unit = {},
+    onBuildLocalBackupJson: () -> Pair<String, Int> = { "" to 0 },
+    onShareLocalBackup: () -> Unit = {},
+    onRestoreLocalBackup: (BackupPreview, () -> Unit) -> Unit = { _, done -> done() },
+    onLocalBackupMessage: (String) -> Unit = {}
 ) {
     var activeTab by rememberSaveable { mutableStateOf(MoreTab.HUB) }
     var hubQuery by remember { mutableStateOf("") }
@@ -639,6 +648,19 @@ fun SettingsScreen(
                                 onCheckNow = onCheckForUpdates,
                                 onCancelCheck = onCancelUpdateCheck,
                                 onOpenUpdateDialog = onOpenUpdateDialog
+                            )
+                        }
+
+                        // Offline Local Backup & Restore Card
+                        item {
+                            LocalBackupSettingsCard(
+                                backupBusy = localBackupBusy,
+                                includePhotos = localBackupIncludePhotos,
+                                onIncludePhotosChange = onLocalBackupIncludePhotosChange,
+                                onBuildBackupJson = onBuildLocalBackupJson,
+                                onShareBackup = onShareLocalBackup,
+                                onRestoreBackup = onRestoreLocalBackup,
+                                onShowMessage = onLocalBackupMessage
                             )
                         }
 

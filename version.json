@@ -1,14 +1,12 @@
 {
-  "versionCode": 30,
-  "versionName": "4.4",
+  "versionCode": 32,
+  "versionName": "4.6",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.4 (Build 30): Flagship Calm Sync, Strict Per-Site Rate Cards & Copy Site A→B, Zero-Duplication Navigation (Android & Desktop), GST Billing Pro Audit Fixes (per-firm GSTR-1, exact aging, Duplicate Invoice, GST-inclusive toggle, GSTIN check, UPI QR PDF, JSON Restore, focus-safe editor), Version Parity Guard, and Zero-Key AI Business Copilot.",
+  "releaseNotes": "CrewBook v4.6 (Build 32): Fixed Google Sign-In with refreshed dual-certificate Firebase config, eliminated startup auto-sign-in race, added automatic Credential Manager fallback, actionable error/SHA-1 diagnostics, and CI SHA-1 verification.",
   "changes": [
-    "Calm 4-Second Live Sync Indicator: Steady crisp core dot with gentle 4s breathing halo across Android & Desktop.",
-    "Strict Per-Site Skill Levels & Rate Cards: Dedicated site tabs separating Custom Site Cards from muted Inherited Shared Defaults, plus 1-tap Copy Rate Card Site A → Site B.",
-    "Zero-Duplication Navigation: Streamlined Desktop sidebar (27 → 23) and Android Settings with Importer tab deep-links and single Salary Sheets entry.",
-    "GST Billing Pro Audit & Fixes: Per-firm GSTR-1 summary, exact aging buckets, focus-safe invoice editor, Duplicate Invoice, GST-inclusive toggle, GSTIN validation, configurable service charge %, Transport/E-Way fields, UPI QR PDF, Stock Valuation, and Desktop JSON Restore.",
-    "CrewBook AI Business Copilot (Zero API Keys): Morning Executive Briefing (synced live to Desktop), Smart Bill/KYC Vision Scanner, WhatsApp/HR/Payment Drafter, and Ask CrewBook Advisor."
+    "Streamlined Google Sign-In & Dual-Key Firebase Sync: Re-synced app/google-services.json with both registered signing certificates, prevented startup auto-sign-in races, and added automatic Credential Manager fallback.",
+    "Actionable Sign-In Diagnostics: Shows clear Play Services / Firebase error details and a one-tap Copy SHA-1 fingerprint button if login fails, plus build/key tag on the sign-in screen.",
+    "GitHub Release SHA-1 Guard: Release notes now display APK SHA-1 and warn if it is missing from app/google-services.json."
   ],
-  "publishedAt": "2026-12-30"
+  "publishedAt": "2026-12-31"
 }

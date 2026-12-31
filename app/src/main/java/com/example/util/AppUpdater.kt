@@ -695,6 +695,36 @@ object AppUpdater {
                         )
                     )
                 }
+                if (archiveInfo.second in 1..currentVersionCode) {
+                    partFile.delete()
+                    return@withContext Result.failure(
+                        IllegalStateException(
+                            "Downloaded APK (Build ${archiveInfo.second}) is not newer than installed Build $currentVersionCode. Aborted to prevent Android downgrade failure."
+                        )
+                    )
+                }
+            }
+
+            // Pre-verify signing certificate so Android never shows a cryptic "App not installed" error.
+            val installedSig = getInstalledSignatureSha256(context)
+            val archiveSig = getArchiveSignatureSha256(context, partFile)
+            if (installedSig != null && archiveSig != null && !installedSig.equals(archiveSig, ignoreCase = true)) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    IllegalStateException(
+                        "Signing key mismatch (installed ${formatShortFingerprint(installedSig)} vs update ${formatShortFingerprint(archiveSig)}). " +
+                            "Save a Local Backup in More → App, uninstall once, then install v${metadata.versionName} from GitHub Releases."
+                    )
+                )
+            }
+
+            val usableBytes = partFile.parentFile?.usableSpace ?: Long.MAX_VALUE
+            val minNeeded = maxOf(120L * 1024L * 1024L, partFile.length() * 3L)
+            if (usableBytes < minNeeded) {
+                partFile.delete()
+                return@withContext Result.failure(
+                    IllegalStateException("Low storage space (${formatBytes(usableBytes)} free). Free at least ${formatBytes(minNeeded)} and try again.")
+                )
             }
 
             if (finalFile.exists()) finalFile.delete()
@@ -839,8 +869,101 @@ object AppUpdater {
         }
     }
 
+    @Suppress("DEPRECATION")
+    fun getInstalledSignatureSha256(context: Context): String? = try {
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+        } else {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            )
+        }
+        extractSha256FromPackageInfo(pkgInfo)
+    } catch (_: Exception) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    fun getArchiveSignatureSha256(context: Context, apkFile: File): String? = try {
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            context.packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+        } else {
+            context.packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath,
+                PackageManager.GET_SIGNATURES
+            )
+        }
+        if (pkgInfo != null) extractSha256FromPackageInfo(pkgInfo) else null
+    } catch (_: Exception) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSignatureBytes(info: android.content.pm.PackageInfo): ByteArray? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.let { si ->
+                val list = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+                list?.firstOrNull()?.toByteArray()
+            }
+        } else {
+            info.signatures?.firstOrNull()?.toByteArray()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun extractSha256FromPackageInfo(info: android.content.pm.PackageInfo): String? {
+        val sigBytes = extractSignatureBytes(info) ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(sigBytes)
+        return digest.joinToString("") { "%02X".format(it) }
+    }
+
+    @Suppress("DEPRECATION")
+    fun getInstalledSignatureSha1(context: Context): String? = try {
+        val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES
+            )
+        } else {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.GET_SIGNATURES
+            )
+        }
+        val sigBytes = extractSignatureBytes(pkgInfo) ?: return null
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(sigBytes)
+        digest.joinToString(":") { "%02X".format(it) }
+    } catch (_: Exception) {
+        null
+    }
+
+    fun formatShortFingerprint(sha256Hex: String?): String {
+        if (sha256Hex.isNullOrBlank()) return "Unknown"
+        val clean = sha256Hex.replace(":", "").uppercase(Locale.US)
+        return if (clean.length >= 8) "${clean.take(4)}:${clean.substring(4, 8)}" else clean
+    }
+
+    fun getInstalledShortKeyFingerprint(context: Context): String =
+        formatShortFingerprint(getInstalledSignatureSha256(context))
+
     fun launchInstaller(context: Context, apkFile: File): Result<Unit> {
         return try {
+            val installedSig = getInstalledSignatureSha256(context)
+            val archiveSig = getArchiveSignatureSha256(context, apkFile)
+            if (installedSig != null && archiveSig != null && !installedSig.equals(archiveSig, ignoreCase = true)) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Signing key mismatch (${formatShortFingerprint(installedSig)} vs ${formatShortFingerprint(archiveSig)}). Back up locally first, uninstall once, then install the APK from GitHub Releases."
+                    )
+                )
+            }
             val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",

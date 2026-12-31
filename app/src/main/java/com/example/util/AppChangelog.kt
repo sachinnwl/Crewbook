@@ -10,6 +10,27 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.6",
+            versionCode = 32,
+            date = "31 Dec 2026",
+            changes = listOf(
+                "Streamlined Google Sign-In & Dual-Key Firebase Sync: Re-synced Firebase OAuth config with both registered signing certificates, prevented startup auto-sign-in races, and added automatic Credential Manager fallback.",
+                "Actionable Sign-In Diagnostics: Replaced silent account-picker dismissals with clear Play Services / Firebase error details and a one-tap Copy SHA-1 button when needed (plus build/key badge on the login screen).",
+                "GitHub Release SHA-1 Guard: Release builds now print the APK SHA-1 fingerprint and warn immediately if it is missing from app/google-services.json."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "4.5",
+            versionCode = 31,
+            date = "30 Dec 2026",
+            changes = listOf(
+                "Offline Local Backup & Restore: Save a complete JSON backup (firms, rate cards, workers, attendance, slips, advances, expenses, GST billing & optional KYC photos) straight to your phone with zero storage permissions — works even with zero signal.",
+                "Non-Destructive Backup Restore: Preview exact record counts from any CrewBook JSON backup before merging safely back into Cloud Firestore.",
+                "Signing-Key-Safe In-App Updater: Verifies APK signing SHA-256 certificate, free storage space, and version code BEFORE launching Android's installer so cryptic 'App not installed' failures can never surprise you again.",
+                "Visible Key Fingerprint Parity: Displays installed signing key tag in More → App and records exact APK SHA-256 fingerprint on every GitHub Release; CI now fails loudly instead of silently generating random keys."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.4",
             versionCode = 30,
             date = "30 Dec 2026",
