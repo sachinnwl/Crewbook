@@ -212,8 +212,8 @@ jobs:
           cp "${{ steps.signing.outputs.apk_source }}" release-assets/CrewBook.apk
           cp version.json release-assets/version.json
           ls -lh release-assets/
-          
-       - name: Print APK SHA-1 & SHA-256 fingerprint
+
+      - name: Print APK SHA-1 & SHA-256 fingerprint
         run: |
           echo "### APK Signing Fingerprint" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
