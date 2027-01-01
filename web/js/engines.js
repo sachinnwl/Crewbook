@@ -137,6 +137,30 @@ export const breakupTotal = (bk) => {
 
 export const isBreakupConfigured = (bk) => breakupTotal(bk) > 0;
 
+export const isWorkerOutOfSyncWithSkill = (emp, sk, empBreakup = null) => {
+  if (!emp || !sk) return false;
+  if (num(sk.actualDailyRate) > 0 && Math.abs(num(emp.actualDailyRate) - num(sk.actualDailyRate)) > 0.01) return true;
+  if (num(sk.actualOtHourlyRate) > 0 && Math.abs(num(emp.actualOtHourlyRate) - num(sk.actualOtHourlyRate)) > 0.01) return true;
+  if (num(sk.complianceDailyRate) > 0 && Math.abs(num(emp.complianceDailyRate) - num(sk.complianceDailyRate)) > 0.01) return true;
+  if (num(sk.complianceOtHourlyRate) > 0 && Math.abs(num(emp.complianceOtHourlyRate) - num(sk.complianceOtHourlyRate)) > 0.01) return true;
+  const skBk = normalizeBreakup(sk.complianceBreakup || sk);
+  if (isBreakupConfigured(skBk)) {
+    const eBk = normalizeBreakup(empBreakup);
+    if (
+      Math.abs(eBk.basic - skBk.basic) > 0.01 ||
+      Math.abs(eBk.da - skBk.da) > 0.01 ||
+      Math.abs(eBk.hra - skBk.hra) > 0.01 ||
+      Math.abs(eBk.teaCanteen - skBk.teaCanteen) > 0.01 ||
+      Math.abs(eBk.conveyance - skBk.conveyance) > 0.01 ||
+      Math.abs(eBk.washing - skBk.washing) > 0.01 ||
+      Math.abs(eBk.leaveWithWages - skBk.leaveWithWages) > 0.01
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
 export const proRateBreakup = (bk, days) => {
   const b = normalizeBreakup(bk);
   const d = Math.max(0, Number(days) || 0);
@@ -218,6 +242,22 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 };
 
 export const CHANGELOG = [
+  {
+    versionName: "4.8", versionCode: 34, date: "01 Jan 2027",
+    changes: [
+      "Accurate Skill Sync Status: Rate card cards now compare every assigned worker's actual/compliance rates and 7-part breakup against the card — showing a green Synced ✓ badge when up to date and only showing Sync N when N workers actually differ.",
+      "Zero Scope Reset on Skill Sync & Assign: Syncing, assigning, customizing, or deleting skill cards strictly preserves the selected firm and site tab across live Firestore refreshes."
+    ]
+  },
+  {
+    versionName: "4.7", versionCode: 33, date: "01 Jan 2027",
+    changes: [
+      "Distinct Per-Firm / Per-Site Skill Rate Cards: Removed Shared Defaults reset so every firm and site keeps its own independent rate card across saves and Firestore refreshes.",
+      "Smart Fuzzy Attendance Matching: Detects existing workers with titles, reversed order, missing middle names, or 1–2 char typos during Excel/CSV uploads.",
+      "Strict Single-Basis OT Calculation: Auto-converts OT hours ↔ OT days strictly on one basis (hourly rate if assigned, daily rate otherwise) without double-counting.",
+      "One-Click Free-GST-Billing Importer: Non-destructive import for freegstbill-backup-*.json with preview counts, HTML/whitespace cleanup, exact GST totals, and invoice counter continuation."
+    ]
+  },
   {
     versionName: "4.6", versionCode: 32, date: "31 Dec 2026",
     changes: [
@@ -653,20 +693,34 @@ export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvance
   const hasBk = isComp && isBreakupConfigured(dailyBk);
   const baseDailyRate = Math.max(0, dailyRateFor(emp, sheetType));
   const dailyRate = hasBk ? breakupTotal(dailyBk) : baseDailyRate;
-  const otRate = Math.max(0, otHourlyRateFor(emp, sheetType) || (dailyRate / hoursPerDay) * Math.max(0.1, num(cfg.otMultiplier, 1)));
+  const configuredOtHourly = Math.max(0, otHourlyRateFor(emp, sheetType));
+  const hasHourlyOtRate = configuredOtHourly > 0;
+  const otRate = hasHourlyOtRate
+    ? configuredOtHourly
+    : (dailyRate / hoursPerDay) * Math.max(0.1, num(cfg.otMultiplier, 1));
   const presentDays = Math.max(0, Math.min(31, num(att?.presentDays)));
   const rawOtDays = Math.max(0, Math.min(31, num(att?.otDays)));
   const rawOtHours = Math.max(0, Math.min(500, num(att?.otHours)));
-  // Avoid stale otHours carryover when OT Days is explicitly saved as 0 or updated
-  const hasExplicitOtDays = att?.otDays !== undefined && att?.otDays !== null && String(att.otDays).trim() !== "";
-  const otDays = hasExplicitOtDays ? rawOtDays : (rawOtHours / hoursPerDay);
-  const otHours = rawOtDays > 0
-    ? rawOtDays * hoursPerDay
-    : (hasExplicitOtDays && rawOtDays === 0 && att?.otHours === 0 ? 0 : rawOtHours);
+  const otMult = Math.max(0.1, num(cfg.otMultiplier, 1));
+
+  // Strict single-basis OT resolution (NEVER count both OT days and OT hours together):
+  // - If OT hourly rate is assigned -> calculate strictly on OT Hours (auto-converting OT Days if hours absent).
+  // - Otherwise -> calculate strictly on OT Days (auto-converting OT Hours if days absent).
+  let otDays = 0;
+  let otHours = 0;
+  let otPay = 0;
+  if (hasHourlyOtRate) {
+    otHours = rawOtHours > 0 ? rawOtHours : (rawOtDays > 0 ? Math.round(rawOtDays * hoursPerDay * 100) / 100 : 0);
+    otDays = rawOtDays > 0 ? rawOtDays : Math.round((otHours / hoursPerDay) * 1000) / 1000;
+    otPay = otHours > 0 ? Math.round(otHours * configuredOtHourly) : 0;
+  } else {
+    otDays = rawOtDays > 0 ? rawOtDays : (rawOtHours > 0 ? Math.min(31, rawOtHours / hoursPerDay) : 0);
+    otHours = rawOtHours > 0 ? rawOtHours : Math.round(otDays * hoursPerDay * 100) / 100;
+    otPay = otDays > 0 ? Math.round(otDays * dailyRate * otMult) : 0;
+  }
   const pieceEarnings = Math.max(0, num(att?.pieceUnits)) * Math.max(0, num(att?.pieceRate));
   const complianceBreakupEarned = hasBk ? proRateBreakup(dailyBk, presentDays) : null;
   const basicWages = hasBk ? breakupTotal(complianceBreakupEarned) : presentDays * dailyRate;
-  const otPay = otHours * otRate;
   const grossEarnings = Math.max(0, basicWages + otPay + pieceEarnings);
 
   // PF (with 2026 wage cap ₹25,000; on Compliance with breakup configured, EPFO base = earned Basic + DA)
@@ -1410,3 +1464,136 @@ export function buildHrLetterHtml(type, firm, employees, opts = {}) {
     </div>`;
   }).join("");
 }
+
+const NAME_TITLES = new Set([
+  "MR", "MRS", "MS", "MISS", "SHRI", "SHREE", "SMT", "SRI", "DR", "MD", "MOHD", "MUHAMMAD", "LATE", "KU", "KUM", "ER"
+]);
+
+export function normalizePersonName(raw) {
+  const cleaned = String(raw || "")
+    .replace(/\u00A0/g, " ")
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "";
+  const tokens = cleaned.split(" ").filter(Boolean);
+  let i = 0;
+  while (i < tokens.length && NAME_TITLES.has(tokens[i])) i++;
+  const stripped = tokens.slice(i);
+  return (stripped.length ? stripped : tokens).join(" ");
+}
+
+function sortedTokenKey(norm) {
+  return String(norm || "").split(" ").filter(Boolean).sort().join(" ");
+}
+
+export function damerauLevenshtein(a, b) {
+  const s = String(a || "");
+  const t = String(b || "");
+  const n = s.length;
+  const m = t.length;
+  if (n === 0) return m;
+  if (m === 0) return n;
+  const d = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
+  for (let i = 0; i <= n; i++) d[i][0] = i;
+  for (let j = 0; j <= m; j++) d[0][j] = j;
+  for (let i = 1; i <= n; i++) {
+    for (let j = 1; j <= m; j++) {
+      const cost = s[i - 1] === t[j - 1] ? 0 : 1;
+      let v = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && s[i - 1] === t[j - 2] && s[i - 2] === t[j - 1]) {
+        v = Math.min(v, d[i - 2][j - 2] + 1);
+      }
+      d[i][j] = v;
+    }
+  }
+  return d[n][m];
+}
+
+export function nameSimilarity(a, b) {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const maxLen = Math.max(a.length, b.length);
+  return Math.max(0, Math.min(1, 1 - damerauLevenshtein(a, b) / maxLen));
+}
+
+export function matchEmployeeFuzzy({ empCode = "", uanNumber = "", esiNumber = "", aadhaarNumber = "", fullName = "" }, candidates = []) {
+  if (!Array.isArray(candidates) || !candidates.length) return null;
+
+  const code = String(empCode || "").trim().toUpperCase();
+  if (code) {
+    const hits = candidates.filter((e) => String(e.empCode || "").trim().toUpperCase() === code);
+    if (hits.length === 1) return { employee: hits[0], kind: "EXACT_ID", badge: "Matched", isFuzzy: false, score: 1, note: "" };
+  }
+  const uan = String(uanNumber || "").replace(/\D/g, "");
+  if (uan.length >= 10) {
+    const hits = candidates.filter((e) => String(e.uanNumber || "").replace(/\D/g, "") === uan);
+    if (hits.length === 1) return { employee: hits[0], kind: "EXACT_ID", badge: "Matched", isFuzzy: false, score: 1, note: "" };
+  }
+  const esi = String(esiNumber || "").replace(/\D/g, "");
+  if (esi.length >= 8) {
+    const hits = candidates.filter((e) => String(e.esiNumber || "").replace(/\D/g, "") === esi);
+    if (hits.length === 1) return { employee: hits[0], kind: "EXACT_ID", badge: "Matched", isFuzzy: false, score: 1, note: "" };
+  }
+  const aadhaar = String(aadhaarNumber || "").replace(/\D/g, "");
+  if (aadhaar.length === 12) {
+    const hits = candidates.filter((e) => String(e.aadhaarNumber || "").replace(/\D/g, "") === aadhaar);
+    if (hits.length === 1) return { employee: hits[0], kind: "EXACT_ID", badge: "Matched", isFuzzy: false, score: 1, note: "" };
+  }
+
+  const queryNorm = normalizePersonName(fullName);
+  if (!queryNorm) return null;
+  const queryCompact = queryNorm.replace(/\s+/g, "");
+  const queryTokens = queryNorm.split(" ").filter(Boolean);
+  const querySorted = sortedTokenKey(queryNorm);
+
+  const exactHits = candidates.filter((e) => normalizePersonName(e.fullName).replace(/\s+/g, "") === queryCompact);
+  if (exactHits.length === 1) return { employee: exactHits[0], kind: "EXACT_NAME", badge: "Matched", isFuzzy: false, score: 1, note: "" };
+  if (exactHits.length > 1) return { employee: exactHits[0], kind: "EXACT_NAME", badge: "Matched", isFuzzy: false, score: 0.99, note: "Duplicate name in list" };
+
+  if (queryTokens.length >= 2) {
+    const revHits = candidates.filter((e) => sortedTokenKey(normalizePersonName(e.fullName)) === querySorted);
+    if (revHits.length === 1) {
+      return { employee: revHits[0], kind: "REVERSED_NAME", badge: "Matched (order)", isFuzzy: true, score: 0.96, note: `~order matched "${String(fullName).trim()}"` };
+    }
+    const subHits = candidates.filter((e) => {
+      const empTokens = normalizePersonName(e.fullName).split(" ").filter(Boolean);
+      if (empTokens.length < 2) return false;
+      const shorter = queryTokens.length <= empTokens.length ? queryTokens : empTokens;
+      const longer = queryTokens.length <= empTokens.length ? empTokens : queryTokens;
+      return shorter[0] === longer[0] && shorter.every((st) => longer.some((lt) => lt === st || (st.length === 1 && lt.startsWith(st))));
+    });
+    if (subHits.length === 1) {
+      return { employee: subHits[0], kind: "TOKEN_SUBSET", badge: "Matched (partial)", isFuzzy: true, score: 0.90, note: `~matched "${String(fullName).trim()}"` };
+    }
+  }
+
+  const scored = [];
+  for (const e of candidates) {
+    const candNorm = normalizePersonName(e.fullName);
+    if (!candNorm) continue;
+    const candCompact = candNorm.replace(/\s+/g, "");
+    const candSorted = sortedTokenKey(candNorm).replace(/\s+/g, "");
+    const qSortedCompact = querySorted.replace(/\s+/g, "");
+    const sim = Math.max(nameSimilarity(queryCompact, candCompact), nameSimilarity(qSortedCompact, candSorted));
+    const dist = Math.min(damerauLevenshtein(queryCompact, candCompact), damerauLevenshtein(qSortedCompact, candSorted));
+    const minLen = Math.min(queryCompact.length, candCompact.length);
+    const maxDist = minLen <= 4 ? 1 : minLen <= 8 ? 2 : 3;
+    if (dist <= maxDist && sim >= 0.76) scored.push({ employee: e, score: sim });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  const best = scored[0];
+  if (!best) return null;
+  const runnerUp = scored[1];
+  if (runnerUp && (best.score - runnerUp.score) < 0.06 && best.score < 0.92) return null;
+  return {
+    employee: best.employee,
+    kind: "FUZZY_TYPO",
+    badge: "Typo match",
+    isFuzzy: true,
+    score: best.score,
+    note: `~typo matched "${String(fullName).trim()}" (${Math.round(best.score * 100)}%)`
+  };
+}
+

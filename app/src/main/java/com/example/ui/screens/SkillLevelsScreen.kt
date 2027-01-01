@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +93,7 @@ import kotlin.math.abs
 fun SkillLevelsScreen(
     skillLevels: List<SkillLevel>,
     employees: List<Employee>,
+    empCompBreakups: Map<String, ComplianceWageBreakup> = emptyMap(),
     firms: List<BusinessProfile> = DefaultFirms.list,
     initialFirmId: String = DefaultFirms.ALL_FIRMS_ID,
     initialSite: String = DefaultSites.ALL_SITES,
@@ -121,27 +124,40 @@ fun SkillLevelsScreen(
     var assignTargetSkill by remember { mutableStateOf<SkillLevel?>(null) }
 
     val availableFirms = remember(firms) { firms.ifEmpty { DefaultFirms.list } }
-    var filterFirmId by remember(initialFirmId) { mutableStateOf(initialFirmId.ifBlank { DefaultFirms.ALL_FIRMS_ID }) }
-    var filterSite by remember(initialSite) {
-        mutableStateOf(
-            initialSite.takeIf { it.isNotBlank() && !it.equals(DefaultSites.ALL_SITES, true) }
-                ?.let { DefaultSites.canonicalSiteName(it) } ?: DefaultSites.ALL_SITES
-        )
+    val resolvedInitialFirmId = remember(initialFirmId, availableFirms) {
+        if (initialFirmId.isNotBlank() && initialFirmId != DefaultFirms.ALL_FIRMS_ID &&
+            availableFirms.any { it.id == initialFirmId }
+        ) initialFirmId
+        else availableFirms.first().id
+    }
+    var filterFirmId by rememberSaveable { mutableStateOf(resolvedInitialFirmId) }
+    if (availableFirms.none { it.id == filterFirmId }) {
+        filterFirmId = availableFirms.first().id
     }
 
     val filterSites = remember(filterFirmId, availableFirms, employees) {
-        val base = if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) {
-            availableFirms.flatMap { DefaultSites.sitesForFirm(it, employees) }
-        } else {
-            val f = availableFirms.firstOrNull { it.id == filterFirmId }
-            if (f != null) DefaultSites.sitesForFirm(f, employees) else emptyList()
+        val f = availableFirms.firstOrNull { it.id == filterFirmId } ?: availableFirms.first()
+        DefaultSites.sitesForFirm(f, employees).distinctBy { it.lowercase() }.sorted()
+    }
+    val resolvedInitialSite = remember(initialSite, filterSites) {
+        val clean = initialSite.takeIf { it.isNotBlank() && !it.equals(DefaultSites.ALL_SITES, true) }
+            ?.let { DefaultSites.canonicalSiteName(it) }
+        when {
+            clean != null && filterSites.any { it.equals(clean, ignoreCase = true) } ->
+                filterSites.first { it.equals(clean, ignoreCase = true) }
+            clean != null -> clean
+            filterSites.isNotEmpty() -> filterSites.first()
+            else -> ""
         }
-        listOf(DefaultSites.ALL_SITES) + base.distinctBy { it.lowercase() }.sorted()
+    }
+    var filterSite by rememberSaveable { mutableStateOf(resolvedInitialSite) }
+    if (filterSites.isNotEmpty() && (filterSite.isBlank() || filterSites.none { it.equals(filterSite, ignoreCase = true) })) {
+        filterSite = filterSites.first()
     }
 
-    val viewingSpecificSite = filterSite != DefaultSites.ALL_SITES
+    val viewingSpecificSite = filterSite.isNotBlank() && !filterSite.equals(DefaultSites.ALL_SITES, true)
     val inFirmScope: (SkillLevel) -> Boolean = { sk ->
-        filterFirmId == DefaultFirms.ALL_FIRMS_ID || !sk.isFirmSpecific || sk.firmId == filterFirmId
+        sk.isFirmSpecific && sk.firmId == filterFirmId
     }
     val siteOwnedSkills = remember(skillLevels, filterFirmId, filterSite) {
         if (viewingSpecificSite) {
@@ -150,13 +166,14 @@ fun SkillLevelsScreen(
                     DefaultSites.canonicalSiteName(sk.siteLocation).equals(DefaultSites.canonicalSiteName(filterSite), ignoreCase = true)
             }
         } else {
-            skillLevels.filter { sk -> inFirmScope(sk) && !sk.isSiteSpecific }
+            emptyList()
         }
     }
     val inheritedDefaults = remember(skillLevels, filterFirmId, filterSite, siteOwnedSkills) {
         if (!viewingSpecificSite) emptyList()
         else skillLevels.filter { sk ->
-            inFirmScope(sk) && !sk.isSiteSpecific &&
+            (!sk.isFirmSpecific || !sk.isSiteSpecific) &&
+                (!sk.isFirmSpecific || sk.firmId == filterFirmId) &&
                 siteOwnedSkills.none { owned -> owned.name.trim().equals(sk.name.trim(), ignoreCase = true) }
         }
     }
@@ -170,16 +187,16 @@ fun SkillLevelsScreen(
     }
     val scopedEmployees = remember(activeEmployees, filterFirmId, filterSite) {
         activeEmployees.filter { emp ->
-            val fOk = filterFirmId == DefaultFirms.ALL_FIRMS_ID || emp.firmId == filterFirmId
-            val sOk = filterSite == DefaultSites.ALL_SITES ||
+            val fOk = emp.firmId == filterFirmId
+            val sOk = !viewingSpecificSite ||
                 DefaultSites.canonicalSiteName(emp.siteLocation).equals(DefaultSites.canonicalSiteName(filterSite), ignoreCase = true)
             fOk && sOk
         }
     }
     val assignedTotal = scopedEmployees.count { it.skillLevelId.isNotBlank() }
     val unassignedCount = (scopedEmployees.size - assignedTotal).coerceAtLeast(0)
-    val seedFirmId = if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) "" else filterFirmId
-    val seedSite = if (filterSite == DefaultSites.ALL_SITES) "" else filterSite
+    val seedFirmId = filterFirmId
+    val seedSite = if (viewingSpecificSite) filterSite else filterSites.firstOrNull().orEmpty()
 
     Scaffold(
         topBar = {
@@ -287,14 +304,13 @@ fun SkillLevelsScreen(
                 // Firm & Site Filter Bar (Clean Dropdown Menus)
                 item {
                     val firmOptions = remember(availableFirms) {
-                        listOf(FilterDropdownOption(DefaultFirms.ALL_FIRMS_ID, "All Firms")) +
-                            availableFirms.map { f ->
-                                FilterDropdownOption(
-                                    value = f.id,
-                                    label = f.shortCode.ifBlank { f.companyName.take(16) },
-                                    subtitle = f.companyName
-                                )
-                            }
+                        availableFirms.map { f ->
+                            FilterDropdownOption(
+                                value = f.id,
+                                label = f.shortCode.ifBlank { f.companyName.take(16) },
+                                subtitle = f.companyName
+                            )
+                        }
                     }
                     val siteOptions = remember(filterSites) {
                         filterSites.map { s -> FilterDropdownOption(s, s) }
@@ -309,33 +325,28 @@ fun SkillLevelsScreen(
                             options = firmOptions,
                             onSelect = { nextFirmId ->
                                 filterFirmId = nextFirmId
-                                if (nextFirmId == DefaultFirms.ALL_FIRMS_ID) {
-                                    filterSite = DefaultSites.ALL_SITES
-                                } else {
-                                    val f = availableFirms.firstOrNull { it.id == nextFirmId }
-                                    val nextSites = if (f != null) DefaultSites.sitesForFirm(f, employees) else emptyList()
-                                    if (filterSite != DefaultSites.ALL_SITES && nextSites.none { it.equals(filterSite, true) }) {
-                                        filterSite = DefaultSites.ALL_SITES
-                                    }
-                                }
+                                val f = availableFirms.firstOrNull { it.id == nextFirmId }
+                                val nextSites = if (f != null) DefaultSites.sitesForFirm(f, employees) else emptyList()
+                                filterSite = nextSites.firstOrNull { it.equals(filterSite, true) }
+                                    ?: nextSites.firstOrNull().orEmpty()
                             },
-                            isHighlighted = filterFirmId != DefaultFirms.ALL_FIRMS_ID,
+                            isHighlighted = true,
                             modifier = Modifier.weight(1f),
                             testTag = "skill_filter_firm_dropdown"
                         )
                         CompactFilterDropdown(
                             label = "Site",
-                            selectedValue = filterSite,
-                            options = siteOptions,
-                            onSelect = { filterSite = it },
-                            isHighlighted = filterSite != DefaultSites.ALL_SITES,
+                            selectedValue = filterSite.ifBlank { "Add Site" },
+                            options = siteOptions.ifEmpty { listOf(FilterDropdownOption("", "No sites yet")) },
+                            onSelect = { if (it.isNotBlank()) filterSite = it },
+                            isHighlighted = viewingSpecificSite,
                             modifier = Modifier.weight(1f),
                             testTag = "skill_filter_site_dropdown"
                         )
                     }
                 }
 
-                // Horizontal Per-Site Rate Card Tab Strip
+                // Horizontal Per-Site Rate Card Tab Strip (Distinct Card Per Firm & Site)
                 item {
                     Row(
                         modifier = Modifier
@@ -343,16 +354,7 @@ fun SkillLevelsScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val sharedCount = remember(skillLevels, filterFirmId) {
-                            skillLevels.count { sk -> inFirmScope(sk) && !sk.isSiteSpecific }
-                        }
-                        FilterChip(
-                            selected = !viewingSpecificSite,
-                            onClick = { filterSite = DefaultSites.ALL_SITES },
-                            label = { Text("Shared ($sharedCount)", maxLines = 1) },
-                            modifier = Modifier.testTag("skill_tab_shared")
-                        )
-                        filterSites.filter { it != DefaultSites.ALL_SITES }.forEach { sName ->
+                        filterSites.forEach { sName ->
                             val siteCount = remember(skillLevels, filterFirmId, sName) {
                                 skillLevels.count { sk ->
                                     inFirmScope(sk) && sk.isSiteSpecific &&
@@ -402,15 +404,15 @@ fun SkillLevelsScreen(
                                     modifier = Modifier.size(40.dp)
                                 )
                                 Text(
-                                    text = if (viewingSpecificSite) "No Custom Card for $filterSite" else "No Shared Defaults Yet",
+                                    text = if (viewingSpecificSite) "No Rate Card for $filterSite Yet" else "Select or Add a Site",
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = if (viewingSpecificSite) {
-                                        "Customize an inherited default below, copy a rate card from another site, or load starter presets."
+                                        "Each firm and site owns a distinct skill rate card. Load starter presets, copy a card from another site, or tap Add Skill."
                                     } else {
-                                        "Load standard tiers (Unskilled, Semi-Skilled, Skilled, Highly Skilled) or tap Add Skill."
+                                        "Tap Add Skill to create a site-specific skill tier."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -439,22 +441,25 @@ fun SkillLevelsScreen(
                     }
                 } else {
                     items(siteOwnedSkills, key = { it.id }) { skill ->
-                        val assignedCount = countsBySkillId[skill.id] ?: 0
+                        val assignedCrew = activeEmployees.filter { emp ->
+                            emp.skillLevelId == skill.id &&
+                                (!skill.isFirmSpecific || emp.firmId == skill.firmId) &&
+                                (!skill.isSiteSpecific || DefaultSites.canonicalSiteName(emp.siteLocation).equals(DefaultSites.canonicalSiteName(skill.siteLocation), ignoreCase = true))
+                        }
+                        val outOfSyncIds = assignedCrew
+                            .filter { emp -> skill.isWorkerOutOfSync(emp, empCompBreakups[emp.id]) }
+                            .map { it.id }
                         SkillLevelCard(
                             skill = skill,
                             scopeLabel = skill.scopeBadge(availableFirms),
-                            assignedCount = assignedCount,
+                            assignedCount = assignedCrew.size,
+                            outOfSyncCount = outOfSyncIds.size,
                             isSaving = isSaving,
                             onEdit = { editingSkill = skill },
                             onAssignCrew = { assignTargetSkill = skill },
                             onSyncAssigned = {
-                                val ids = activeEmployees.filter { emp ->
-                                    emp.skillLevelId == skill.id &&
-                                        (!skill.isFirmSpecific || emp.firmId == skill.firmId) &&
-                                        (!skill.isSiteSpecific || DefaultSites.canonicalSiteName(emp.siteLocation).equals(DefaultSites.canonicalSiteName(skill.siteLocation), ignoreCase = true))
-                                }.map { it.id }
-                                if (ids.isNotEmpty()) {
-                                    onAssignSkillToEmployees(ids, skill, true, true) {}
+                                if (outOfSyncIds.isNotEmpty()) {
+                                    onAssignSkillToEmployees(outOfSyncIds, skill, true, true) {}
                                 }
                             },
                             onDelete = { deleteTarget = skill }
@@ -465,7 +470,7 @@ fun SkillLevelsScreen(
                 if (viewingSpecificSite && inheritedDefaults.isNotEmpty()) {
                     item {
                         Text(
-                            text = "INHERITED SHARED DEFAULTS (${inheritedDefaults.size}) • TAP CUSTOMIZE TO ISOLATE",
+                            text = "LEGACY UNASSIGNED TIERS (${inheritedDefaults.size}) • TAP ASSIGN TO ISOLATE FOR $filterSite",
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -552,8 +557,8 @@ fun SkillLevelsScreen(
             existing = current,
             firms = availableFirms,
             employees = employees,
-            defaultFirmId = if (filterFirmId == DefaultFirms.ALL_FIRMS_ID) availableFirms.first().id else filterFirmId,
-            defaultSite = if (filterSite == DefaultSites.ALL_SITES) "" else filterSite,
+            defaultFirmId = filterFirmId,
+            defaultSite = if (viewingSpecificSite) filterSite else filterSites.firstOrNull().orEmpty(),
             nextSortOrder = (skillLevels.maxOfOrNull { it.sortOrder } ?: 0) + 1,
             assignedCount = assignedCount,
             isSaving = isSaving,
@@ -565,6 +570,8 @@ fun SkillLevelsScreen(
                 }
             },
             onSave = { updated, syncWorkers, applyActual, applyComp ->
+                if (updated.firmId.isNotBlank()) filterFirmId = updated.firmId
+                if (updated.siteLocation.isNotBlank()) filterSite = DefaultSites.canonicalSiteName(updated.siteLocation)
                 onSaveSkill(updated, syncWorkers, applyActual, applyComp) {
                     showCreateDialog = false
                     editingSkill = null
@@ -620,6 +627,7 @@ private fun SkillLevelCard(
     skill: SkillLevel,
     scopeLabel: String,
     assignedCount: Int,
+    outOfSyncCount: Int,
     isSaving: Boolean,
     onEdit: () -> Unit,
     onAssignCrew: () -> Unit,
@@ -742,16 +750,46 @@ private fun SkillLevelCard(
                     Text("Assign Crew", maxLines = 1)
                 }
                 if (assignedCount > 0) {
-                    OutlinedButton(
-                        onClick = onSyncAssigned,
-                        enabled = !isSaving,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(48.dp)
-                    ) {
-                        Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sync $assignedCount", maxLines = 1)
+                    if (outOfSyncCount == 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.testTag("skill_synced_badge_${skill.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    contentDescription = "All assigned workers are synced",
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Synced",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onSyncAssigned,
+                            enabled = !isSaving,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("skill_sync_button_${skill.id}")
+                        ) {
+                            Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sync $outOfSyncCount", maxLines = 1)
+                        }
                     }
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -835,15 +873,17 @@ private fun SkillLevelEditDialog(
     var shortCode by remember(existing) { mutableStateOf(existing?.shortCode.orEmpty()) }
     var selectedFirmId by remember(existing, defaultFirmId) {
         mutableStateOf(
-            existing?.firmId?.takeIf { it.isNotBlank() }
-                ?: if (existing == null) defaultFirmId else ""
+            existing?.firmId?.takeIf { it.isNotBlank() && it != DefaultFirms.ALL_FIRMS_ID }
+                ?: defaultFirmId.takeIf { it.isNotBlank() && it != DefaultFirms.ALL_FIRMS_ID }
+                ?: firms.first().id
         )
     }
     var selectedSite by remember(existing, defaultSite) {
         mutableStateOf(
-            existing?.siteLocation?.takeIf { it.isNotBlank() }?.let { DefaultSites.canonicalSiteName(it) }
-                ?: if (existing == null) defaultSite.takeIf { it.isNotBlank() && !it.equals(DefaultSites.ALL_SITES, true) }?.let { DefaultSites.canonicalSiteName(it) }.orEmpty()
-                else ""
+            existing?.siteLocation?.takeIf { it.isNotBlank() && !it.equals(DefaultSites.ALL_SITES, true) }
+                ?.let { DefaultSites.canonicalSiteName(it) }
+                ?: defaultSite.takeIf { it.isNotBlank() && !it.equals(DefaultSites.ALL_SITES, true) }
+                    ?.let { DefaultSites.canonicalSiteName(it) }.orEmpty()
         )
     }
     var firmExpanded by remember { mutableStateOf(false) }
@@ -917,7 +957,7 @@ private fun SkillLevelEditDialog(
                     onExpandedChange = { firmExpanded = !firmExpanded }
                 ) {
                     OutlinedTextField(
-                        value = selectedFirm?.companyName ?: "All Firms (Shared)",
+                        value = selectedFirm?.companyName ?: firms.first().companyName,
                         onValueChange = {},
                         readOnly = true,
                         label = { Text("Firm *") },
@@ -938,32 +978,25 @@ private fun SkillLevelEditDialog(
                                     selectedFirmId = firm.id
                                     val validSites = DefaultSites.sitesForFirm(firm, employees)
                                     if (selectedSite.isNotBlank() && validSites.none { it.equals(selectedSite, true) }) {
-                                        selectedSite = ""
+                                        selectedSite = validSites.firstOrNull().orEmpty()
                                     }
                                     firmExpanded = false
                                 }
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("All Firms (Legacy Shared)") },
-                            onClick = {
-                                selectedFirmId = ""
-                                firmExpanded = false
-                            }
-                        )
                     }
                 }
 
-                // Site Selector
+                // Site Selector (Distinct Rate Card Per Site)
                 ExposedDropdownMenuBox(
                     expanded = siteExpanded,
                     onExpandedChange = { siteExpanded = !siteExpanded }
                 ) {
                     OutlinedTextField(
-                        value = selectedSite.ifBlank { "All Sites in Firm" },
+                        value = selectedSite.ifBlank { firmSites.firstOrNull() ?: "Tap to Add Site" },
                         onValueChange = {},
                         readOnly = true,
-                        label = { Text("Site (Optional)") },
+                        label = { Text("Site *") },
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = siteExpanded) },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -974,13 +1007,6 @@ private fun SkillLevelEditDialog(
                         expanded = siteExpanded,
                         onDismissRequest = { siteExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("All Sites in Firm") },
-                            onClick = {
-                                selectedSite = ""
-                                siteExpanded = false
-                            }
-                        )
                         firmSites.forEach { s ->
                             DropdownMenuItem(
                                 text = { Text(s) },

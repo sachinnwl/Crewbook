@@ -32,7 +32,9 @@ import {
   computeGstKpis,
   buildMonthlyGstCsv,
   buildGstDocumentPrintHtml,
-  buildPartyStatementHtml
+  buildPartyStatementHtml,
+  isFreeGstBackup,
+  buildFreeGstImportPlan
 } from "./gst-engine.js";
 
 let activeSubTab = "docs";
@@ -1219,6 +1221,19 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
       </div>
     </div>
 
+    <div class="card" style="margin-top:14px;border-color:rgba(15,118,110,.35);background:rgba(15,118,110,.05)">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
+        <div>
+          <h4 style="margin:0">Import from Free-GST-Billing-Software</h4>
+          <div class="muted" style="font-size:12px">One-click non-destructive import for <span class="mono">freegstbill-backup-*.json</span>. Merges bank/terms, clients, suppliers, services/items, invoices, receipts &amp; invoice counter safely.</div>
+        </div>
+        <div style="display:flex;gap:8px">
+          <input type="file" id="gs-freegst-file" accept=".json,application/json" style="display:none" />
+          <button class="btn btn-primary btn-sm" id="gs-freegst-btn">Import Free-GST-Billing JSON</button>
+        </div>
+      </div>
+    </div>
+
     <div class="card" style="margin-top:14px">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">
         <div>
@@ -1266,6 +1281,55 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
     downloadBlob(`CrewBook_GST_Backup_${new Date().toISOString().slice(0, 10)}.json`, backup, "application/json");
     ctx.toast("Backup JSON downloaded.", "ok");
   };
+  const runFreeGstImport = async (parsed) => {
+    const plan = buildFreeGstImportPlan(parsed, gst, firms, firm?.id || "");
+    const lines = [
+      `Target firm: ${plan.targetFirmName}${plan.exportedAt ? ` (exported ${plan.exportedAt.slice(0, 10)})` : ""}`,
+      `Firms updated: ${plan.firmsUpdated} · Parties +${plan.partiesAdded} · Items +${plan.itemsAdded}`,
+      `Invoices/Docs +${plan.docsAdded} · Receipts +${plan.paymentsAdded} · Duplicates skipped: ${plan.duplicatesSkipped}`,
+      plan.nextInvoiceSeq > 1 ? `Next invoice counter: #${String(plan.nextInvoiceSeq).padStart(4, "0")}` : "",
+      plan.sampleDocNumbers.length ? `Samples: ${plan.sampleDocNumbers.join(", ")}` : "",
+      plan.warnings.length ? `Notes: ${plan.warnings.join(" ")}` : ""
+    ].filter(Boolean).join(" | ");
+    const ok = await ctx.confirm({
+      title: `Import Free-GST-Billing Backup (v${plan.sourceVersion})?`,
+      message: `Non-destructive merge: adds ${plan.docsAdded} doc(s), ${plan.partiesAdded} party(s), ${plan.itemsAdded} item(s), and ${plan.paymentsAdded} payment(s) without overwriting existing CrewBook data.`,
+      detail: lines,
+      confirmLabel: "Import All into CrewBook"
+    });
+    if (!ok) return;
+    await saveGstShard(ctx, GST_DOC_ID_SETTINGS, "GST Settings", "GST", { v: 1, ...plan.mergedSettings });
+    await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: plan.mergedParties });
+    await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: plan.mergedItems });
+    await saveGstShard(ctx, GST_DOC_ID_PAYMENTS, "GST Payments", "PAY", { v: 1, payments: plan.mergedPayments });
+    const byFy = {};
+    for (const d of plan.mergedDocuments) {
+      const fy = d.fyKey || financialYearKey(d.issueDate);
+      (byFy[fy] = byFy[fy] || []).push(d);
+    }
+    const targetFys = plan.touchedFyKeys.length ? plan.touchedFyKeys : Object.keys(byFy);
+    for (const fy of targetFys) {
+      if (byFy[fy]) await saveGstShard(ctx, shardDocIdForFy(fy), `GST Docs ${fy}`, "DOC", { v: 1, docs: byFy[fy] });
+    }
+    ctx.toast(`Imported ${plan.docsAdded} invoice(s), ${plan.partiesAdded} party(s), ${plan.itemsAdded} item(s). Next INV #${plan.nextInvoiceSeq}.`, "ok");
+    renderGstBilling(rootEl, ctx);
+  };
+
+  const fgInp = body.querySelector("#gs-freegst-file");
+  body.querySelector("#gs-freegst-btn").onclick = () => fgInp.click();
+  fgInp.onchange = async () => {
+    const f = fgInp.files?.[0];
+    if (!f) return;
+    try {
+      const parsed = JSON.parse(await f.text());
+      await runFreeGstImport(parsed);
+    } catch (err) {
+      ctx.toast(err.message || "Invalid Free-GST-Billing JSON backup.", "err");
+    } finally {
+      fgInp.value = "";
+    }
+  };
+
   const fileInp = body.querySelector("#gs-import-file");
   body.querySelector("#gs-import-json").onclick = () => fileInp.click();
   fileInp.onchange = async () => {
@@ -1273,6 +1337,10 @@ function renderSummaryTab(body, rootEl, ctx, gst, firms) {
     if (!f) return;
     try {
       const parsed = JSON.parse(await f.text());
+      if (isFreeGstBackup(parsed)) {
+        await runFreeGstImport(parsed);
+        return;
+      }
       const ok = await ctx.confirm({
         title: "Restore GST Backup JSON?",
         message: `Imports settings, ${parsed.parties?.parties?.length || 0} parties, ${parsed.items?.items?.length || 0} items, ${parsed.documents?.docs?.length || 0} documents, and ${parsed.payments?.payments?.length || 0} payments.`,

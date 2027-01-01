@@ -279,6 +279,29 @@ data class SkillLevel(
             SalarySheetType.COMPLIANCE -> complianceOtHourlyRate
         }
 
+    fun isWorkerOutOfSync(emp: Employee, empBreakup: ComplianceWageBreakup? = null): Boolean {
+        if (actualDailyRate > 0.0 && kotlin.math.abs(emp.actualDailyRate - actualDailyRate) > 0.01) return true
+        if (actualOtHourlyRate > 0.0 && kotlin.math.abs(emp.actualOtHourlyRate - actualOtHourlyRate) > 0.01) return true
+        if (complianceDailyRate > 0.0 && kotlin.math.abs(emp.complianceDailyRate - complianceDailyRate) > 0.01) return true
+        if (complianceOtHourlyRate > 0.0 && kotlin.math.abs(emp.complianceOtHourlyRate - complianceOtHourlyRate) > 0.01) return true
+        val skBk = complianceBreakup.sanitized()
+        if (skBk.isConfigured) {
+            val eBk = empBreakup?.sanitized() ?: ComplianceWageBreakup()
+            if (
+                kotlin.math.abs(eBk.basic - skBk.basic) > 0.01 ||
+                kotlin.math.abs(eBk.da - skBk.da) > 0.01 ||
+                kotlin.math.abs(eBk.hra - skBk.hra) > 0.01 ||
+                kotlin.math.abs(eBk.teaCanteen - skBk.teaCanteen) > 0.01 ||
+                kotlin.math.abs(eBk.conveyance - skBk.conveyance) > 0.01 ||
+                kotlin.math.abs(eBk.washing - skBk.washing) > 0.01 ||
+                kotlin.math.abs(eBk.leaveWithWages - skBk.leaveWithWages) > 0.01
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     val isFirmSpecific: Boolean
         get() = firmId.isNotBlank() && firmId != DefaultFirms.ALL_FIRMS_ID
 

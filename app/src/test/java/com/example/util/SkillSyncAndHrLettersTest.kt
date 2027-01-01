@@ -1,5 +1,6 @@
 package com.example.util
 
+import com.example.data.model.ComplianceWageBreakup
 import com.example.data.model.Employee
 import com.example.data.model.EmploymentStatus
 import com.example.data.model.SalarySheetType
@@ -161,5 +162,42 @@ class SkillSyncAndHrLettersTest {
         assertEquals(AnomalySeverity.INFO, alerts.last().severity)
         assertEquals(1, alerts.last().affectedWorkers.size)
         assertEquals("e_noskill", alerts.last().affectedWorkers.first().employeeId)
+    }
+
+    @Test
+    fun isWorkerOutOfSync_tracksRatesAndComplianceBreakup() {
+        val bk = ComplianceWageBreakup(
+            basic = 123.46, da = 289.38, hra = 20.64,
+            teaCanteen = 35.0, conveyance = 40.0, washing = 0.0, leaveWithWages = 20.64
+        )
+        val skilled = SkillLevel(
+            id = "sk_s",
+            name = "SKILLED",
+            firmId = "utility_eng",
+            siteLocation = "Everest",
+            actualDailyRate = 529.0,
+            actualOtHourlyRate = 103.0,
+            complianceDailyRate = 529.0,
+            complianceOtHourlyRate = 103.0,
+            complianceBreakup = bk
+        )
+        val matched = baseEmployee(
+            id = "e_match",
+            skillLevelId = "sk_s",
+            skillLevelName = "SKILLED",
+            actualDailyRate = 529.0,
+            complianceDailyRate = 529.0
+        ).copy(actualOtHourlyRate = 103.0, complianceOtHourlyRate = 103.0)
+
+        assertFalse(skilled.isWorkerOutOfSync(matched, bk))
+        assertTrue(skilled.isWorkerOutOfSync(matched, null))
+        assertTrue(skilled.isWorkerOutOfSync(matched, bk.copy(hra = 25.0)))
+        assertTrue(skilled.isWorkerOutOfSync(matched.copy(actualDailyRate = 520.0), bk))
+        assertTrue(skilled.isWorkerOutOfSync(matched.copy(actualOtHourlyRate = 95.0), bk))
+        assertTrue(skilled.isWorkerOutOfSync(matched.copy(complianceDailyRate = 500.0), bk))
+        assertTrue(skilled.isWorkerOutOfSync(matched.copy(complianceOtHourlyRate = 100.0), bk))
+
+        val zeroOtSkill = skilled.copy(actualOtHourlyRate = 0.0, complianceOtHourlyRate = 0.0, complianceBreakup = ComplianceWageBreakup())
+        assertFalse(zeroOtSkill.isWorkerOutOfSync(matched.copy(actualOtHourlyRate = 103.0, complianceOtHourlyRate = 103.0), null))
     }
 }

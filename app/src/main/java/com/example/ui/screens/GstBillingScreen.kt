@@ -281,7 +281,9 @@ fun GstBillingScreen(
                         onSaveFirmSettings = { firmId, fs -> viewModel.saveFirmSettings(firmId, fs) },
                         onExportCsv = { m, fId -> viewModel.exportMonthlyCsv(context, m, fId) },
                         onExportBackup = { viewModel.exportBackupJson(context) },
-                        onImportBackup = { json -> viewModel.importBackupJson(json) }
+                        onImportBackup = { json -> viewModel.importBackupJson(json) },
+                        onPreviewFreeGstImport = { json, fId -> viewModel.previewFreeGstImport(json, firms, fId) },
+                        onCommitFreeGstImport = { plan, done -> viewModel.commitFreeGstImport(plan, done) }
                     )
                 }
             }

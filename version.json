@@ -1,12 +1,11 @@
 {
-  "versionCode": 32,
-  "versionName": "4.6",
+  "versionCode": 34,
+  "versionName": "4.8",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.6 (Build 32): Fixed Google Sign-In with refreshed dual-certificate Firebase config, eliminated startup auto-sign-in race, added automatic Credential Manager fallback, actionable error/SHA-1 diagnostics, and CI SHA-1 verification.",
+  "releaseNotes": "CrewBook v4.8 (Build 34): Accurate Skill Card Sync status (shows Synced ✓ once matching, Sync N only for drifted workers) and strict firm/site scope retention across sync, assign, and live refreshes.",
   "changes": [
-    "Streamlined Google Sign-In & Dual-Key Firebase Sync: Re-synced app/google-services.json with both registered signing certificates, prevented startup auto-sign-in races, and added automatic Credential Manager fallback.",
-    "Actionable Sign-In Diagnostics: Shows clear Play Services / Firebase error details and a one-tap Copy SHA-1 fingerprint button if login fails, plus build/key tag on the sign-in screen.",
-    "GitHub Release SHA-1 Guard: Release notes now display APK SHA-1 and warn if it is missing from app/google-services.json."
+    "Accurate Skill Sync Status: Compares every assigned worker's actual/compliance rates and 7-part breakup against the card — shows a green Synced badge when up to date and only Sync N for workers who actually differ.",
+    "Zero Scope Reset on Skill Sync & Assign: Syncing, assigning, customizing, or deleting skill cards keeps the active firm and site locked across live Firestore refreshes."
   ],
-  "publishedAt": "2026-12-31"
+  "publishedAt": "2027-01-01"
 }

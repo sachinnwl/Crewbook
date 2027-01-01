@@ -195,55 +195,35 @@ fun AttendanceUploadScreen(
     }
     val hoursPerDay = activeConfig.hoursPerDay.coerceIn(1.0, 24.0)
 
-    // Scoped match maps (strictly firm + selected site)
-    val byCode = remember(scopedAllEmployees) {
-        scopedAllEmployees.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
+    // Scoped & whole-firm multi-tier fuzzy match caches (handles titles, order swaps, missing middle names, 1-2 char typos)
+    val scopedMatchesByKey = remember(parsedRows, scopedAllEmployees) {
+        parsedRows.associate { row ->
+            row.rowKey to AttendanceImportEngine.matchEmployeeForRow(row, scopedAllEmployees)
+        }
     }
-    val byUan = remember(scopedAllEmployees) {
-        scopedAllEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
-    }
-    val byEsi = remember(scopedAllEmployees) {
-        scopedAllEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
-    }
-    val byName = remember(scopedAllEmployees) {
-        scopedAllEmployees.associateBy { EcrParser.normalizeName(it.fullName) }
-    }
-
-    // Whole-firm match maps to surface smart "At <OtherSite>" warnings
-    val firmByCode = remember(allFirmEmployees) {
-        allFirmEmployees.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
-    }
-    val firmByUan = remember(allFirmEmployees) {
-        allFirmEmployees.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
-    }
-    val firmByEsi = remember(allFirmEmployees) {
-        allFirmEmployees.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
-    }
-    val firmByName = remember(allFirmEmployees) {
-        allFirmEmployees.associateBy { EcrParser.normalizeName(it.fullName) }
+    val firmMatchesByKey = remember(parsedRows, allFirmEmployees, scopedMatchesByKey, isSpecificSite) {
+        if (!isSpecificSite) emptyMap()
+        else parsedRows.associate { row ->
+            val scopedHit = scopedMatchesByKey[row.rowKey]
+            row.rowKey to if (scopedHit != null) null else AttendanceImportEngine.matchEmployeeForRow(row, allFirmEmployees)
+        }
     }
 
-    fun matchEmployee(row: ParsedAttendanceRow): Employee? =
-        (if (row.empCode.isNotBlank()) byCode[row.empCode.trim().uppercase(Locale.US)] else null)
-            ?: (if (row.uanNumber.isNotBlank()) byUan[row.uanNumber.trim()] else null)
-            ?: (if (row.esiNumber.isNotBlank()) byEsi[row.esiNumber.trim()] else null)
-            ?: (if (row.fullName.isNotBlank()) byName[EcrParser.normalizeName(row.fullName)] else null)
+    fun matchResult(row: ParsedAttendanceRow) = scopedMatchesByKey[row.rowKey]
+    fun matchEmployee(row: ParsedAttendanceRow): Employee? = scopedMatchesByKey[row.rowKey]?.employee
+    fun otherSiteResult(row: ParsedAttendanceRow) = firmMatchesByKey[row.rowKey]
 
-    fun matchOtherSiteInFirm(row: ParsedAttendanceRow): Employee? =
-        if (!isSpecificSite) null
-        else (if (row.empCode.isNotBlank()) firmByCode[row.empCode.trim().uppercase(Locale.US)] else null)
-            ?: (if (row.uanNumber.isNotBlank()) firmByUan[row.uanNumber.trim()] else null)
-            ?: (if (row.esiNumber.isNotBlank()) firmByEsi[row.esiNumber.trim()] else null)
-            ?: (if (row.fullName.isNotBlank()) firmByName[EcrParser.normalizeName(row.fullName)] else null)
-
-    val matchedTotalCount = remember(parsedRows, byCode, byUan, byEsi, byName) {
+    val matchedTotalCount = remember(parsedRows, scopedMatchesByKey) {
         parsedRows.count { matchEmployee(it) != null }
     }
-    val otherSiteMatchCount = remember(parsedRows, byCode, byUan, byEsi, byName, firmByCode, firmByUan, firmByEsi, firmByName, isSpecificSite) {
-        if (!isSpecificSite) 0
-        else parsedRows.count { matchEmployee(it) == null && matchOtherSiteInFirm(it) != null }
+    val fuzzyMatchedCount = remember(parsedRows, scopedMatchesByKey) {
+        parsedRows.count { scopedMatchesByKey[it.rowKey]?.kind?.isFuzzy == true }
     }
-    val matchedSelectedRows = remember(parsedRows, byCode, byUan, byEsi, byName) {
+    val otherSiteMatchCount = remember(parsedRows, firmMatchesByKey, isSpecificSite) {
+        if (!isSpecificSite) 0
+        else parsedRows.count { firmMatchesByKey[it.rowKey] != null }
+    }
+    val matchedSelectedRows = remember(parsedRows, scopedMatchesByKey) {
         parsedRows.filter { it.selected && matchEmployee(it) != null }
     }
     val totalUnitsSelected = remember(matchedSelectedRows, mode, hoursPerDay, treatAmbiguousAsHours) {
@@ -352,7 +332,7 @@ fun AttendanceUploadScreen(
                                 treatAmbiguousAsHours,
                                 effectiveSite
                             ) {
-                                onBack()
+                                // Stay on AttendanceUploadScreen after save so user can continue reviewing/uploading
                             }
                         },
                         shape = RoundedCornerShape(14.dp),
@@ -858,7 +838,11 @@ fun AttendanceUploadScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Preview (${matchedSelectedRows.size} matched & selected of ${parsedRows.size})",
+                                    text = buildString {
+                                        append("Preview (${matchedSelectedRows.size} matched & selected of ${parsedRows.size}")
+                                        if (fuzzyMatchedCount > 0) append(" • $fuzzyMatchedCount fuzzy")
+                                        append(")")
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -880,8 +864,10 @@ fun AttendanceUploadScreen(
                     }
 
                     itemsIndexed(parsedRows, key = { _, r -> r.rowKey }) { idx, row ->
-                        val match = matchEmployee(row)
-                        val otherSiteMatch = if (match == null) matchOtherSiteInFirm(row) else null
+                        val matchRes = matchResult(row)
+                        val match = matchRes?.employee
+                        val otherRes = if (match == null) otherSiteResult(row) else null
+                        val otherSiteMatch = otherRes?.employee
                         val existing = match?.let { savedByEmp[it.id] }
 
                         Surface(
@@ -922,8 +908,13 @@ fun AttendanceUploadScreen(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         when {
-                                            match != null -> StatusPill(
-                                                text = "Matched",
+                                            matchRes != null && matchRes.kind.isFuzzy -> StatusPill(
+                                                text = matchRes.kind.badge,
+                                                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                            )
+                                            matchRes != null -> StatusPill(
+                                                text = matchRes.kind.badge,
                                                 containerColor = MaterialTheme.colorScheme.tertiaryContainer,
                                                 contentColor = MaterialTheme.colorScheme.onTertiaryContainer
                                             )
@@ -940,8 +931,12 @@ fun AttendanceUploadScreen(
                                         }
                                     }
 
+                                    val fuzzyNote = matchRes?.note?.takeIf { it.isNotBlank() }
+                                        ?: otherRes?.note?.takeIf { it.isNotBlank() }
+
                                     val diffText = if (mode == AttendanceUploadMode.MANDAYS) {
                                         buildList {
+                                            fuzzyNote?.let { add(it) }
                                             row.siteLocation.takeIf { it.isNotBlank() }?.let { add(it) }
                                             row.mandays?.let { newP ->
                                                 val oldP = existing?.presentDays ?: 0.0
@@ -955,6 +950,7 @@ fun AttendanceUploadScreen(
                                     } else {
                                         val otPair = AttendanceImportEngine.resolveOtPair(row, hoursPerDay, treatAmbiguousAsHours)
                                         buildList {
+                                            fuzzyNote?.let { add(it) }
                                             row.siteLocation.takeIf { it.isNotBlank() }?.let { add(it) }
                                             otPair?.let { (newD, newH) ->
                                                 val oldD = existing?.otDays ?: 0.0

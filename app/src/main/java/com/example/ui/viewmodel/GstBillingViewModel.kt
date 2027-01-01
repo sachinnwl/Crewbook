@@ -15,6 +15,8 @@ import com.example.data.model.GstParty
 import com.example.data.model.GstPayment
 import com.example.data.model.GstStockMoveType
 import com.example.data.model.PayrollFormatters
+import com.example.util.FreeGstBillingImporter
+import com.example.util.FreeGstImportPlan
 import com.example.util.GstPdfGenerator
 import com.example.util.GstTaxEngine
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -319,6 +321,38 @@ class GstBillingViewModel(
     fun importBackupJson(jsonText: String) = runOp("Backup restored.") {
         val count = repo.importBackupJson(userId, jsonText).getOrThrow()
         _events.tryEmit(GstBillingEvent.ShowMessage("Restored $count GST cloud shard(s)."))
+    }
+
+    fun previewFreeGstImport(
+        jsonText: String,
+        firms: List<BusinessProfile>,
+        preferredFirmId: String = ""
+    ): Result<FreeGstImportPlan> = runCatching {
+        FreeGstBillingImporter.previewAndMap(
+            jsonText = jsonText,
+            existing = snapshot.value,
+            firms = firms,
+            preferredFirmId = preferredFirmId
+        )
+    }
+
+    fun commitFreeGstImport(plan: FreeGstImportPlan, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            runCatching {
+                repo.importFreeGstPlan(userId, plan).getOrThrow()
+            }.onSuccess {
+                _events.tryEmit(
+                    GstBillingEvent.ShowMessage(
+                        "Imported ${plan.docsAdded} invoice(s), ${plan.partiesAdded} party(s), ${plan.itemsAdded} item(s). Next INV #${plan.nextInvoiceSeq}."
+                    )
+                )
+                onDone()
+            }.onFailure { err ->
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Import failed."))
+            }
+            _isBusy.value = false
+        }
     }
 
     private fun runOp(successMsg: String, block: suspend () -> Unit) {

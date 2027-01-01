@@ -16,6 +16,7 @@ import com.example.data.model.GstSettings
 import com.example.data.model.GstStockMoveType
 import com.example.data.model.GstStockMovement
 import com.example.data.model.PayrollFormatters
+import com.example.util.FreeGstImportPlan
 import com.example.util.GstTaxEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -477,6 +478,27 @@ class GstBillingRepository(
             }
         }
         count
+    }
+
+    suspend fun importFreeGstPlan(userId: String, plan: FreeGstImportPlan): Result<Int> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        var shardsWritten = 0
+        writeShard(uid, GstTaxEngine.DOC_ID_SETTINGS, "GST Settings", "GST", GstTaxEngine.serializeSettings(plan.mergedSettings))
+        shardsWritten++
+        writeShard(uid, GstTaxEngine.DOC_ID_PARTIES, "GST Parties", "PTY", GstTaxEngine.serializeParties(plan.mergedParties))
+        shardsWritten++
+        writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(plan.mergedItems))
+        shardsWritten++
+        writeShard(uid, GstTaxEngine.DOC_ID_PAYMENTS, "GST Payments", "PAY", GstTaxEngine.serializePayments(plan.mergedPayments))
+        shardsWritten++
+        val byFy = plan.mergedDocuments.groupBy { it.fyKey.ifBlank { GstTaxEngine.financialYearKey(it.issueDate) } }
+        val targetFys = if (plan.touchedFyKeys.isNotEmpty()) plan.touchedFyKeys else byFy.keys
+        for (fy in targetFys) {
+            val list = byFy[fy] ?: continue
+            writeShard(uid, GstTaxEngine.shardDocIdForFy(fy), "GST Docs $fy", "DOC", GstTaxEngine.serializeDocuments(list))
+            shardsWritten++
+        }
+        shardsWritten
     }
 
     private suspend inline fun <T> runCatchingSafe(block: () -> T): Result<T> = try {

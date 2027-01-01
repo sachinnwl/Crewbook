@@ -735,3 +735,430 @@ export function buildPartyStatementHtml(ledger, firmName) {
   <tbody>${ledger.entries.map((e) => `<tr><td>${escHtml(e.date)}</td><td>${escHtml(e.refNumber)}</td><td>${escHtml(e.description)}</td><td class="r">${e.debit > 0 ? fmtPlain(e.debit) : "—"}</td><td class="r">${e.credit > 0 ? fmtPlain(e.credit) : "—"}</td><td class="r"><b>${fmtPlain(e.runningBalance)}</b></td></tr>`).join("")}</tbody></table>
   </body></html>`;
 }
+
+function cleanImpText(raw) {
+  if (raw === null || raw === undefined) return "";
+  return String(raw)
+    .replace(/\u00A0/g, " ")
+    .replace(/\t/g, " ")
+    .split("\n")
+    .map((l) => l.replace(/[ \t\x0B\f\r]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+function stripImpHtml(raw) {
+  if (raw === null || raw === undefined) return "";
+  return cleanImpText(
+    String(raw)
+      .replace(/\r\n/g, "\n")
+      .replace(/\r/g, "\n")
+      .replace(/<br\s*\/?>|<\/p>|<\/div>|<\/li>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+  );
+}
+
+const normImpKey = (s) => cleanImpText(s).toLowerCase().replace(/[^a-z0-9]/g, "");
+
+function inferStateFromNameOrGstin(gstin, stateName, fallback = "27") {
+  const g = cleanImpText(gstin).toUpperCase();
+  if (/^\d{2}/.test(g)) return g.slice(0, 2);
+  const sn = cleanImpText(stateName).toLowerCase();
+  if (sn) {
+    const exact = INDIAN_STATES.find(([, n]) => n.toLowerCase() === sn);
+    if (exact) return exact[0];
+    const partial = INDIAN_STATES.find(([, n]) => n.toLowerCase().includes(sn) || sn.includes(n.toLowerCase()));
+    if (partial) return partial[0];
+  }
+  return String(fallback || "27").padStart(2, "0").slice(0, 2);
+}
+
+export function isFreeGstBackup(parsed) {
+  if (!parsed || typeof parsed !== "object") return false;
+  if (parsed.__freegstbill_backup === true) return true;
+  const hasBills = Array.isArray(parsed.bills);
+  const hasCore = Boolean(parsed.profile || Array.isArray(parsed.profiles) || Array.isArray(parsed.clients) || Array.isArray(parsed.products));
+  return hasBills && hasCore;
+}
+
+export function buildFreeGstImportPlan(root, existingGst, firms = [], preferredFirmId = "") {
+  if (!isFreeGstBackup(root)) throw new Error("Not a valid Free-GST-Billing-Software JSON backup.");
+  const now = Date.now();
+  const warnings = [];
+  const sourceVersion = cleanImpText(root.version) || "unknown";
+  const exportedAt = cleanImpText(root.exportedAt);
+  const meta = root.meta || {};
+
+  const matchFirm = (sp) => {
+    if (!firms.length) return null;
+    const g = cleanImpText(sp?.gstin).toUpperCase();
+    if (g) {
+      const hit = firms.find((f) => String(f.gstNumber || "").trim().toUpperCase() === g);
+      if (hit) return hit;
+    }
+    const nk = normImpKey(sp?.businessName);
+    if (nk) {
+      const hit = firms.find((f) => normImpKey(f.companyName) === nk);
+      if (hit) return hit;
+      const partial = firms.find((f) => {
+        const fn = normImpKey(f.companyName);
+        return fn && (fn.includes(nk) || nk.includes(fn));
+      });
+      if (partial) return partial;
+    }
+    return firms.find((f) => f.id === preferredFirmId) || firms[0];
+  };
+
+  const srcProfiles = Array.isArray(root.profiles) && root.profiles.length
+    ? root.profiles
+    : (root.profile ? [root.profile] : []);
+  const primarySrc = srcProfiles[0] || null;
+  const primaryFirm = matchFirm(primarySrc);
+  const primaryFirmId = primaryFirm?.id || preferredFirmId || "utility";
+
+  const templates = Array.isArray(root.termsTemplates) ? root.termsTemplates : [];
+  const bizGstin = cleanImpText(primarySrc?.gstin).toUpperCase();
+  const bizName = cleanImpText(primarySrc?.businessName).toLowerCase();
+  const prefTplId = meta[`defaultTermsId@@${bizGstin}`] || meta[`defaultTermsId@@NAME:${bizName}`] || "default";
+  const tplHit = templates.find((t) => t?.id === prefTplId) || templates.find((t) => stripImpHtml(t?.content));
+  const defaultTerms = tplHit ? stripImpHtml(tplHit.content) : "";
+
+  const settingsByFirm = { ...(existingGst.settings?.byFirm || {}) };
+  let firmsUpdated = 0;
+  for (const sp of srcProfiles) {
+    const tf = matchFirm(sp);
+    const tid = tf?.id || primaryFirmId;
+    const cur = settingsByFirm[tid] || getFirmSettings(existingGst.settings, tid, tf?.gstNumber || "");
+    const gstin = cleanImpText(sp?.gstin).toUpperCase();
+    settingsByFirm[tid] = {
+      ...cur,
+      firmId: tid,
+      stateCode: inferStateFromNameOrGstin(gstin, sp?.state, cur.stateCode),
+      bankName: cleanImpText(sp?.bankName) || cur.bankName,
+      bankAccountNumber: cleanImpText(sp?.accountNumber) || cur.bankAccountNumber,
+      bankIfsc: cleanImpText(sp?.ifsc).toUpperCase() || cur.bankIfsc,
+      upiId: cleanImpText(sp?.upiId) || cur.upiId,
+      terms: defaultTerms || cur.terms
+    };
+    firmsUpdated++;
+  }
+
+  const mergedParties = [...(existingGst.parties || [])];
+  const partyByKey = new Map();
+  const partyByGstin = new Map();
+  for (const p of mergedParties) {
+    partyByKey.set(`${p.type}|${normImpKey(p.name)}`, p);
+    if (p.gstin) partyByGstin.set(`${p.type}|${String(p.gstin).trim().toUpperCase()}`, p);
+  }
+  let partiesAdded = 0;
+  let duplicatesSkipped = 0;
+
+  const ingestParties = (arr, type) => {
+    for (const obj of Array.isArray(arr) ? arr : []) {
+      const name = cleanImpText(obj?.name);
+      if (!name) continue;
+      const gstin = cleanImpText(obj?.gstin).toUpperCase();
+      const gk = gstin ? `${type}|${gstin}` : "";
+      const nk = `${type}|${normImpKey(name)}`;
+      if ((gk && partyByGstin.has(gk)) || partyByKey.has(nk)) { duplicatesSkipped++; continue; }
+      const addr = [cleanImpText(obj?.address), cleanImpText(obj?.city), cleanImpText(obj?.pin) ? `- ${cleanImpText(obj.pin)}` : ""]
+        .filter(Boolean).join(", ").replace(", - ", " - ");
+      const created = {
+        id: cleanImpText(obj?.id) || `pty_${Math.random().toString(36).slice(2, 10)}`,
+        type, name, gstin,
+        stateCode: inferStateFromNameOrGstin(gstin, obj?.state, "27"),
+        phone: cleanImpText(obj?.phone),
+        email: cleanImpText(obj?.email),
+        address: addr,
+        creditDays: parseInt(cleanImpText(obj?.creditDays), 10) || 30,
+        openingBalance: round2(Math.max(0, Number(obj?.openingBalance) || 0)),
+        openingIsDebit: cleanImpText(obj?.openingBalanceType).toLowerCase() !== "cr",
+        notes: obj?.isSEZ ? "SEZ" : "",
+        updatedAtMs: now
+      };
+      mergedParties.push(created);
+      partyByKey.set(nk, created);
+      if (gk) partyByGstin.set(gk, created);
+      partiesAdded++;
+    }
+  };
+  ingestParties(root.clients, "CUSTOMER");
+  ingestParties(root.suppliers, "VENDOR");
+
+  const mergedItems = [...(existingGst.items || [])];
+  const itemByKey = new Map();
+  const itemById = new Map();
+  for (const it of mergedItems) {
+    itemByKey.set(normImpKey(it.name), it);
+    itemById.set(it.id, it);
+  }
+  let itemsAdded = 0;
+  for (const obj of Array.isArray(root.products) ? root.products : []) {
+    const name = cleanImpText(obj?.name);
+    if (!name) continue;
+    const nk = normImpKey(name);
+    const sid = cleanImpText(obj?.id);
+    if (itemByKey.has(nk)) {
+      if (sid) itemById.set(sid, itemByKey.get(nk));
+      duplicatesSkipped++;
+      continue;
+    }
+    const isService = cleanImpText(obj?.kind).toLowerCase() === "service";
+    const rawUnit = cleanImpText(obj?.unit);
+    const created = {
+      id: sid || `itm_${Math.random().toString(36).slice(2, 10)}`,
+      type: isService ? "SERVICE" : "GOODS",
+      name,
+      hsnSac: cleanImpText(obj?.hsn) || (isService ? "9985" : ""),
+      unit: (!rawUnit || rawUnit.toUpperCase() === "NA") ? (isService ? "Service" : "Nos") : rawUnit,
+      salePrice: round2(Math.max(0, Number(obj?.sellingPrice) || Number(obj?.rate) || 0)),
+      purchasePrice: round2(Math.max(0, Number(obj?.purchasePrice) || 0)),
+      gstRate: Math.min(28, Math.max(0, Number(obj?.taxPercent) || 0)),
+      openingStock: isService ? 0 : round2(Number(obj?.stock ?? obj?.openingStock) || 0),
+      currentStock: isService ? 0 : round2(Number(obj?.stock ?? obj?.openingStock) || 0),
+      lowStockThreshold: 5,
+      description: stripImpHtml(obj?.description),
+      updatedAtMs: now
+    };
+    mergedItems.push(created);
+    itemByKey.set(nk, created);
+    itemById.set(created.id, created);
+    itemsAdded++;
+  }
+
+  const mapType = (raw) => {
+    const v = cleanImpText(raw).toLowerCase();
+    if (["quotation", "estimate", "quote"].includes(v)) return "QUOTATION";
+    if (["bill-of-supply", "bill_of_supply", "composition", "bos"].includes(v)) return "BILL_OF_SUPPLY";
+    if (["credit-note", "credit_note", "cn"].includes(v)) return "CREDIT_NOTE";
+    if (["delivery-challan", "delivery_challan", "challan", "dc"].includes(v)) return "DELIVERY_CHALLAN";
+    return "TAX_INVOICE";
+  };
+  const mapPayMode = (raw) => {
+    const v = cleanImpText(raw).toLowerCase();
+    if (v.includes("upi") || v.includes("gpay") || v.includes("phonepe") || v.includes("paytm")) return "UPI";
+    if (v.includes("cash")) return "CASH";
+    if (v.includes("cheque") || v.includes("check")) return "CHEQUE";
+    return "BANK_NEFT";
+  };
+  const parseSeq = (docNo) => {
+    const m = String(docNo || "").trim().match(/(\d+)\s*$/);
+    return m ? parseInt(m[1], 10) : 0;
+  };
+
+  const mergedDocuments = [...(existingGst.documents || [])];
+  const existingDocKeys = new Set(mergedDocuments.map((d) => `${d.firmId}|${normImpKey(d.docNumber)}`));
+  const docByNum = new Map(mergedDocuments.map((d) => [normImpKey(d.docNumber), d]));
+  const touchedFyKeys = new Set();
+  const sampleDocNumbers = [];
+  const maxSeqMap = {};
+  let docsAdded = 0;
+
+  const mergedPayments = [...(existingGst.payments || [])];
+  const existingPayIds = new Set(mergedPayments.map((p) => p.id));
+  let paymentsAdded = 0;
+
+  for (const bill of Array.isArray(root.bills) ? root.bills : []) {
+    const data = bill?.data || {};
+    const billProf = data.profile || primarySrc;
+    const tf = matchFirm(billProf) || primaryFirm;
+    const firmId = tf?.id || primaryFirmId;
+    const firmName = tf?.companyName || cleanImpText(billProf?.businessName) || "Primary Firm";
+    const firmGstin = cleanImpText(billProf?.gstin).toUpperCase() || tf?.gstNumber || "";
+    const firmStateCode = inferStateFromNameOrGstin(firmGstin, billProf?.state, "27");
+    const details = data.details || {};
+    const docNumber = cleanImpText(bill?.invoiceNumber) || cleanImpText(details.invoiceNumber) || cleanImpText(bill?.id);
+    const dk = `${firmId}|${normImpKey(docNumber)}`;
+    if (docNumber && existingDocKeys.has(dk)) { duplicatesSkipped++; continue; }
+
+    const issueDate = (cleanImpText(bill?.invoiceDate) || cleanImpText(details.invoiceDate) || exportedAt).slice(0, 10);
+    const fyKey = financialYearKey(issueDate);
+    const docType = mapType(bill?.invoiceType || data.invoiceType);
+    const clientObj = data.client || {};
+    const pName = cleanImpText(clientObj.name) || cleanImpText(bill?.clientName);
+    const pGstin = cleanImpText(clientObj.gstin).toUpperCase();
+    const matchedParty = (pGstin ? partyByGstin.get(`CUSTOMER|${pGstin}`) : null) || partyByKey.get(`CUSTOMER|${normImpKey(pName)}`);
+    const posCode = inferStateFromNameOrGstin(pGstin, cleanImpText(details.placeOfSupply) || cleanImpText(clientObj.state), firmStateCode);
+    const partyAddr = [cleanImpText(clientObj.address), cleanImpText(clientObj.city), cleanImpText(clientObj.pin) ? `- ${cleanImpText(clientObj.pin)}` : ""]
+      .filter(Boolean).join(", ").replace(", - ", " - ") || matchedParty?.address || "";
+
+    const lineDescs = [];
+    const lines = [];
+    for (const l of Array.isArray(data.items) ? data.items : []) {
+      const lname = cleanImpText(l?.name);
+      if (!lname) continue;
+      const mi = itemById.get(cleanImpText(l?.productId)) || itemByKey.get(normImpKey(lname));
+      const desc = stripImpHtml(l?.description);
+      if (desc) lineDescs.push(`• ${lname}: ${desc}`);
+      const ru = cleanImpText(l?.unit);
+      lines.push({
+        itemId: mi?.id || cleanImpText(l?.productId),
+        name: lname,
+        itemType: mi?.type || "SERVICE",
+        hsnSac: cleanImpText(l?.hsn) || mi?.hsnSac || "",
+        quantity: Number(l?.quantity) >= 0 ? Number(l.quantity) : 1,
+        unit: (!ru || ru.toUpperCase() === "NA") ? (mi?.unit || "Service") : ru,
+        rate: Number(l?.rate) >= 0 ? Number(l.rate) : 0,
+        discountPct: Number(l?.discount) || 0,
+        gstRate: Number(l?.taxPercent) || 0
+      });
+    }
+    if (!lines.length) { warnings.push(`Skipped ${docNumber} (no line items).`); continue; }
+
+    const notes = [
+      cleanImpText(details.workDetails),
+      stripImpHtml(data.customNotes),
+      stripImpHtml(data.internalNote) ? `Internal: ${stripImpHtml(data.internalNote)}` : "",
+      lineDescs.join("\n")
+    ].filter(Boolean).join("\n");
+
+    const paidAmount = round2(Math.max(0, Number(bill?.paidAmount) || 0));
+    const computed = computeDocumentTotals({
+      id: `fgst_${normImpKey(docNumber) || Math.random().toString(36).slice(2, 10)}`,
+      docType, docNumber, fyKey, firmId, firmName, firmGstin, firmStateCode,
+      partyId: matchedParty?.id || "",
+      partyName: matchedParty?.name || pName,
+      partyGstin: pGstin,
+      partyPhone: cleanImpText(clientObj.phone) || matchedParty?.phone || "",
+      partyAddress: partyAddr,
+      placeOfSupplyCode: posCode,
+      issueDate,
+      dueDate: cleanImpText(details.dueDate).slice(0, 10),
+      linkedDocNumber: cleanImpText(details.originalInvoiceRef),
+      isTaxInclusive: Boolean(data.taxInclusive),
+      lines, paidAmount, notes,
+      status: "SENT",
+      updatedAtMs: now
+    });
+    const rawSt = cleanImpText(bill?.status).toLowerCase();
+    computed.status = rawSt === "paid" ? "PAID"
+      : rawSt.includes("partial") ? "PARTIAL"
+      : rawSt === "draft" ? "DRAFT"
+      : rawSt === "cancelled" || rawSt === "canceled" ? "CANCELLED"
+      : rawSt === "converted" ? "CONVERTED"
+      : resolveDocStatus(computed, new Date().toISOString().slice(0, 10));
+
+    mergedDocuments.push(computed);
+    existingDocKeys.add(dk);
+    docByNum.set(normImpKey(docNumber), computed);
+    touchedFyKeys.add(fyKey);
+    if (sampleDocNumbers.length < 5) sampleDocNumbers.push(docNumber);
+    docsAdded++;
+
+    const seq = parseSeq(docNumber);
+    if (seq > 0) {
+      maxSeqMap[firmId] = maxSeqMap[firmId] || {};
+      maxSeqMap[firmId][fyKey] = maxSeqMap[firmId][fyKey] || {};
+      maxSeqMap[firmId][fyKey][docType] = Math.max(maxSeqMap[firmId][fyKey][docType] || 0, seq);
+    }
+
+    for (const [pi, po] of (Array.isArray(bill?.payments) ? bill.payments : []).entries()) {
+      const amt = round2(Number(po?.amount) || 0);
+      if (amt <= 0) continue;
+      const pid = cleanImpText(po?.id) || `fpay_${normImpKey(docNumber)}_${pi}`;
+      if (existingPayIds.has(pid)) continue;
+      mergedPayments.push({
+        id: pid,
+        partyId: computed.partyId,
+        partyName: computed.partyName,
+        docId: computed.id,
+        docNumber: computed.docNumber,
+        firmId,
+        direction: "RECEIPT_IN",
+        amount: amt,
+        mode: mapPayMode(po?.mode || po?.method),
+        referenceNo: cleanImpText(po?.reference || po?.ref),
+        paymentDate: cleanImpText(po?.date).slice(0, 10) || issueDate,
+        note: cleanImpText(po?.note),
+        updatedAtMs: now
+      });
+      existingPayIds.add(pid);
+      paymentsAdded++;
+    }
+  }
+
+  for (const r of Array.isArray(root.receipts) ? root.receipts : []) {
+    const amt = round2(Number(r?.amount) || 0);
+    if (amt <= 0) continue;
+    const rid = cleanImpText(r?.id) || `frcp_${Math.random().toString(36).slice(2, 10)}`;
+    if (existingPayIds.has(rid)) { duplicatesSkipped++; continue; }
+    const refNo = cleanImpText(r?.invoiceNumber || r?.billId);
+    const linked = refNo ? docByNum.get(normImpKey(refNo)) : null;
+    const pname = cleanImpText(r?.clientName || r?.partyName) || linked?.partyName || "";
+    mergedPayments.push({
+      id: rid,
+      partyId: linked?.partyId || partyByKey.get(`CUSTOMER|${normImpKey(pname)}`)?.id || "",
+      partyName: pname,
+      docId: linked?.id || "",
+      docNumber: refNo,
+      firmId: linked?.firmId || primaryFirmId,
+      direction: "RECEIPT_IN",
+      amount: amt,
+      mode: mapPayMode(r?.mode || r?.method),
+      referenceNo: cleanImpText(r?.receiptNumber || r?.reference),
+      paymentDate: cleanImpText(r?.date).slice(0, 10) || exportedAt.slice(0, 10),
+      note: stripImpHtml(r?.note || r?.notes),
+      updatedAtMs: now
+    });
+    existingPayIds.add(rid);
+    paymentsAdded++;
+  }
+
+  const metaCounter = Number(meta.counter_INV) || 0;
+  const fallbackFy = financialYearKey(exportedAt.slice(0, 10) || mergedDocuments[0]?.issueDate || "2026-12-14");
+  let highestSeq = 0;
+  const fids = new Set([...Object.keys(maxSeqMap), primaryFirmId]);
+  for (const fid of fids) {
+    const fs = settingsByFirm[fid] || getFirmSettings(existingGst.settings, fid);
+    const counters = { ...(fs.countersByFy || {}) };
+    const fyObj = maxSeqMap[fid] || {};
+    for (const [fy, dtMap] of Object.entries(fyObj)) {
+      counters[fy] = { ...(counters[fy] || {}) };
+      for (const [dt, seq] of Object.entries(dtMap)) {
+        const next = Math.max(Number(counters[fy][dt]) || 0, seq);
+        counters[fy][dt] = next;
+        if (dt === "TAX_INVOICE" && next > highestSeq) highestSeq = next;
+      }
+    }
+    if (fid === primaryFirmId && metaCounter > 0) {
+      const fyMeta = Object.keys(fyObj).sort().pop() || fallbackFy;
+      counters[fyMeta] = { ...(counters[fyMeta] || {}) };
+      const next = Math.max(Number(counters[fyMeta].TAX_INVOICE) || 0, metaCounter);
+      counters[fyMeta].TAX_INVOICE = next;
+      if (next > highestSeq) highestSeq = next;
+    }
+    settingsByFirm[fid] = { ...fs, firmId: fid, countersByFy: counters };
+  }
+
+  if (Array.isArray(root.expenses) && root.expenses.length) warnings.push(`${root.expenses.length} expense entry(ies) skipped.`);
+  if (Array.isArray(root.purchases) && root.purchases.length) warnings.push(`${root.purchases.length} purchase entry(ies) skipped.`);
+
+  return {
+    sourceVersion,
+    exportedAt,
+    targetFirmName: primaryFirm?.companyName || cleanImpText(primarySrc?.businessName) || "Primary Firm",
+    firmsUpdated,
+    partiesAdded,
+    itemsAdded,
+    docsAdded,
+    paymentsAdded,
+    duplicatesSkipped,
+    nextInvoiceSeq: highestSeq + 1,
+    warnings,
+    sampleDocNumbers,
+    touchedFyKeys: [...touchedFyKeys],
+    mergedSettings: { ...(existingGst.settings || {}), byFirm: settingsByFirm, updatedAtMs: now },
+    mergedParties,
+    mergedItems,
+    mergedDocuments,
+    mergedPayments
+  };
+}
+

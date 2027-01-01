@@ -69,7 +69,190 @@ data class AttendanceImportResult(
     val unmatchedCount: Int
 )
 
+enum class EmployeeMatchKind(val badge: String, val isFuzzy: Boolean = false) {
+    EXACT_ID("Matched", false),
+    EXACT_NAME("Matched", false),
+    REVERSED_NAME("Matched (order)", true),
+    TOKEN_SUBSET("Matched (partial)", true),
+    FUZZY_TYPO("Typo match", true)
+}
+
+data class EmployeeMatchResult(
+    val employee: Employee,
+    val kind: EmployeeMatchKind,
+    val score: Double = 1.0,
+    val note: String = ""
+)
+
 object AttendanceImportEngine {
+
+    private val NAME_TITLES = setOf(
+        "MR", "MRS", "MS", "MISS", "SHRI", "SHREE", "SMT", "SRI", "DR", "MD", "MOHD", "MUHAMMAD", "LATE", "KU", "KUM", "ER"
+    )
+
+    fun normalizePersonName(raw: String): String {
+        val cleaned = raw
+            .replace('\u00A0', ' ')
+            .uppercase(Locale.US)
+            .replace(Regex("[^A-Z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (cleaned.isEmpty()) return ""
+        val tokens = cleaned.split(" ").filter { it.isNotBlank() }
+        val stripped = tokens.dropWhile { it in NAME_TITLES }
+        return (if (stripped.isNotEmpty()) stripped else tokens).joinToString(" ")
+    }
+
+    fun compactNameKey(raw: String): String =
+        normalizePersonName(raw).replace(" ", "")
+
+    private fun sortedTokenKey(normalized: String): String =
+        normalized.split(" ").filter { it.isNotBlank() }.sorted().joinToString(" ")
+
+    /** Damerau-Levenshtein distance (handles insertions, deletions, substitutions, and adjacent transpositions). */
+    fun damerauLevenshtein(a: String, b: String): Int {
+        val n = a.length
+        val m = b.length
+        if (n == 0) return m
+        if (m == 0) return n
+        val d = Array(n + 1) { IntArray(m + 1) }
+        for (i in 0..n) d[i][0] = i
+        for (j in 0..m) d[0][j] = j
+        for (i in 1..n) {
+            for (j in 1..m) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                var v = minOf(
+                    d[i - 1][j] + 1,
+                    d[i][j - 1] + 1,
+                    d[i - 1][j - 1] + cost
+                )
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
+                    v = minOf(v, d[i - 2][j - 2] + 1)
+                }
+                d[i][j] = v
+            }
+        }
+        return d[n][m]
+    }
+
+    fun nameSimilarity(a: String, b: String): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        if (a == b) return 1.0
+        val maxLen = maxOf(a.length, b.length)
+        val dist = damerauLevenshtein(a, b)
+        return (1.0 - dist.toDouble() / maxLen.toDouble()).coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Multi-tier employee matcher with typo tolerance:
+     * 1) Exact Emp Code / UAN / ESI
+     * 2) Exact normalized name (titles/punctuation/spaces stripped)
+     * 3) Reversed token order ("KUMAR RAMESH" <-> "RAMESH KUMAR")
+     * 4) Unique partial/subset token match (middle name omitted or initial)
+     * 5) Unique fuzzy Damerau-Levenshtein typo match (1-2 char typos / transpositions)
+     */
+    fun matchEmployeeForRow(row: ParsedAttendanceRow, candidates: List<Employee>): EmployeeMatchResult? {
+        if (candidates.isEmpty()) return null
+
+        // 1. Exact IDs
+        val code = row.empCode.trim().uppercase(Locale.US)
+        if (code.isNotBlank()) {
+            val hits = candidates.filter { it.empCode.trim().equals(code, ignoreCase = true) }
+            if (hits.size == 1) return EmployeeMatchResult(hits[0], EmployeeMatchKind.EXACT_ID, 1.0)
+        }
+        val uan = row.uanNumber.filter { it.isDigit() }
+        if (uan.isNotBlank()) {
+            val hits = candidates.filter { it.uanNumber.filter { c -> c.isDigit() } == uan }
+            if (hits.size == 1) return EmployeeMatchResult(hits[0], EmployeeMatchKind.EXACT_ID, 1.0)
+        }
+        val esi = row.esiNumber.filter { it.isDigit() }
+        if (esi.isNotBlank()) {
+            val hits = candidates.filter { it.esiNumber.filter { c -> c.isDigit() } == esi }
+            if (hits.size == 1) return EmployeeMatchResult(hits[0], EmployeeMatchKind.EXACT_ID, 1.0)
+        }
+
+        val queryNorm = normalizePersonName(row.fullName)
+        if (queryNorm.isEmpty()) return null
+        val queryCompact = queryNorm.replace(" ", "")
+        val queryTokens = queryNorm.split(" ").filter { it.isNotBlank() }
+        val querySorted = sortedTokenKey(queryNorm)
+
+        // 2. Exact normalized name
+        val exactHits = candidates.filter { compactNameKey(it.fullName) == queryCompact }
+        if (exactHits.size == 1) return EmployeeMatchResult(exactHits[0], EmployeeMatchKind.EXACT_NAME, 1.0)
+        if (exactHits.size > 1) return EmployeeMatchResult(exactHits[0], EmployeeMatchKind.EXACT_NAME, 0.99, "Duplicate name in list")
+
+        // 3. Token-sorted match ("SURNAME FIRST" vs "FIRST SURNAME")
+        if (queryTokens.size >= 2) {
+            val revHits = candidates.filter { sortedTokenKey(normalizePersonName(it.fullName)) == querySorted }
+            if (revHits.size == 1) {
+                return EmployeeMatchResult(
+                    revHits[0],
+                    EmployeeMatchKind.REVERSED_NAME,
+                    0.96,
+                    "~order matched \"${row.fullName.trim()}\""
+                )
+            }
+        }
+
+        // 4. Token subset / missing middle name (e.g. "Ramesh Yadav" <-> "Ramesh Kumar Yadav")
+        if (queryTokens.size >= 2) {
+            val subHits = candidates.filter { emp ->
+                val empTokens = normalizePersonName(emp.fullName).split(" ").filter { it.isNotBlank() }
+                if (empTokens.size < 2) false
+                else {
+                    val shorter = if (queryTokens.size <= empTokens.size) queryTokens else empTokens
+                    val longer = if (queryTokens.size <= empTokens.size) empTokens else queryTokens
+                    shorter.all { st ->
+                        longer.any { lt -> lt == st || (st.length == 1 && lt.startsWith(st)) }
+                    } && shorter.first() == longer.first()
+                }
+            }
+            if (subHits.size == 1) {
+                return EmployeeMatchResult(
+                    subHits[0],
+                    EmployeeMatchKind.TOKEN_SUBSET,
+                    0.90,
+                    "~matched \"${row.fullName.trim()}\""
+                )
+            }
+        }
+
+        // 5. Fuzzy Damerau-Levenshtein typo tolerance (also compares token-sorted forms)
+        val scored = candidates.mapNotNull { emp ->
+            val candNorm = normalizePersonName(emp.fullName)
+            if (candNorm.isEmpty()) return@mapNotNull null
+            val candCompact = candNorm.replace(" ", "")
+            val candSorted = sortedTokenKey(candNorm)
+
+            val simDirect = nameSimilarity(queryCompact, candCompact)
+            val simSorted = nameSimilarity(querySorted.replace(" ", ""), candSorted.replace(" ", ""))
+            val bestSim = maxOf(simDirect, simSorted)
+            val distDirect = damerauLevenshtein(queryCompact, candCompact)
+            val distSorted = damerauLevenshtein(querySorted.replace(" ", ""), candSorted.replace(" ", ""))
+            val bestDist = minOf(distDirect, distSorted)
+            val maxAllowedDist = when {
+                minOf(queryCompact.length, candCompact.length) <= 4 -> 1
+                minOf(queryCompact.length, candCompact.length) <= 8 -> 2
+                else -> 3
+            }
+
+            if (bestDist <= maxAllowedDist && bestSim >= 0.76) emp to bestSim else null
+        }.sortedByDescending { it.second }
+
+        val best = scored.firstOrNull() ?: return null
+        val runnerUp = scored.getOrNull(1)
+        // Guard against ambiguous near-ties (allow only when clearly separated or exact winner)
+        if (runnerUp != null && (best.second - runnerUp.second) < 0.06 && best.second < 0.92) {
+            return null
+        }
+        return EmployeeMatchResult(
+            employee = best.first,
+            kind = EmployeeMatchKind.FUZZY_TYPO,
+            score = best.second,
+            note = "~typo matched \"${row.fullName.trim()}\" (${(best.second * 100).toInt()}%)"
+        )
+    }
 
     suspend fun exportTemplateXlsx(
         context: Context,
@@ -450,38 +633,40 @@ object AttendanceImportEngine {
 
     private fun isWorkingDaysHeader(h: String): Boolean {
         if (h.contains("ot") || h.contains("overtime") || h.contains("present") || h.contains("manday") || h.contains("man day") || h.contains("man-day")) return false
-        return h.contains("working day") || h.contains("total day") || h.contains("month day") || h == "wd"
+        return h.contains("working day") || h.contains("total day") || h.contains("month day") || h == "wd" || h.contains("w.days")
     }
 
     private fun isMandaysHeader(h: String): Boolean {
         val isOt = h.contains("ot") || h.contains("overtime") || h.contains("rate") || h.contains("wage") || h.contains("pay") || h.contains("amt") || h.contains("amount")
         val isWorking = isWorkingDaysHeader(h)
         if (isOt || isWorking) return false
-        return h.contains("manday") || h.contains("man day") || h.contains("man-day") ||
-            h.contains("present") || h == "p. days" || h == "p days" || h == "p.days" ||
+        return h.contains("manday") || h.contains("man day") || h.contains("man-day") || h.contains("mandy") ||
+            h.contains("present") || h == "p. days" || h == "p days" || h == "p.days" || h == "pday" || h == "pdays" ||
             h.contains("days worked") || h.contains("worked days") || h.contains("payable days") ||
-            h.contains("paid days") || h.contains("duty days") || h.contains("attendance") ||
-            h == "days" || h == "man_days"
+            h.contains("paid days") || h.contains("duty days") || h.contains("attendance") || h.contains("att days") ||
+            h == "days" || h == "man_days" || h == "mandys" || h == "md"
     }
 
     private fun isOtDaysHeader(h: String): Boolean {
         val isMoney = h.contains("rate") || h.contains("pay") || h.contains("amt") || h.contains("amount") || h.contains("wage") || h.contains("/hr") || h.contains("/hour")
-        if (isMoney) return false
-        return (h.contains("ot") || h.contains("o.t") || h.contains("overtime") || h.contains("extra")) &&
-            (h.contains("day") || h.contains("shift"))
+        val isId = h.contains("code") || h.contains("id") || h.contains("date")
+        if (isMoney || isId) return false
+        return (h.contains("ot") || h.contains("o.t") || h.contains("overtime") || h.contains("over time") || h.contains("extra")) &&
+            (h.contains("day") || h.contains("shift") || h.contains("(d)") || Regex("\\bdays?\\b").containsMatchIn(h)) &&
+            !(h.contains("hr") || h.contains("hour") || h.contains("hrs"))
     }
 
     private fun isOtHoursHeader(h: String): Boolean {
         val isMoney = h.contains("rate") || h.contains("pay") || h.contains("amt") || h.contains("amount") || h.contains("wage") || h.contains("/hr") || h.contains("/hour") || h.contains("per hour")
         if (isMoney) return false
-        return (h.contains("ot") || h.contains("o.t") || h.contains("overtime")) &&
-            (h.contains("hr") || h.contains("hour"))
+        return (h.contains("ot") || h.contains("o.t") || h.contains("overtime") || h.contains("over time") || h.contains("extra")) &&
+            (h.contains("hr") || h.contains("hour") || h.contains("hrs"))
     }
 
     private fun isAmbiguousOtHeader(h: String): Boolean {
         val isMoney = h.contains("rate") || h.contains("pay") || h.contains("amt") || h.contains("amount") || h.contains("wage") || h.contains("/hr") || h.contains("/hour") || h.contains("per hour")
         if (isMoney) return false
-        return h == "ot" || h == "o.t" || h == "o.t." || h == "overtime" || h == "total ot" || h == "ot qty" || h == "ot count"
+        return h == "ot" || h == "o.t" || h == "o.t." || h == "overtime" || h == "over time" || h == "total ot" || h == "ot qty" || h == "ot count" || h == "o/t"
     }
 
     private fun buildMissingColumnHint(

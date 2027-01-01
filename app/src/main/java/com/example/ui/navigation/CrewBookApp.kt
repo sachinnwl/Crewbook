@@ -1344,7 +1344,7 @@ fun CrewBookApp(
                             },
                             onImportRates = { firm, sheetType, rows, site ->
                                 viewModel.importRateSheet(firm, sheetType, rows, site) {
-                                    navController.popBackStack()
+                                    // Stay on RateSheetScreen after save
                                 }
                             }
                         )
@@ -1368,7 +1368,7 @@ fun CrewBookApp(
                             onBack = { navController.popBackStack() },
                             onSave = { config ->
                                 viewModel.saveDeductionConfig(config) {
-                                    navController.popBackStack()
+                                    // Stay on DeductionConfigScreen after save
                                 }
                             }
                         )
@@ -1443,7 +1443,11 @@ fun CrewBookApp(
                                         viewModel.markCandidateHired(candidateForHire, savedId)
                                         pendingHireCandidate = null
                                     }
-                                    navController.popBackStack()
+                                    // Stay on EmployeeFormScreen for the saved record unless user taps Back
+                                    navController.navigate(Routes.employeeEdit(savedId)) {
+                                        popUpTo(Routes.EMPLOYEE_ADD) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             },
                             onSaveWithDocs = { emp, uploads, deletes ->
@@ -1461,7 +1465,11 @@ fun CrewBookApp(
                                         viewModel.markCandidateHired(candidateForHire, savedId)
                                         pendingHireCandidate = null
                                     }
-                                    navController.popBackStack()
+                                    // Stay on EmployeeFormScreen for the saved record unless user taps Back
+                                    navController.navigate(Routes.employeeEdit(savedId)) {
+                                        popUpTo(Routes.EMPLOYEE_ADD) { inclusive = true }
+                                        launchSingleTop = true
+                                    }
                                 }
                             },
                             onImportCsv = { firm, siteLocation, entries, mergeDupes, useWages ->
@@ -1517,7 +1525,7 @@ fun CrewBookApp(
                                     pendingEditBreakup?.let { bk ->
                                         viewModel.saveEmployeeComplianceBreakup(savedId, bk)
                                     }
-                                    navController.popBackStack()
+                                    // Stay on EmployeeFormScreen after save
                                 }
                             },
                             onSaveWithDocs = { emp, uploads, deletes ->
@@ -1531,7 +1539,7 @@ fun CrewBookApp(
                                     deletes.forEach { docType ->
                                         viewModel.deleteEmployeeDoc(savedId, docType)
                                     }
-                                    navController.popBackStack()
+                                    // Stay on EmployeeFormScreen after save
                                 }
                             },
                             onDelete = {
@@ -1576,7 +1584,7 @@ fun CrewBookApp(
                             },
                             onSaveAndExport = { slip, action ->
                                 viewModel.saveSalarySlip(context, slip, action) {
-                                    navController.popBackStack()
+                                    // Stay on SalarySlipGeneratorScreen after save/export
                                 }
                             }
                         )
@@ -2052,6 +2060,7 @@ fun CrewBookApp(
                         SkillLevelsScreen(
                             skillLevels = skillLevels,
                             employees = employeesList,
+                            empCompBreakups = empCompBreakups,
                             firms = firms,
                             initialFirmId = selectedFirmId,
                             initialSite = selectedSite,

@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.Button
@@ -35,10 +39,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,7 +56,12 @@ import com.example.data.model.GstFirmSettings
 import com.example.data.model.IndianStates
 import com.example.data.model.PayrollFormatters
 import com.example.ui.theme.JetBrainsMono
+import com.example.util.FreeGstBillingImporter
+import com.example.util.FreeGstImportPlan
 import com.example.util.GstTaxEngine
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 fun GstSummarySettingsTab(
@@ -60,8 +71,14 @@ fun GstSummarySettingsTab(
     onSaveFirmSettings: (String, GstFirmSettings) -> Unit,
     onExportCsv: (String, String) -> Unit,
     onExportBackup: () -> Unit,
-    onImportBackup: (String) -> Unit
+    onImportBackup: (String) -> Unit,
+    onPreviewFreeGstImport: (String, String) -> Result<FreeGstImportPlan> = { json, firmId ->
+        runCatching { FreeGstBillingImporter.previewAndMap(json, snapshot, firms, firmId) }
+    },
+    onCommitFreeGstImport: (FreeGstImportPlan, () -> Unit) -> Unit = { _, done -> done() }
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var monthKey by remember { mutableStateOf(initialMonth) }
     var selectedFirmId by remember { mutableStateOf(firms.firstOrNull()?.id.orEmpty()) }
     val selectedFirm = firms.firstOrNull { it.id == selectedFirmId } ?: firms.firstOrNull()
@@ -84,6 +101,37 @@ fun GstSummarySettingsTab(
     var firmMenu by remember { mutableStateOf(false) }
     var stateMenu by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
+    var pendingFreeGstPlan by remember { mutableStateOf<FreeGstImportPlan?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
+    var isImportingFreeGst by remember { mutableStateOf(false) }
+
+    val freeGstPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            importError = null
+            scope.launch {
+                val readRes = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                            ?: error("Could not read selected file.")
+                    }
+                }
+                readRes.onSuccess { text ->
+                    if (FreeGstBillingImporter.isFreeGstBackup(text)) {
+                        onPreviewFreeGstImport(text, selectedFirmId)
+                            .onSuccess { plan -> pendingFreeGstPlan = plan }
+                            .onFailure { err -> importError = err.message ?: "Failed to parse Free-GST-Billing backup." }
+                    } else {
+                        // Fall back cleanly to CrewBook native backup restore if user picked a CrewBook JSON
+                        onImportBackup(text)
+                    }
+                }.onFailure { err ->
+                    importError = err.message ?: "Unable to open selected JSON file."
+                }
+            }
+        }
+    }
 
     val shardUsagePct = (snapshot.maxShardBytes.toFloat() / GstBillingRepository.MAX_SHARD_BYTES.toFloat()).coerceIn(0f, 1f)
 
@@ -222,6 +270,36 @@ fun GstSummarySettingsTab(
             }
         }
 
+        // One-Click Free-GST-Billing-Software Migration Importer
+        item {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
+            ) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Import from Free-GST-Billing-Software", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text(
+                        "One-click non-destructive import for freegstbill-backup-*.json. Merges business bank/terms, clients, suppliers, services/items, invoices, receipts, and invoice sequence numbers without overwriting existing CrewBook data.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    importError?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                    Button(
+                        onClick = { freeGstPicker.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        modifier = Modifier.fillMaxWidth().testTag("import_freegst_json_btn")
+                    ) {
+                        Icon(Icons.Rounded.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("Import Free-GST-Billing JSON")
+                    }
+                }
+            }
+        }
+
         // Cloud Sync Health & JSON Backup
         item {
             Surface(
@@ -259,6 +337,75 @@ fun GstSummarySettingsTab(
         }
     }
 
+    pendingFreeGstPlan?.let { plan ->
+        Dialog(onDismissRequest = { if (!isImportingFreeGst) pendingFreeGstPlan = null }) {
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Import Preview (v${plan.sourceVersion})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Target firm: ${plan.targetFirmName}" + (if (plan.exportedAt.isNotBlank()) " • Exported ${plan.exportedAt.take(10)}" else ""),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("• Firm profiles updated: ${plan.firmsUpdated}", style = MaterialTheme.typography.bodySmall)
+                            Text("• Parties to add: ${plan.partiesAdded}", style = MaterialTheme.typography.bodySmall)
+                            Text("• Services / items to add: ${plan.itemsAdded}", style = MaterialTheme.typography.bodySmall)
+                            Text("• Documents / invoices to add: ${plan.docsAdded}", style = MaterialTheme.typography.bodySmall)
+                            Text("• Receipts / payments to add: ${plan.paymentsAdded}", style = MaterialTheme.typography.bodySmall)
+                            Text("• Duplicates safely skipped: ${plan.duplicatesSkipped}", style = MaterialTheme.typography.bodySmall)
+                            if (plan.nextInvoiceSeq > 1) {
+                                Text(
+                                    "• Next invoice counter: #${plan.nextInvoiceSeq.toString().padStart(4, '0')}",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            if (plan.sampleDocNumbers.isNotEmpty()) {
+                                Text(
+                                    "Samples: ${plan.sampleDocNumbers.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (plan.warnings.isNotEmpty()) {
+                        plan.warnings.forEach { w ->
+                            Text("Note: $w", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            enabled = !isImportingFreeGst,
+                            onClick = { pendingFreeGstPlan = null },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Cancel") }
+                        Button(
+                            enabled = !isImportingFreeGst,
+                            onClick = {
+                                isImportingFreeGst = true
+                                onCommitFreeGstImport(plan) {
+                                    isImportingFreeGst = false
+                                    pendingFreeGstPlan = null
+                                }
+                            },
+                            modifier = Modifier.weight(1.3f).testTag("confirm_freegst_import_btn")
+                        ) {
+                            Text(if (isImportingFreeGst) "Importing..." else "Import All into CrewBook")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     if (showImportDialog) {
         var jsonInput by remember { mutableStateOf("") }
         Dialog(onDismissRequest = { showImportDialog = false }) {
@@ -276,7 +423,13 @@ fun GstSummarySettingsTab(
                         Button(
                             onClick = {
                                 if (jsonInput.isNotBlank()) {
-                                    onImportBackup(jsonInput)
+                                    if (FreeGstBillingImporter.isFreeGstBackup(jsonInput)) {
+                                        onPreviewFreeGstImport(jsonInput, selectedFirmId)
+                                            .onSuccess { pendingFreeGstPlan = it }
+                                            .onFailure { importError = it.message ?: "Invalid backup JSON." }
+                                    } else {
+                                        onImportBackup(jsonInput)
+                                    }
                                     showImportDialog = false
                                 }
                             },

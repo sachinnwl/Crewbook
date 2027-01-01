@@ -10,6 +10,27 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "4.8",
+            versionCode = 34,
+            date = "01 Jan 2027",
+            changes = listOf(
+                "Accurate Skill Sync Status: Rate cards now compare every assigned worker's actual/compliance rates and 7-part breakup against the card — showing a green Synced badge when up to date and only showing Sync N when N workers actually differ.",
+                "Zero Scope Reset on Skill Sync & Assign: Syncing, assigning, customizing, or deleting skill cards strictly preserves the selected firm and site tab across live Firestore refreshes."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "4.7",
+            versionCode = 33,
+            date = "01 Jan 2027",
+            changes = listOf(
+                "Distinct Per-Firm / Per-Site Skill Rate Cards: Removed Shared Defaults reset so every firm and site keeps its own independent skill rate card across saves and live sync.",
+                "Smart Fuzzy Attendance Matching: Detects existing workers even with titles (Mr/Mrs/Shri), swapped name order, missing middle names, or 1–2 character typos, with clear preview badges.",
+                "Strict Single-Basis OT Calculation: Automatically converts OT hours ↔ OT days based on whether an OT hourly rate is configured, eliminating double-counting and missing-field errors.",
+                "Stay-on-Screen Saves: Saving rates, deductions, employees, salary slips, or attendance now keeps you on the active screen until you choose Back.",
+                "One-Click Free-GST-Billing Importer: Non-destructive import for freegstbill-backup-*.json with preview counts, HTML/whitespace cleanup, exact GST totals, and invoice sequence continuation on both Android and Desktop."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.6",
             versionCode = 32,
             date = "31 Dec 2026",

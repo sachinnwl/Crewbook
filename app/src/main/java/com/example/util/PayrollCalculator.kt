@@ -409,15 +409,42 @@ object PayrollCalculator {
         }
 
         val configuredOtHourly = safeNonNeg(employee.otHourlyRateFor(sheetType), 100_000.0)
-        val effectiveOtHourly = if (configuredOtHourly > 0.0) {
+        val hasHourlyOtRate = configuredOtHourly > 0.0
+        val effectiveOtHourly = if (hasHourlyOtRate) {
             configuredOtHourly
         } else {
             round2((dailyRate / hoursPerDay) * otMultiplier)
         }
 
         val presentDays = safeNonNeg(attendance.presentDays, 31.0)
-        val otDays = safeNonNeg(attendance.otDays, 31.0)
-        val otHours = safeNonNeg(attendance.otHours, 500.0)
+        val rawOtDays = safeNonNeg(attendance.otDays, 31.0)
+        val rawOtHours = safeNonNeg(attendance.otHours, 500.0)
+
+        // Strict single-basis OT resolution (NEVER count both OT days and OT hours together):
+        // - If an OT hourly rate is assigned -> calculate strictly on OT Hours (auto-converting OT Days if hours absent).
+        // - Otherwise -> calculate strictly on OT Days (auto-converting OT Hours if days absent).
+        val effectiveOtHours: Double
+        val effectiveOtDays: Double
+        val otPay: Double
+        if (hasHourlyOtRate) {
+            effectiveOtHours = when {
+                rawOtHours > 0.0 -> rawOtHours
+                rawOtDays > 0.0 -> round2(rawOtDays * hoursPerDay)
+                else -> 0.0
+            }
+            effectiveOtDays = if (rawOtDays > 0.0) rawOtDays else round2(effectiveOtHours / hoursPerDay)
+            otPay = if (effectiveOtHours > 0.0) roundRupee(effectiveOtHours * configuredOtHourly) else 0.0
+        } else {
+            effectiveOtDays = when {
+                rawOtDays > 0.0 -> rawOtDays
+                rawOtHours > 0.0 -> (rawOtHours / hoursPerDay).coerceIn(0.0, 31.0)
+                else -> 0.0
+            }
+            effectiveOtHours = if (rawOtHours > 0.0) rawOtHours else round2(effectiveOtDays * hoursPerDay)
+            otPay = if (effectiveOtDays > 0.0) roundRupee(effectiveOtDays * dailyRate * otMultiplier) else 0.0
+        }
+        val otDays = effectiveOtDays
+        val otHours = effectiveOtHours
 
         val pieceUnits = safeNonNeg(attendance.pieceUnits, 1_000_000.0)
         val isMolding = employee.department.contains("Molding", ignoreCase = true)
@@ -435,14 +462,6 @@ object PayrollCalculator {
             earnedBreakup.total + piecePay
         } else {
             roundRupee(presentDays * dailyRate) + piecePay
-        }
-        val otPay = when {
-            configuredOtHourly > 0.0 && otHours > 0.0 -> roundRupee(otHours * configuredOtHourly)
-            otDays > 0.0 && otHours > 0.0 && kotlin.math.abs(otHours - otDays * hoursPerDay) <= 0.08 ->
-                roundRupee(otDays * dailyRate * otMultiplier)
-            otHours > 0.0 -> roundRupee(otHours * effectiveOtHourly)
-            otDays > 0.0 -> roundRupee(otDays * dailyRate * otMultiplier)
-            else -> 0.0
         }
         val grossPay = (earnedWages + otPay).let { if (it.isFinite()) it else 0.0 }
 

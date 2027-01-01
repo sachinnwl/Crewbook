@@ -1684,11 +1684,6 @@ class CrewBookRepository(
                 emp.firmId == targetFirm.id &&
                     (!isSpecificSite || emp.siteLocation.trim().equals(targetSite.trim(), ignoreCase = true))
             }
-            val byCode = firmEmps.filter { it.empCode.isNotBlank() }.associateBy { it.empCode.trim().uppercase(Locale.US) }
-            val byUan = firmEmps.filter { it.uanNumber.isNotBlank() }.associateBy { it.uanNumber.trim() }
-            val byEsi = firmEmps.filter { it.esiNumber.isNotBlank() }.associateBy { it.esiNumber.trim() }
-            val byName = firmEmps.associateBy { EcrParser.normalizeName(it.fullName) }
-
             val existingByEmpId = existingAttendance
                 .filter { it.monthYear == cleanMonth }
                 .associateBy { it.employeeId }
@@ -1700,10 +1695,7 @@ class CrewBookRepository(
             val ops = mutableListOf<(WriteBatch) -> Unit>()
 
             rows.filter { it.selected }.forEach { r ->
-                val emp = (if (r.empCode.isNotBlank()) byCode[r.empCode.trim().uppercase(Locale.US)] else null)
-                    ?: (if (r.uanNumber.isNotBlank()) byUan[r.uanNumber.trim()] else null)
-                    ?: (if (r.esiNumber.isNotBlank()) byEsi[r.esiNumber.trim()] else null)
-                    ?: (if (r.fullName.isNotBlank()) byName[EcrParser.normalizeName(r.fullName)] else null)
+                val emp = AttendanceImportEngine.matchEmployeeForRow(r, firmEmps)?.employee
 
                 if (emp == null) {
                     unmatched++

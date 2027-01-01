@@ -3,7 +3,7 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, todayIso, monthLabel,
   sitesForFirm, exportWorkbookXlsx, readSpreadsheetWorkbook, firmShort, normalizeFirmId,
-  normalizeIsoDate, findSkillLevel, canonicalSiteName, generateNextEmpCodeForFirm
+  normalizeIsoDate, findSkillLevel, canonicalSiteName, generateNextEmpCodeForFirm, matchEmployeeFuzzy
 } from "./engines.js";
 
 const EMP_HEADERS = [
@@ -187,36 +187,13 @@ function buildSheetExportData(kind, crew, attMap, firmName, prefill) {
 }
 
 function buildMatcher(employees) {
-  const byCode = new Map();
-  const byUan = new Map();
-  const byEsic = new Map();
-  const byAadhaar = new Map();
-  const byName = new Map();
-  for (const e of employees) {
-    const c = strVal(e.empCode).toUpperCase();
-    if (c) byCode.set(c, e);
-    const u = strVal(e.uanNumber).replace(/\D/g, "");
-    if (u.length >= 10) byUan.set(u, e);
-    const es = strVal(e.esiNumber).replace(/\D/g, "");
-    if (es.length >= 8) byEsic.set(es, e);
-    const aa = strVal(e.aadhaarNumber).replace(/\D/g, "");
-    if (aa.length === 12) byAadhaar.set(aa, e);
-    const nm = strVal(e.fullName).toLowerCase().replace(/\s+/g, " ");
-    if (nm) byName.set(nm, e);
-  }
-  return (get) => {
-    const code = strVal(get("Emp Code", "EmpCode", "Code")).toUpperCase();
-    if (code && byCode.has(code)) return byCode.get(code);
-    const uan = strVal(get("UAN Number", "UAN", "UAN No")).replace(/\D/g, "");
-    if (uan && byUan.has(uan)) return byUan.get(uan);
-    const esic = strVal(get("ESIC Number", "ESIC", "ESI Number", "ESIC IP", "IP Number")).replace(/\D/g, "");
-    if (esic && byEsic.has(esic)) return byEsic.get(esic);
-    const aa = strVal(get("Aadhaar Number", "Aadhaar", "Aadhar", "Aadhar No")).replace(/\D/g, "");
-    if (aa && byAadhaar.has(aa)) return byAadhaar.get(aa);
-    const nm = strVal(get("Full Name", "Name", "Employee Name", "Worker Name")).toLowerCase().replace(/\s+/g, " ");
-    if (nm && byName.has(nm)) return byName.get(nm);
-    return null;
-  };
+  return (get) => matchEmployeeFuzzy({
+    empCode: strVal(get("Emp Code", "EmpCode", "Code", "Employee Code")),
+    uanNumber: strVal(get("UAN Number", "UAN", "UAN No", "PF UAN")),
+    esiNumber: strVal(get("ESIC Number", "ESIC", "ESI Number", "ESIC IP", "IP Number")),
+    aadhaarNumber: strVal(get("Aadhaar Number", "Aadhaar", "Aadhar", "Aadhar No")),
+    fullName: strVal(get("Full Name", "Name", "Employee Name", "Worker Name"))
+  }, employees);
 }
 
 export function renderAllInOneImporter(el, ctx, initialTab = "") {
@@ -253,7 +230,9 @@ export function renderAllInOneImporter(el, ctx, initialTab = "") {
       for (let i = 0; i < sheet.rows.length; i++) {
         const raw = sheet.rows[i];
         const get = rowGetter(raw);
-        const emp = matchEmp(get);
+        const matchRes = matchEmp(get);
+        const emp = matchRes?.employee || null;
+        const fuzzyNote = matchRes?.note || "";
         const rowName = strVal(get("Full Name", "Name", "Employee Name", "Worker Name"));
         const rowCode = strVal(get("Emp Code", "EmpCode", "Code"));
         const rowSite = strVal(get("Site", "Site Location", "Contract Site"));
@@ -376,12 +355,13 @@ export function renderAllInOneImporter(el, ctx, initialTab = "") {
             const detailBase = fieldCount > 0
               ? Object.keys(diff).slice(0, 5).join(", ") + (fieldCount > 5 ? ` +${fieldCount - 5} more` : "")
               : "No changes (blank or identical)";
+            const detailWithNotes = [detailBase, fuzzyNote, skillWarn].filter(Boolean).join(" • ");
             items.push({
               selected: fieldCount > 0 && !crossFirm && !crossSite,
               status: crossFirm ? "CROSS_FIRM" : crossSite ? "CROSS_SITE" : fieldCount > 0 ? "UPDATE" : "SKIP",
               label: emp.fullName,
               sub: `${emp.empCode || "—"} • ${emp.siteLocation || "—"}`,
-              detail: skillWarn ? `${detailBase} • ${skillWarn}` : detailBase,
+              detail: detailWithNotes,
               collection: "employees",
               docId: emp.id,
               payload: diff,
@@ -444,13 +424,23 @@ export function renderAllInOneImporter(el, ctx, initialTab = "") {
             monthYear: impMonth
           };
           let changed = 0;
-          const pd = parseNum(get("Present Days", "PresentDays", "Mandays", "Days"));
+          const pd = parseNum(get("Present Days", "PresentDays", "Mandays", "Mandy", "Mandys", "P Day", "PDays", "Days", "W.Days"));
           if (pd !== undefined) { patch.presentDays = Math.min(31, Math.max(0, pd)); changed++; }
-          const od = parseNum(get("OT Days", "OtDays", "OT"));
-          if (od !== undefined) { patch.otDays = Math.min(31, Math.max(0, od)); changed++; }
-          const oh = parseNum(get("OT Hours", "OtHours"));
-          if (oh !== undefined) { patch.otHours = Math.max(0, oh); changed++; }
-          else if (od !== undefined) { patch.otHours = Math.round(patch.otDays * hoursPerDay * 100) / 100; }
+          const od = parseNum(get("OT Days", "OtDays", "OT Day", "Overtime Days", "OT"));
+          const oh = parseNum(get("OT Hours", "OtHours", "OT Hrs", "Overtime Hours", "OT Hour", "O/T Hrs"));
+          if (od !== undefined && oh !== undefined) {
+            patch.otDays = Math.min(31, Math.max(0, od));
+            patch.otHours = Math.min(500, Math.max(0, oh));
+            changed++;
+          } else if (oh !== undefined) {
+            patch.otHours = Math.min(500, Math.max(0, oh));
+            patch.otDays = Math.round(Math.min(31, patch.otHours / hoursPerDay) * 1000) / 1000;
+            changed++;
+          } else if (od !== undefined) {
+            patch.otDays = Math.min(31, Math.max(0, od));
+            patch.otHours = Math.round(patch.otDays * hoursPerDay * 100) / 100;
+            changed++;
+          }
           const aAdv = parseNum(get("Actual Advance Deduction", "ActualAdvance", "Advance"));
           if (aAdv !== undefined) { patch.actualAdvance = Math.max(0, aAdv); changed++; }
           const aOth = parseNum(get("Actual Other Deduction", "ActualOtherDeduction"));
@@ -462,14 +452,15 @@ export function renderAllInOneImporter(el, ctx, initialTab = "") {
           const rem = strVal(get("Remarks", "Note", "Notes"));
           if (rem) { patch.remarks = rem; changed++; }
 
+          const detailTxt = changed > 0
+            ? [fuzzyNote, `Days: ${patch.presentDays ?? "—"} • OT: ${patch.otDays ?? "—"}d / ${patch.otHours ?? "—"}h`].filter(Boolean).join(" • ")
+            : "All attendance columns blank";
           items.push({
             selected: changed > 0 && !crossFirm && !crossSite,
             status: crossFirm ? "CROSS_FIRM" : crossSite ? "CROSS_SITE" : changed > 0 ? "UPDATE" : "SKIP",
             label: emp.fullName,
             sub: `${emp.empCode || "—"} • ${emp.siteLocation || "—"} • ${impMonth}`,
-            detail: changed > 0
-              ? `Days: ${patch.presentDays ?? "—"} • OT: ${patch.otDays ?? "—"}d / ${patch.otHours ?? "—"}h`
-              : "All attendance columns blank",
+            detail: detailTxt,
             collection: "attendance_entries",
             docId: `${impMonth}_${emp.id}`,
             payload: patch

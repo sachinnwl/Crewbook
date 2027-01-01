@@ -1,12 +1,12 @@
 import {
   ALL_FIRMS_ID, ALL_SITES, esc, num, fmtNum, formatInr, todayIso, monthLabel, formatDisplayDate, normalizeIsoDate,
   DEFAULT_SKILL_LEVELS, findSkillLevel, normSkillKey, skillMatchesScope, skillScopeRank, isSkillFirmSpecific, isSkillSiteSpecific,
-  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, breakupSummaryText,
+  normalizeBreakup, breakupTotal, isBreakupConfigured, emptyBreakup, breakupSummaryText, isWorkerOutOfSyncWithSkill,
   skillScopeBadge, scopedPresetSkillId, canonicalSiteName, sitesForFirm, allSitesList,
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, validateLetterReadiness, buildHrLetterHtml, buildHrLetterRef,
   computeRateDelta, formatRevisionLogEntry, resolveEffectiveDesignation,
-  exportXlsx, exportCsv, readSpreadsheetFile, firmShort
+  exportXlsx, exportCsv, readSpreadsheetFile, firmShort, matchEmployeeFuzzy
 } from "./engines.js";
 
 function siteOptionsHtml(sites, selected) {
@@ -263,30 +263,69 @@ export function renderBankPayout(el, ctx) {
   el.querySelector("#bk-sbi").onclick = () => exportCsv(`NEFT_SBI_${ctx.month}.csv`, aoa("SBI"));
 }
 
+let _persistedSkillFirmId = "";
+let _persistedSkillSite = "";
+
 export function renderSkillLevels(el, ctx) {
   const firms = ctx.firms();
-  let filterFirmId = ctx.firmId || ALL_FIRMS_ID;
-  let filterSite = ctx.site || ALL_SITES;
+  const resolveDefaultFirmId = () => {
+    if (_persistedSkillFirmId && firms.some((f) => f.id === _persistedSkillFirmId)) return _persistedSkillFirmId;
+    if (ctx.firmId && ctx.firmId !== ALL_FIRMS_ID && firms.some((f) => f.id === ctx.firmId)) return ctx.firmId;
+    return firms[0]?.id || ALL_FIRMS_ID;
+  };
+  let filterFirmId = resolveDefaultFirmId();
+  const resolveSitesFor = (fid) => {
+    const fObj = firms.find((f) => f.id === fid) || firms[0];
+    return fObj ? sitesForFirm(fObj, ctx.state.employees) : allSitesList(firms, ctx.state.employees);
+  };
+  const resolveDefaultSite = (fid) => {
+    const sites = resolveSitesFor(fid);
+    if (_persistedSkillSite && sites.some((s) => s.toLowerCase() === _persistedSkillSite.toLowerCase())) {
+      return sites.find((s) => s.toLowerCase() === _persistedSkillSite.toLowerCase()) || _persistedSkillSite;
+    }
+    if (ctx.site && ctx.site !== ALL_SITES && sites.some((s) => s.toLowerCase() === canonicalSiteName(ctx.site).toLowerCase())) {
+      return sites.find((s) => s.toLowerCase() === canonicalSiteName(ctx.site).toLowerCase()) || canonicalSiteName(ctx.site);
+    }
+    return sites[0] || "";
+  };
+  let filterSite = resolveDefaultSite(filterFirmId);
+  _persistedSkillFirmId = filterFirmId;
+  _persistedSkillSite = filterSite;
+
+  const setActiveScope = (nextFirmId, nextSite) => {
+    filterFirmId = nextFirmId || firms[0]?.id || ALL_FIRMS_ID;
+    const sites = resolveSitesFor(filterFirmId);
+    if (nextSite && nextSite !== ALL_SITES) {
+      filterSite = canonicalSiteName(nextSite);
+    } else if (sites.length) {
+      filterSite = sites[0];
+    } else {
+      filterSite = "";
+    }
+    _persistedSkillFirmId = filterFirmId;
+    _persistedSkillSite = filterSite;
+  };
 
   const getAllSkills = () => [...(ctx.state.skill_levels || [])]
     .sort((a, b) => (num(a.sortOrder) - num(b.sortOrder)) || String(a.name || "").localeCompare(String(b.name || "")));
-
-  const getVisibleSkills = () => getAllSkills().filter((s) => skillMatchesScope(s, filterFirmId, filterSite));
 
   const buildSiteOptionsForSkill = (fid, selected) => {
     const fObj = firms.find((f) => f.id === fid);
     const base = fObj ? sitesForFirm(fObj, ctx.state.employees) : allSitesList(firms, ctx.state.employees);
     const canonSel = selected ? canonicalSiteName(selected) : "";
     const list = [...new Set([...base.map(canonicalSiteName).filter(Boolean), ...(canonSel ? [canonSel] : [])])].sort((a, b) => a.localeCompare(b));
-    return `<option value="">All Sites in Firm</option>` +
-      list.map((s) => `<option value="${esc(s)}" ${canonSel && s.toLowerCase() === canonSel.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("") +
+    if (!list.length) {
+      return `<option value="">No site configured yet</option><option value="__ADD_NEW__">+ Add New Site…</option>`;
+    }
+    return list.map((s) => `<option value="${esc(s)}" ${canonSel && s.toLowerCase() === canonSel.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("") +
       `<option value="__ADD_NEW__">+ Add New Site…</option>`;
   };
 
   const openSkillFormModal = (existing = null) => {
     const isEdit = !!existing;
-    const defaultFid = existing ? (existing.firmId || "") : (filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || ""));
-    const defaultSite = existing ? (existing.siteLocation || "") : (filterSite !== ALL_SITES ? canonicalSiteName(filterSite) : "");
+    const defaultFid = (existing?.firmId && firms.some((f) => f.id === existing.firmId)) ? existing.firmId : (filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || ""));
+    const defaultFirmSites = resolveSitesFor(defaultFid);
+    const defaultSite = existing?.siteLocation ? canonicalSiteName(existing.siteLocation) : (filterSite ? canonicalSiteName(filterSite) : (defaultFirmSites[0] || ""));
     const sk = existing || { name: "", shortCode: "", actualDailyRate: "", actualOtHourlyRate: "", complianceDailyRate: "", complianceOtHourlyRate: "", notes: "" };
     const existingBk = normalizeBreakup(existing?.complianceBreakup || existing || emptyBreakup());
     const prevCompDaily = isEdit ? Math.max(0, num(existing?.complianceDailyRate)) : 0;
@@ -304,11 +343,10 @@ export function renderSkillLevels(el, ctx) {
           <label>Firm *</label>
           <select name="firmId" id="sk-firm-select">
             ${firms.map((f) => `<option value="${esc(f.id)}" ${f.id === defaultFid ? "selected" : ""}>${esc(f.companyName)}</option>`).join("")}
-            <option value="" ${!defaultFid ? "selected" : ""}>All Firms (Legacy Shared)</option>
           </select>
         </div>
         <div class="field">
-          <label>Site (Optional)</label>
+          <label>Site *</label>
           <select name="siteLocation" id="sk-site-select">
             ${buildSiteOptionsForSkill(defaultFid, defaultSite)}
           </select>
@@ -443,9 +481,9 @@ export function renderSkillLevels(el, ctx) {
         const fd = new FormData(form);
         const name = String(fd.get("name") || "").trim();
         if (!name) return;
-        const chosenFirm = String(fd.get("firmId") || "").trim();
+        const chosenFirm = String(fd.get("firmId") || filterFirmId || firms[0]?.id || "").trim();
         const rawSiteVal = String(fd.get("siteLocation") || "").trim();
-        const chosenSite = rawSiteVal && rawSiteVal !== "__ADD_NEW__" ? canonicalSiteName(rawSiteVal) : "";
+        const chosenSite = rawSiteVal && rawSiteVal !== "__ADD_NEW__" ? canonicalSiteName(rawSiteVal) : canonicalSiteName(filterSite || "");
         const slugParts = [chosenFirm, chosenSite, normSkillKey(name)].filter(Boolean).map((p) => String(p).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, ""));
         const id = existing?.id || (slugParts.join("_") || `skill_${Date.now()}`);
         const compDailyFinal = bkSum > 0 ? bkSum : Math.max(0, num(fd.get("complianceDailyRate")));
@@ -493,6 +531,7 @@ export function renderSkillLevels(el, ctx) {
             syncedCount = assigned.length;
           }
         }
+        setActiveScope(chosenFirm, chosenSite);
         ctx.closeModal();
         ctx.toast(
           isEdit
@@ -580,12 +619,17 @@ export function renderSkillLevels(el, ctx) {
           }
           return { id, data };
         });
+        setActiveScope(filterFirmId, filterSite);
         await ctx.batchSave("employees", items);
         if (applyC && isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
           const skBk = normalizeBreakup(sk.complianceBreakup || sk);
           const bkMap = Object.fromEntries([...chosen].map((id) => [id, skBk]));
           await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
         }
+        items.forEach(({ id, data }) => {
+          const emp = ctx.state.employees.find((e) => e.id === id);
+          if (emp) Object.assign(emp, data);
+        });
         ctx.closeModal();
         ctx.toast(`Assigned "${sk.name}" to ${items.length} worker(s)!`, "ok");
         draw();
@@ -605,11 +649,10 @@ export function renderSkillLevels(el, ctx) {
       return fObj ? sitesForFirm(fObj, ctx.state.employees) : allSitesList(firms, ctx.state.employees);
     };
 
-    const buildSiteOpts = (fid, sel, includeShared = true) => {
+    const buildSiteOpts = (fid, sel) => {
       const list = siteListFor(fid);
       const canon = sel ? canonicalSiteName(sel) : "";
-      return (includeShared ? `<option value="" ${!canon ? "selected" : ""}>Shared / All Sites Defaults</option>` : "") +
-        list.map((s) => `<option value="${esc(s)}" ${canon && s.toLowerCase() === canon.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("");
+      return list.map((s) => `<option value="${esc(s)}" ${canon && s.toLowerCase() === canon.toLowerCase() ? "selected" : ""}>${esc(s)}</option>`).join("");
     };
 
     ctx.openModal(`
@@ -671,20 +714,20 @@ export function renderSkillLevels(el, ctx) {
         prevEl.textContent = "Source and Target are identical. Pick a different site.";
         applyBtn.disabled = true;
       } else if (!sources.length) {
-        prevEl.textContent = `No tiers found in ${ss || "Shared Defaults"} to copy.`;
+        prevEl.textContent = `No tiers found in ${ss || "selected site"} to copy.`;
         applyBtn.disabled = true;
       } else {
         const existingAtDst = allSkills.filter((sk) => sk.firmId === dstFirmEl.value && canonicalSiteName(sk.siteLocation).toLowerCase() === ds.toLowerCase());
         const existingKeys = new Set(existingAtDst.map((x) => normSkillKey(x.name)));
         const willOverwrite = sources.filter((x) => existingKeys.has(normSkillKey(x.name))).length;
         const willCreate = sources.length - willOverwrite;
-        prevEl.innerHTML = `Ready to copy <b>${sources.length} tier(s)</b> from <b>${esc(ss || "Shared Defaults")}</b> → <b>${esc(ds)}</b> (${willCreate} new${willOverwrite ? `, ${ovwEl.checked ? `overwrite ${willOverwrite}` : `skip ${willOverwrite}`}` : ""}).`;
+        prevEl.innerHTML = `Ready to copy <b>${sources.length} tier(s)</b> from <b>${esc(ss || "selected site")}</b> → <b>${esc(ds)}</b> (${willCreate} new${willOverwrite ? `, ${ovwEl.checked ? `overwrite ${willOverwrite}` : `skip ${willOverwrite}`}` : ""}).`;
         applyBtn.disabled = !ovwEl.checked && willCreate === 0;
       }
     };
 
-    srcFirmEl.onchange = () => { srcSiteEl.innerHTML = buildSiteOpts(srcFirmEl.value, "", true); updatePreview(); };
-    dstFirmEl.onchange = () => { dstSiteEl.innerHTML = buildSiteOpts(dstFirmEl.value, "", false); updatePreview(); };
+    srcFirmEl.onchange = () => { srcSiteEl.innerHTML = buildSiteOpts(srcFirmEl.value, ""); updatePreview(); };
+    dstFirmEl.onchange = () => { dstSiteEl.innerHTML = buildSiteOpts(dstFirmEl.value, ""); updatePreview(); };
     [srcSiteEl, dstSiteEl, ovwEl].forEach((n) => n.onchange = updatePreview);
     updatePreview();
 
@@ -718,9 +761,8 @@ export function renderSkillLevels(el, ctx) {
       applyBtn.disabled = true;
       try {
         await ctx.batchSave("skill_levels", items);
+        setActiveScope(df, ds);
         ctx.closeModal();
-        filterFirmId = df;
-        filterSite = ds;
         ctx.toast(`Copied ${items.length} tier(s) to ${ds}!`, "ok");
         draw();
       } catch (err) {
@@ -730,10 +772,25 @@ export function renderSkillLevels(el, ctx) {
     };
   };
 
+  const getEmpBreakupMap = () => (typeof ctx.getEmpCompBreakups === "function" ? (ctx.getEmpCompBreakups() || {}) : {});
+  const getScopedAssignedCrew = (sk) => ctx.state.employees.filter((e) =>
+    e.employmentStatus !== "INACTIVE" &&
+    e.skillLevelId === sk.id &&
+    (!isSkillFirmSpecific(sk) || e.firmId === sk.firmId) &&
+    (!isSkillSiteSpecific(sk) || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(sk.siteLocation).toLowerCase())
+  );
+
   const renderCard = (sk, opts = {}) => {
-    const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
-    const cnt = activeCrew.filter((e) => e.skillLevelId === sk.id).length;
+    const assigned = getScopedAssignedCrew(sk);
+    const cnt = assigned.length;
+    const bkMap = getEmpBreakupMap();
+    const outOfSyncCount = assigned.filter((e) => isWorkerOutOfSyncWithSkill(e, sk, bkMap[e.id])).length;
     const isInherited = Boolean(opts.inherited);
+    const syncControlHtml = cnt === 0
+      ? ""
+      : outOfSyncCount === 0
+        ? `<span class="pill ok" style="padding:5px 10px" title="All ${cnt} assigned worker(s) match this card's rates &amp; compliance breakup">Synced ✓</span>`
+        : `<button type="button" class="btn btn-sm" data-sk-sync="${esc(sk.id)}" title="${outOfSyncCount} of ${cnt} assigned worker(s) differ from this card">Sync ${outOfSyncCount}</button>`;
     return `
       <div class="card ${isInherited ? "inherited-card" : ""}" style="margin:0">
         <div class="row-between" style="margin-bottom:10px">
@@ -757,12 +814,12 @@ export function renderSkillLevels(el, ctx) {
             ${breakupSummaryText(sk.complianceBreakup || sk) ? `<div class="small muted" style="font-size:10px;margin-top:4px">${esc(breakupSummaryText(sk.complianceBreakup || sk))}</div>` : ""}
           </div>
         </div>
-        <div class="row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px">
+        <div class="row" style="justify-content:flex-end;flex-wrap:wrap;gap:6px;align-items:center">
           ${isInherited
             ? `<button type="button" class="btn btn-primary btn-sm" data-sk-customize="${esc(sk.id)}">Customize for ${esc(opts.targetSiteLabel || "Site")}</button>`
             : `
               <button type="button" class="btn btn-sm" data-sk-assign="${esc(sk.id)}">Assign Crew</button>
-              ${cnt > 0 ? `<button type="button" class="btn btn-sm" data-sk-sync="${esc(sk.id)}">Sync ${cnt}</button>` : ""}
+              ${syncControlHtml}
               <button type="button" class="btn btn-sm" data-sk-edit="${esc(sk.id)}">Edit</button>
               <button type="button" class="btn btn-danger btn-sm" data-sk-del="${esc(sk.id)}">Delete</button>
             `}
@@ -772,43 +829,46 @@ export function renderSkillLevels(el, ctx) {
 
   const draw = () => {
     const allSkills = getAllSkills();
-    const filterSites = filterFirmId === ALL_FIRMS_ID
-      ? allSitesList(firms, ctx.state.employees)
-      : sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
-    const inFirm = (sk) => filterFirmId === ALL_FIRMS_ID || !isSkillFirmSpecific(sk) || sk.firmId === filterFirmId;
+    const filterSites = resolveSitesFor(filterFirmId);
+    if (filterSites.length && (!filterSite || !filterSites.some((s) => s.toLowerCase() === filterSite.toLowerCase()))) {
+      filterSite = filterSites[0];
+      _persistedSkillSite = filterSite;
+    }
+    const inFirm = (sk) => sk.firmId === filterFirmId;
     const isExactSite = (sk, sName) => isSkillSiteSpecific(sk) && canonicalSiteName(sk.siteLocation).toLowerCase() === canonicalSiteName(sName).toLowerCase();
 
     const customSiteCount = (sName) => allSkills.filter((sk) => inFirm(sk) && isExactSite(sk, sName)).length;
-    const sharedCount = allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk)).length;
-
-    const viewingSpecificSite = filterSite !== ALL_SITES;
+    const viewingSpecificSite = Boolean(filterSite && filterSite !== ALL_SITES);
     const siteOwnedSkills = viewingSpecificSite
       ? allSkills.filter((sk) => inFirm(sk) && isExactSite(sk, filterSite))
-      : allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk));
-    const inheritedSkills = viewingSpecificSite
-      ? allSkills.filter((sk) => inFirm(sk) && !isSkillSiteSpecific(sk) && !siteOwnedSkills.some((c) => normSkillKey(c.name) === normSkillKey(sk.name)))
       : [];
+    const legacyUnassigned = allSkills.filter((sk) =>
+      (!isSkillFirmSpecific(sk) || !isSkillSiteSpecific(sk)) &&
+      (!isSkillFirmSpecific(sk) || sk.firmId === filterFirmId)
+    );
 
     const activeCrew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE");
     const scopedCrew = activeCrew.filter((e) =>
-      (filterFirmId === ALL_FIRMS_ID || e.firmId === filterFirmId) &&
-      (filterSite === ALL_SITES || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(filterSite).toLowerCase())
+      e.firmId === filterFirmId &&
+      (!viewingSpecificSite || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(filterSite).toLowerCase())
     );
     const assignedTotal = scopedCrew.filter((e) => e.skillLevelId || e.skillLevelName).length;
     const unassignedTotal = Math.max(0, scopedCrew.length - assignedTotal);
-    const seedFirm = filterFirmId === ALL_FIRMS_ID ? "" : filterFirmId;
-    const seedSite = filterSite === ALL_SITES ? "" : canonicalSiteName(filterSite);
+    const seedFirm = filterFirmId !== ALL_FIRMS_ID ? filterFirmId : (firms[0]?.id || "");
+    const seedSite = viewingSpecificSite ? canonicalSiteName(filterSite) : (filterSites[0] || "");
+
+    const activeFirmObj = firms.find((f) => f.id === filterFirmId) || firms[0];
+    const activeFirmLabel = activeFirmObj ? firmShort(activeFirmObj) : "Firm";
 
     el.innerHTML = `
       <div class="card">
         <div class="row-between" style="flex-wrap:wrap;gap:10px">
           <div>
             <h3 class="card-title">Skill Levels &amp; Rate Cards</h3>
-            <div class="small muted">Each site owns an isolated rate card. Inherited defaults apply only where a site has no custom override.</div>
+            <div class="small muted">Every firm and site maintains its own independent rate card. Changes stay right here on <b>${esc(activeFirmLabel)}${viewingSpecificSite ? ` • ${esc(filterSite)}` : ""}</b>.</div>
           </div>
           <div class="row" style="flex-wrap:wrap;gap:6px">
-            <select id="sk-filter-firm" class="select-compact" aria-label="Filter by Firm">
-              <option value="${ALL_FIRMS_ID}" ${filterFirmId === ALL_FIRMS_ID ? "selected" : ""}>All Firms</option>
+            <select id="sk-filter-firm" class="select-compact" aria-label="Select Firm">
               ${firms.map((f) => `<option value="${esc(f.id)}" ${filterFirmId === f.id ? "selected" : ""}>${esc(firmShort(f))}</option>`).join("")}
             </select>
             <button type="button" class="btn btn-sm" id="sk-copy-card">Copy Site A → B</button>
@@ -817,31 +877,28 @@ export function renderSkillLevels(el, ctx) {
           </div>
         </div>
         <div class="site-tab-strip" style="margin-top:12px" role="tablist" aria-label="Site Rate Cards">
-          <button type="button" class="site-tab-pill ${!viewingSpecificSite ? "active" : ""}" data-sk-tab="${ALL_SITES}">
-            <span>Shared Defaults</span><span class="site-tab-count">${sharedCount}</span>
-          </button>
-          ${filterSites.map((s) => {
+          ${filterSites.length ? filterSites.map((s) => {
             const c = customSiteCount(s);
             const active = viewingSpecificSite && filterSite.toLowerCase() === s.toLowerCase();
             return `<button type="button" class="site-tab-pill ${active ? "active" : ""}" data-sk-tab="${esc(s)}">
               <span>${esc(s)}</span><span class="site-tab-count">${c}</span>
             </button>`;
-          }).join("")}
+          }).join("") : `<span class="small muted">No sites added for this firm yet — click "+ Add Skill" to add a site.</span>`}
         </div>
         <div class="grid-3" style="margin-top:12px">
-          <div class="stat-tile"><div class="stat-label">${viewingSpecificSite ? `${esc(filterSite)} Custom Tiers` : "Shared Default Tiers"}</div><div class="stat-value">${siteOwnedSkills.length}</div></div>
+          <div class="stat-tile"><div class="stat-label">${viewingSpecificSite ? `${esc(filterSite)} Tiers` : "Site Tiers"}</div><div class="stat-value">${siteOwnedSkills.length}</div></div>
           <div class="stat-tile"><div class="stat-label">Assigned Crew</div><div class="stat-value">${assignedTotal}</div></div>
           <div class="stat-tile"><div class="stat-label">Unassigned Crew</div><div class="stat-value" style="color:${unassignedTotal ? "var(--warn, #d97706)" : "inherit"}">${unassignedTotal}</div></div>
         </div>
       </div>
 
-      ${viewingSpecificSite ? `<div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:2px 4px">${esc(filterSite)} Custom Rate Card (${siteOwnedSkills.length})</div>` : ""}
+      ${viewingSpecificSite ? `<div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:2px 4px">${esc(activeFirmLabel)} • ${esc(filterSite)} Rate Card (${siteOwnedSkills.length})</div>` : ""}
       ${siteOwnedSkills.length ? `
         <div class="grid-2">${siteOwnedSkills.map((sk) => renderCard(sk)).join("")}</div>
       ` : `
         <div class="card" style="text-align:center;padding:28px">
-          <div class="bold" style="font-size:15.5px;margin-bottom:6px">${viewingSpecificSite ? `No custom rate card for ${esc(filterSite)} yet` : "No shared default skill levels yet"}</div>
-          <div class="small muted" style="margin-bottom:14px">${viewingSpecificSite ? "Customize an inherited default below, copy a complete rate card from another site, or load starter presets." : "Load Unskilled, Semi-Skilled, Skilled, and Highly Skilled presets in one click."}</div>
+          <div class="bold" style="font-size:15.5px;margin-bottom:6px">${viewingSpecificSite ? `No rate card for ${esc(filterSite)} yet` : "Select or add a site"}</div>
+          <div class="small muted" style="margin-bottom:14px">${viewingSpecificSite ? "Load starter tiers for this site, copy a complete rate card from another site, or tap + Add Skill." : "Each firm & site gets its own independent skill rate card."}</div>
           <div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap">
             ${viewingSpecificSite ? `<button type="button" class="btn btn-sm" id="sk-copy-empty">Copy from Another Site</button>` : ""}
             <button type="button" class="btn btn-primary btn-sm" id="sk-seed-empty">Load 4 Starter Tiers</button>
@@ -849,22 +906,18 @@ export function renderSkillLevels(el, ctx) {
         </div>
       `}
 
-      ${viewingSpecificSite && inheritedSkills.length ? `
-        <div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:10px 4px 2px">Inherited Shared Defaults (${inheritedSkills.length}) — click Customize to isolate for ${esc(filterSite)}</div>
-        <div class="grid-2">${inheritedSkills.map((sk) => renderCard(sk, { inherited: true, targetSiteLabel: filterSite })).join("")}</div>
+      ${viewingSpecificSite && legacyUnassigned.length ? `
+        <div class="small muted bold" style="text-transform:uppercase;letter-spacing:.06em;padding:12px 4px 2px">Legacy Unassigned Tiers (${legacyUnassigned.length}) — assign to ${esc(filterSite)} to isolate</div>
+        <div class="grid-2">${legacyUnassigned.map((sk) => renderCard(sk, { inherited: true, targetSiteLabel: filterSite })).join("")}</div>
       ` : ""}
     `;
 
     el.querySelector("#sk-filter-firm").onchange = (e) => {
-      filterFirmId = e.target.value;
-      if (filterFirmId !== ALL_FIRMS_ID) {
-        const nextSites = sitesForFirm(firms.find((f) => f.id === filterFirmId) || firms[0], ctx.state.employees);
-        if (filterSite !== ALL_SITES && !nextSites.some((s) => s.toLowerCase() === filterSite.toLowerCase())) filterSite = ALL_SITES;
-      }
+      setActiveScope(e.target.value, "");
       draw();
     };
     el.querySelectorAll("[data-sk-tab]").forEach((b) => b.onclick = () => {
-      filterSite = b.dataset.skTab;
+      setActiveScope(filterFirmId, b.dataset.skTab);
       draw();
     });
 
@@ -913,6 +966,7 @@ export function renderSkillLevels(el, ctx) {
         complianceBreakup: bk, sortOrder: num(src.sortOrder) || 1, notes: src.notes || ""
       };
       try {
+        setActiveScope(targetFirm, targetSite);
         await ctx.saveDoc("skill_levels", slug, newDoc);
         ctx.toast(`Created custom "${src.name}" card for ${targetSite}!`, "ok");
         draw();
@@ -933,37 +987,45 @@ export function renderSkillLevels(el, ctx) {
     el.querySelectorAll("[data-sk-sync]").forEach((b) => b.onclick = async () => {
       const sk = getAllSkills().find((s) => s.id === b.dataset.skSync);
       if (!sk) return;
-      const targets = ctx.state.employees.filter((e) =>
-        e.skillLevelId === sk.id &&
-        (!isSkillFirmSpecific(sk) || e.firmId === sk.firmId) &&
-        (!isSkillSiteSpecific(sk) || canonicalSiteName(e.siteLocation).toLowerCase() === canonicalSiteName(sk.siteLocation).toLowerCase())
-      );
-      if (!targets.length) return;
+      const assigned = getScopedAssignedCrew(sk);
+      const bkMapNow = getEmpBreakupMap();
+      const targets = assigned.filter((e) => isWorkerOutOfSyncWithSkill(e, sk, bkMapNow[e.id]));
+      if (!targets.length) {
+        ctx.toast(`All ${assigned.length} assigned worker(s) are already synced!`, "ok");
+        draw();
+        return;
+      }
       const ok = await ctx.confirm({
-        title: "Sync Skill Rates to Workers?",
-        message: `Push "${sk.name}" Actual & Compliance rates to ${targets.length} assigned worker(s)?`,
-        confirmLabel: `Push to ${targets.length}`
+        title: "Sync Out-of-Sync Workers?",
+        message: `Push "${sk.name}" Actual & Compliance rates to ${targets.length} out-of-sync worker(s) (of ${assigned.length} assigned)?`,
+        confirmLabel: `Sync ${targets.length}`
       });
       if (!ok) return;
       b.disabled = true;
       try {
-        await ctx.batchSave("employees", targets.map((e) => {
+        setActiveScope(filterFirmId, filterSite);
+        const items = targets.map((e) => {
           const data = { skillLevelName: sk.name };
           if (num(sk.actualDailyRate) > 0) data.actualDailyRate = num(sk.actualDailyRate);
           if (num(sk.actualOtHourlyRate) > 0) data.actualOtHourlyRate = num(sk.actualOtHourlyRate);
           if (num(sk.complianceDailyRate) > 0) data.complianceDailyRate = num(sk.complianceDailyRate);
           if (num(sk.complianceOtHourlyRate) > 0) data.complianceOtHourlyRate = num(sk.complianceOtHourlyRate);
           return { id: e.id, data };
-        }));
+        });
+        await ctx.batchSave("employees", items);
         if (isBreakupConfigured(sk.complianceBreakup || sk) && ctx.saveBulkEmployeeComplianceBreakups) {
           const skBk = normalizeBreakup(sk.complianceBreakup || sk);
           const bkMap = Object.fromEntries(targets.map((e) => [e.id, skBk]));
           await ctx.saveBulkEmployeeComplianceBreakups(bkMap).catch(() => {});
         }
+        items.forEach(({ id, data }) => {
+          const emp = ctx.state.employees.find((e) => e.id === id);
+          if (emp) Object.assign(emp, data);
+        });
         ctx.toast(`Synced "${sk.name}" rates to ${targets.length} worker(s)!`, "ok");
+        draw();
       } catch (err) {
         ctx.toast(`Sync failed: ${err.message}`, "err");
-      } finally {
         b.disabled = false;
       }
     });
@@ -979,10 +1041,12 @@ export function renderSkillLevels(el, ctx) {
       if (!ok) return;
       b.disabled = true;
       try {
+        setActiveScope(filterFirmId, filterSite);
         await ctx.deleteDoc("skill_levels", sk.id);
         if (ctx.toastUndo) {
           const { id: _id, userId: _u, createdAt: _c, updatedAt: _up, ...rest } = sk;
           ctx.toastUndo(`Deleted "${sk.name}"`, async () => {
+            setActiveScope(filterFirmId, filterSite);
             await ctx.saveDoc("skill_levels", sk.id, rest);
             ctx.toast(`Restored "${sk.name}"`, "ok");
             draw();
@@ -1087,22 +1151,38 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
       } finally {
         ev.target.value = "";
       }
-      const byCode = Object.fromEntries(crew.filter((e) => e.empCode).map((e) => [e.empCode.trim().toUpperCase(), e]));
-      const byName = Object.fromEntries(crew.map((e) => [e.fullName.trim().toLowerCase(), e]));
       const hasVal = (v) => v !== undefined && v !== null && String(v).trim() !== "";
+      const normCol = (k) => String(k || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      const getCol = (rowObj, ...aliases) => {
+        for (const a of aliases) {
+          if (rowObj[a] !== undefined && rowObj[a] !== null && String(rowObj[a]).trim() !== "") return rowObj[a];
+        }
+        const map = {};
+        for (const [k, v] of Object.entries(rowObj)) map[normCol(k)] = v;
+        for (const a of aliases) {
+          const val = map[normCol(a)];
+          if (val !== undefined && val !== null && String(val).trim() !== "") return val;
+        }
+        return undefined;
+      };
       const updates = [];
       let autoFilledCount = 0;
-
+      let fuzzyCount = 0;
       let unknownSkills = 0;
+
       for (const r of rows) {
-        const code = String(r["Emp Code"] ?? r.EmpCode ?? r.Code ?? r.empCode ?? "").trim().toUpperCase();
-        const name = String(r["Full Name"] ?? r.FullName ?? r.Name ?? r.fullName ?? "").trim().toLowerCase();
-        const emp = byCode[code] || byName[name];
+        const code = String(getCol(r, "Emp Code", "EmpCode", "Code", "Employee Code") ?? "").trim();
+        const name = String(getCol(r, "Full Name", "FullName", "Name", "Employee Name", "Worker Name") ?? "").trim();
+        const uan = String(getCol(r, "UAN Number", "UAN", "UAN No", "PF UAN") ?? "").trim();
+        const esi = String(getCol(r, "ESIC Number", "ESIC", "ESI Number", "ESIC IP", "IP Number") ?? "").trim();
+        const matchRes = matchEmployeeFuzzy({ empCode: code, uanNumber: uan, esiNumber: esi, fullName: name }, crew);
+        const emp = matchRes?.employee;
         if (!emp) continue;
+        if (matchRes.isFuzzy) fuzzyCount++;
 
         if (!isUploads) {
           const patch = {};
-          const rawSkill = String(r["Skill Level"] ?? r.SkillLevel ?? r.Skill ?? r["Skill Tier"] ?? r.Category ?? r.Grade ?? "").trim();
+          const rawSkill = String(getCol(r, "Skill Level", "SkillLevel", "Skill", "Skill Tier", "Category", "Grade") ?? "").trim();
           const matchedSkill = rawSkill ? findSkillLevel(skills, rawSkill, emp.firmId, emp.siteLocation) : null;
           if (matchedSkill) {
             patch.skillLevelId = matchedSkill.id;
@@ -1112,15 +1192,15 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
           }
 
           if (isActual) {
-            const aD = r["Actual Daily Rate"] ?? r.ActualDailyRate ?? r["Daily Rate"] ?? r.DailyRate;
-            const aO = r["Actual OT Hourly Rate"] ?? r.ActualOtHourlyRate ?? r["OT Hourly Rate"] ?? r.OtHourlyRate;
+            const aD = getCol(r, "Actual Daily Rate", "ActualDailyRate", "Daily Rate", "DailyRate");
+            const aO = getCol(r, "Actual OT Hourly Rate", "ActualOtHourlyRate", "OT Hourly Rate", "OtHourlyRate");
             if (hasVal(aD)) patch.actualDailyRate = num(aD, emp.actualDailyRate);
             else if (matchedSkill && num(matchedSkill.actualDailyRate) > 0) { patch.actualDailyRate = num(matchedSkill.actualDailyRate); autoFilledCount++; }
             if (hasVal(aO)) patch.actualOtHourlyRate = num(aO, emp.actualOtHourlyRate);
             else if (matchedSkill && num(matchedSkill.actualOtHourlyRate) > 0) patch.actualOtHourlyRate = num(matchedSkill.actualOtHourlyRate);
           } else {
-            const cD = r["Compliance Daily Rate"] ?? r.ComplianceDailyRate ?? r["Comp Rate"] ?? r["Daily Rate"] ?? r.DailyRate;
-            const cO = r["Compliance OT Hourly Rate"] ?? r.ComplianceOtHourlyRate ?? r["Comp OT Rate"] ?? r["OT Hourly Rate"] ?? r.OtHourlyRate;
+            const cD = getCol(r, "Compliance Daily Rate", "ComplianceDailyRate", "Comp Rate", "Daily Rate", "DailyRate");
+            const cO = getCol(r, "Compliance OT Hourly Rate", "ComplianceOtHourlyRate", "Comp OT Rate", "OT Hourly Rate", "OtHourlyRate");
             if (hasVal(cD)) patch.complianceDailyRate = num(cD, emp.complianceDailyRate);
             else if (matchedSkill && num(matchedSkill.complianceDailyRate) > 0) { patch.complianceDailyRate = num(matchedSkill.complianceDailyRate); autoFilledCount++; }
             if (hasVal(cO)) patch.complianceOtHourlyRate = num(cO, emp.complianceOtHourlyRate);
@@ -1128,21 +1208,35 @@ export function renderRatesAndUploads(el, ctx, initialMode = "actual_rates") {
           }
           if (Object.keys(patch).length) updates.push({ id: emp.id, data: patch });
         } else {
-          const pd = r["Present Days"] ?? r.PresentDays ?? r.Mandays ?? r.Days;
-          const od = r["OT Days"] ?? r.OtDays ?? r.OTDays ?? r.OT;
+          const pd = getCol(r, "Present Days", "PresentDays", "Mandays", "Mandy", "Mandys", "P Day", "PDays", "Days", "W.Days");
+          const od = getCol(r, "OT Days", "OtDays", "OTDays", "OT Day", "Overtime Days", "OT");
+          const oh = getCol(r, "OT Hours", "OtHours", "OT Hrs", "Overtime Hours", "OT Hour", "O/T Hrs");
           const cfg = ctx.state.deduction_configs.find((c) => c.firmId === emp.firmId && num(c.hoursPerDay) > 0)
             || ctx.state.deduction_configs.find((c) => num(c.hoursPerDay) > 0);
           const hoursPerDay = Math.min(24, Math.max(1, num(cfg?.hoursPerDay, 8)));
           const data = { firmId: emp.firmId, firmName: emp.firmName, siteLocation: canonicalSiteName(emp.siteLocation), employeeId: emp.id, employeeName: emp.fullName, empCode: emp.empCode || "", monthYear: ctx.month };
           let hasAny = false;
           if (hasVal(pd)) { data.presentDays = Math.min(31, Math.max(0, num(pd))); hasAny = true; }
-          if (hasVal(od)) { data.otDays = Math.min(31, Math.max(0, num(od))); data.otHours = Math.round(data.otDays * hoursPerDay * 100) / 100; hasAny = true; }
+          if (hasVal(oh) && hasVal(od)) {
+            data.otHours = Math.min(500, Math.max(0, num(oh)));
+            data.otDays = Math.min(31, Math.max(0, num(od)));
+            hasAny = true;
+          } else if (hasVal(oh)) {
+            data.otHours = Math.min(500, Math.max(0, num(oh)));
+            data.otDays = Math.round(Math.min(31, data.otHours / hoursPerDay) * 1000) / 1000;
+            hasAny = true;
+          } else if (hasVal(od)) {
+            data.otDays = Math.min(31, Math.max(0, num(od)));
+            data.otHours = Math.round(data.otDays * hoursPerDay * 100) / 100;
+            hasAny = true;
+          }
           if (hasAny) updates.push({ id: `${ctx.month}_${emp.id}`, data });
         }
       }
+      const fuzzyTxt = fuzzyCount ? ` • <span style="color:#d97706"><b>${fuzzyCount}</b> typo/order matched</span>` : "";
       const warnTxt = unknownSkills ? ` • <span style="color:var(--warn, #d97706)">${unknownSkills} unknown skill name(s) ignored</span>` : "";
       el.querySelector("#ru-preview").innerHTML = updates.length
-        ? `Matched <b>${updates.length}</b> of ${rows.length} rows${autoFilledCount ? ` (<b>${autoFilledCount}</b> auto-filled from Skill Level)` : ""}${warnTxt}. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
+        ? `Matched <b>${updates.length}</b> of ${rows.length} rows${fuzzyTxt}${autoFilledCount ? ` (<b>${autoFilledCount}</b> auto-filled from Skill Level)` : ""}${warnTxt}. <button type="button" class="btn btn-primary btn-sm" id="ru-apply">Apply &amp; Sync Now</button>`
         : `<span style="color:var(--danger)">0 matching changes found in this firm/site.${warnTxt}</span>`;
       const btn = el.querySelector("#ru-apply");
       if (btn) btn.onclick = async () => {
