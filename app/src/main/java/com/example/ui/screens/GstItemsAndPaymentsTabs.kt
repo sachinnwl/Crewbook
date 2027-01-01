@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +23,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -39,20 +42,21 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.example.data.model.BusinessProfile
 import com.example.data.model.GstBillingSnapshot
-import com.example.data.model.GstDocType
+import com.example.data.model.GstDebitNote
 import com.example.data.model.GstDocument
 import com.example.data.model.GstItem
 import com.example.data.model.GstItemType
@@ -60,7 +64,10 @@ import com.example.data.model.GstParty
 import com.example.data.model.GstPayment
 import com.example.data.model.GstPaymentDirection
 import com.example.data.model.GstPaymentMode
+import com.example.data.model.GstPurchaseBill
+import com.example.data.model.GstPurchaseOrder
 import com.example.data.model.GstStockMoveType
+import com.example.data.model.IndianStates
 import com.example.data.model.PayrollFormatters
 import com.example.ui.components.CategoryIconTile
 import com.example.ui.components.CategoryTone
@@ -72,182 +79,260 @@ import com.example.util.GstTaxEngine
 @Composable
 fun GstItemsTab(
     snapshot: GstBillingSnapshot,
+    activeFirm: BusinessProfile?,
+    isTrader: Boolean,
+    isBusy: Boolean,
     onAddItem: () -> Unit,
     onEditItem: (GstItem) -> Unit,
     onDeleteItem: (GstItem) -> Unit,
-    onAdjustStock: (String, Double, GstStockMoveType, String) -> Unit
+    onAdjustStock: (String, Double, GstStockMoveType, String, String) -> Unit,
+    onSavePo: (GstPurchaseOrder, () -> Unit) -> Unit = { _, done -> done() },
+    onDeletePo: (GstPurchaseOrder) -> Unit = {},
+    onConvertPo: (GstPurchaseOrder) -> Unit = {},
+    onSavePurchase: (GstPurchaseBill, () -> Unit) -> Unit = { _, done -> done() },
+    onDeletePurchase: (GstPurchaseBill) -> Unit = {},
+    onSaveDebitNote: (GstDebitNote, () -> Unit) -> Unit = { _, done -> done() },
+    onDeleteDebitNote: (GstDebitNote) -> Unit = {}
 ) {
+    var subTab by remember(isTrader) { mutableIntStateOf(0) }
+    var search by remember { mutableStateOf("") }
     var adjustingItem by remember { mutableStateOf<GstItem?>(null) }
+    var historyItem by remember { mutableStateOf<GstItem?>(null) }
     var lowStockOnly by remember { mutableStateOf(false) }
-    val valuation = remember(snapshot.items) { GstTaxEngine.computeStockValuation(snapshot.items) }
-    val visibleItems = remember(snapshot.items, lowStockOnly) {
-        if (lowStockOnly) snapshot.items.filter { it.isLowStock } else snapshot.items
+    var activeTraderEntry by remember { mutableStateOf<TraderEntryMode?>(null) }
+
+    val firmId = activeFirm?.id.orEmpty()
+    val scopedItems = remember(snapshot.items, firmId, isTrader) {
+        snapshot.items.filter { item ->
+            val firmMatch = firmId.isBlank() || item.firmId.isBlank() || item.firmId == firmId
+            if (!isTrader) firmMatch && item.type == GstItemType.SERVICE else firmMatch
+        }
+    }
+    val valuation = remember(scopedItems, isTrader) {
+        if (isTrader) GstTaxEngine.computeStockValuation(scopedItems) else null
+    }
+    val visibleItems = remember(scopedItems, lowStockOnly, search, isTrader) {
+        val q = search.trim().lowercase()
+        scopedItems.filter { item ->
+            val lowOk = !isTrader || !lowStockOnly || item.isLowStock
+            val qOk = q.isEmpty() || item.name.lowercase().contains(q) ||
+                item.hsnSac.lowercase().contains(q) ||
+                (isTrader && item.skuBarcode.lowercase().contains(q))
+            lowOk && qOk
+        }
     }
 
-    if (snapshot.items.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
-            CompactEmptyState(
-                icon = Icons.Rounded.Inventory2,
-                title = "No items or services yet",
-                subtitle = "Build your HSN/SAC catalog with sale prices, GST slabs, and automatic stock tracking for Goods.",
-                tone = CategoryTone.SKY,
-                actionLabel = "Add Item / Service",
-                actionTestTag = "gst_empty_add_item",
-                onAction = onAddItem
-            )
-        }
-    } else {
-        LazyColumn(
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text("Stock Value (${valuation.goodsCount} Goods)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(PayrollFormatters.formatInr(valuation.totalValue), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
-                        }
-                    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Trader-only sub-navigation: Catalog | Purchases & POs | Debit Notes
+        if (isTrader) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("Catalog", "Purchases & POs", "Debit Notes").forEachIndexed { idx, lbl ->
                     FilterChip(
-                        selected = lowStockOnly,
-                        onClick = { lowStockOnly = !lowStockOnly },
-                        label = { Text("Low Stock (${valuation.lowStockCount})") },
-                        modifier = Modifier.testTag("gst_low_stock_filter")
+                        selected = subTab == idx,
+                        onClick = { subTab = idx },
+                        label = { Text(lbl, maxLines = 1) },
+                        modifier = Modifier.testTag("gst_trader_subtab_$idx")
                     )
                 }
             }
-            if (visibleItems.isEmpty() && lowStockOnly) {
-                item {
-                    Text(
-                        "No low-stock items — all stocked goods are above their threshold.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp)
+        }
+
+        when {
+            isTrader && subTab == 1 -> GstPurchasesPanel(
+                purchaseOrders = snapshot.purchaseOrders.filter { firmId.isBlank() || it.firmId == firmId },
+                purchases = snapshot.purchases.filter { firmId.isBlank() || it.firmId == firmId },
+                onNewPo = { activeTraderEntry = TraderEntryMode.PURCHASE_ORDER },
+                onNewPurchase = { activeTraderEntry = TraderEntryMode.PURCHASE_BILL },
+                onConvertPo = onConvertPo,
+                onDeletePo = onDeletePo,
+                onDeletePurchase = onDeletePurchase
+            )
+            isTrader && subTab == 2 -> GstDebitNotesPanel(
+                debitNotes = snapshot.debitNotes.filter { firmId.isBlank() || it.firmId == firmId },
+                onNewDebitNote = { activeTraderEntry = TraderEntryMode.DEBIT_NOTE },
+                onDeleteDebitNote = onDeleteDebitNote
+            )
+            scopedItems.isEmpty() -> {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
+                    CompactEmptyState(
+                        icon = Icons.Rounded.Inventory2,
+                        title = if (isTrader) "No products or materials yet" else "No services yet",
+                        subtitle = if (isTrader) {
+                            "Add stocked materials with secondary units, barcode/SKU, cost, and low-stock thresholds."
+                        } else {
+                            "Save recurring services with default rates and optional SAC codes for 1-tap invoicing."
+                        },
+                        tone = CategoryTone.SKY,
+                        actionLabel = if (isTrader) "Add Item" else "Add Service",
+                        actionTestTag = "gst_empty_add_item",
+                        onAction = onAddItem
                     )
                 }
             }
-            items(visibleItems, key = { it.id }) { item ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().testTag("gst_item_card_${item.id}"),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        1.dp,
-                        if (item.isLowStock) Color(0xFFD97706).copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant
-                    )
+            else -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        CategoryIconTile(
-                            icon = Icons.Rounded.Inventory2,
-                            tone = if (item.isLowStock) CategoryTone.AMBER else if (item.type == GstItemType.GOODS) CategoryTone.SKY else CategoryTone.EMERALD,
-                            size = 40.dp,
-                            iconSize = 20.dp
+                    item {
+                        OutlinedTextField(
+                            value = search,
+                            onValueChange = { search = it },
+                            placeholder = { Text(if (isTrader) "Search item name, HSN, or barcode" else "Search service name or SAC") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("gst_items_search")
                         )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(item.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "${item.type.label} · HSN/SAC ${item.hsnSac.ifBlank { "—" }} · GST ${item.gstRate.toString().removeSuffix(".0")}%",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            if (item.type == GstItemType.GOODS) {
-                                Text(
-                                    "Stock: ${item.currentStock.toString().removeSuffix(".0")} ${item.unit}${if (item.isLowStock) " · LOW" else ""}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                    color = if (item.isLowStock) Color(0xFFD97706) else Color(0xFF059669),
-                                    fontWeight = FontWeight.Bold
+                    }
+                    if (isTrader && valuation != null) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) {
+                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                        Text("Stock Value (${valuation.goodsCount} Goods)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(PayrollFormatters.formatInr(valuation.totalValue), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                FilterChip(
+                                    selected = lowStockOnly,
+                                    onClick = { lowStockOnly = !lowStockOnly },
+                                    label = { Text("Low Stock (${valuation.lowStockCount})") },
+                                    modifier = Modifier.testTag("gst_low_stock_filter")
                                 )
                             }
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                PayrollFormatters.formatInr(item.salePrice),
-                                style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                                fontWeight = FontWeight.Bold
+                    }
+                    items(visibleItems, key = { it.id }) { item ->
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { if (isTrader && item.type == GstItemType.GOODS) historyItem = item else onEditItem(item) }
+                                .testTag("gst_item_card_${item.id}"),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isTrader && item.isLowStock) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant
                             )
-                            Text("/ ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        if (item.type == GstItemType.GOODS) {
-                            IconButton(onClick = { adjustingItem = item }) {
-                                Icon(Icons.Rounded.Tune, contentDescription = "Adjust stock", modifier = Modifier.size(18.dp))
+                        ) {
+                            Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                CategoryIconTile(
+                                    icon = Icons.Rounded.Inventory2,
+                                    tone = if (isTrader && item.isLowStock) CategoryTone.AMBER else if (item.type == GstItemType.GOODS) CategoryTone.SKY else CategoryTone.EMERALD,
+                                    size = 40.dp, iconSize = 20.dp
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(item.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val meta = buildList {
+                                        if (item.hsnSac.isNotBlank()) add(item.hsnSac)
+                                        if (item.gstRate > 0.0) add("GST ${item.gstRate.toString().removeSuffix(".0")}%")
+                                        if (isTrader && item.skuBarcode.isNotBlank()) add("SKU ${item.skuBarcode}")
+                                    }.joinToString(" · ")
+                                    if (meta.isNotBlank()) {
+                                        Text(meta, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    if (isTrader && item.type == GstItemType.GOODS) {
+                                        val altTxt = if (item.hasAltUnit) " (${item.altUnitStockLabel})" else ""
+                                        Text(
+                                            "Stock: ${item.currentStock.toString().removeSuffix(".0")} ${item.unit}$altTxt${if (item.isLowStock) " · LOW" else ""}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = if (item.isLowStock) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(PayrollFormatters.formatInr(item.salePrice), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
+                                    if (item.unit.isNotBlank()) Text("/ ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                if (isTrader && item.type == GstItemType.GOODS) {
+                                    IconButton(onClick = { historyItem = item }) {
+                                        Icon(Icons.Rounded.History, contentDescription = "Stock movement history", modifier = Modifier.size(18.dp))
+                                    }
+                                    IconButton(onClick = { adjustingItem = item }) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = "Adjust stock", modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                                IconButton(onClick = { onEditItem(item) }) {
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit item", modifier = Modifier.size(18.dp))
+                                }
+                                IconButton(onClick = { onDeleteItem(item) }) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete item", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
-                        IconButton(onClick = { onEditItem(item) }) {
-                            Icon(Icons.Rounded.Edit, contentDescription = "Edit item", modifier = Modifier.size(18.dp))
-                        }
                     }
-                }
-            }
-
-            if (snapshot.stockMovements.isNotEmpty()) {
-                item {
-                    Spacer(Modifier.height(6.dp))
-                    Text("Recent Stock Movements", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                }
-                items(snapshot.stockMovements.take(15), key = { it.id }) { m ->
-                    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("${m.itemName} · ${m.moveType.label}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                            Text("${m.date}${if (m.refDocNumber.isNotBlank()) " · ${m.refDocNumber}" else ""}${if (m.note.isNotBlank()) " · ${m.note}" else ""}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                        Text(
-                            "${if (m.qtyDelta >= 0) "+" else ""}${m.qtyDelta.toString().removeSuffix(".0")}",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                            color = if (m.qtyDelta >= 0) Color(0xFF059669) else Color(0xFFDC2626),
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                 }
             }
         }
+    }
+
+    historyItem?.let { item ->
+        GstItemHistoryDialog(item = item, movements = snapshot.stockMovements, onDismiss = { historyItem = null })
+    }
+
+    activeTraderEntry?.let { mode ->
+        GstTraderEntryDialog(
+            mode = mode,
+            firm = activeFirm,
+            parties = snapshot.parties,
+            items = scopedItems,
+            isBusy = isBusy,
+            onDismiss = { activeTraderEntry = null },
+            onSavePo = { po -> onSavePo(po) { activeTraderEntry = null } },
+            onSavePurchase = { bill -> onSavePurchase(bill) { activeTraderEntry = null } },
+            onSaveDebitNote = { dn -> onSaveDebitNote(dn) { activeTraderEntry = null } }
+        )
     }
 
     adjustingItem?.let { item ->
         var deltaText by remember { mutableStateOf("") }
         var note by remember { mutableStateOf("") }
-        var isIn by remember { mutableStateOf(true) }
+        var reason by remember { mutableStateOf(IndianStates.ADJUSTMENT_REASONS.first()) }
+        var isIn by remember { mutableStateOf(false) }
         Dialog(onDismissRequest = { adjustingItem = null }) {
             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Adjust Stock — ${item.name}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = isIn, onClick = { isIn = true }, label = { Text("Stock In (+)") })
-                        FilterChip(selected = !isIn, onClick = { isIn = false }, label = { Text("Stock Out (-)") })
+                        FilterChip(selected = isIn, onClick = { isIn = true; reason = "Found / Surplus" }, label = { Text("Add (+)") })
+                        FilterChip(selected = !isIn, onClick = { isIn = false; reason = "Damaged" }, label = { Text("Remove (-)") })
+                    }
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        IndianStates.ADJUSTMENT_REASONS.forEach { r ->
+                            FilterChip(selected = reason == r, onClick = { reason = r }, label = { Text(r) })
+                        }
                     }
                     OutlinedTextField(
                         value = deltaText,
                         onValueChange = { deltaText = it },
                         label = { Text("Quantity (${item.unit})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        singleLine = true, modifier = Modifier.fillMaxWidth()
                     )
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Purchase Ref") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note / Ref") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(onClick = { adjustingItem = null }, modifier = Modifier.weight(1f)) { Text("Cancel") }
                         Button(
                             onClick = {
                                 val mag = deltaText.toDoubleOrNull() ?: 0.0
                                 if (mag > 0) {
-                                    onAdjustStock(
-                                        item.id,
-                                        if (isIn) mag else -mag,
-                                        if (isIn) GstStockMoveType.PURCHASE_IN else GstStockMoveType.ADJUSTMENT,
-                                        note
-                                    )
+                                    val moveType = when {
+                                        reason.startsWith("Damaged") -> GstStockMoveType.DAMAGED
+                                        reason.startsWith("Lost") -> GstStockMoveType.LOST
+                                        reason.startsWith("Found") -> GstStockMoveType.FOUND
+                                        reason.startsWith("Opening") -> GstStockMoveType.OPENING
+                                        isIn -> GstStockMoveType.PURCHASE_IN
+                                        else -> GstStockMoveType.ADJUSTMENT
+                                    }
+                                    onAdjustStock(item.id, if (isIn) mag else -mag, moveType, note, reason)
                                     adjustingItem = null
                                 }
                             },
@@ -263,43 +348,59 @@ fun GstItemsTab(
 @Composable
 fun GstItemEditorDialog(
     initial: GstItem?,
+    isTrader: Boolean,
+    firmId: String,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (GstItem) -> Unit
 ) {
-    var type by remember { mutableStateOf(initial?.type ?: GstItemType.SERVICE) }
+    var type by remember { mutableStateOf(initial?.type ?: if (isTrader) GstItemType.GOODS else GstItemType.SERVICE) }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var hsnSac by remember { mutableStateOf(initial?.hsnSac ?: "998519") }
-    var unit by remember { mutableStateOf(initial?.unit ?: "Month") }
+    var description by remember { mutableStateOf(initial?.description.orEmpty()) }
+    var hsnSac by remember { mutableStateOf(initial?.hsnSac.orEmpty()) }
+    var unit by remember { mutableStateOf(initial?.unit ?: if (isTrader) "Pcs" else "Service") }
+    var altUnit by remember { mutableStateOf(initial?.altUnit.orEmpty()) }
+    var unitFactor by remember { mutableStateOf(if ((initial?.unitFactor ?: 1.0) > 1.0001) initial!!.unitFactor.toString().removeSuffix(".0") else "") }
+    var skuBarcode by remember { mutableStateOf(initial?.skuBarcode.orEmpty()) }
     var salePrice by remember { mutableStateOf(if ((initial?.salePrice ?: 0.0) > 0) initial!!.salePrice.toString() else "") }
     var purchasePrice by remember { mutableStateOf(if ((initial?.purchasePrice ?: 0.0) > 0) initial!!.purchasePrice.toString() else "") }
-    var gstRate by remember { mutableStateOf((initial?.gstRate ?: 18.0).toString().removeSuffix(".0")) }
+    var gstRate by remember { mutableStateOf((initial?.gstRate ?: 0.0).toString().removeSuffix(".0")) }
     var openingStock by remember { mutableStateOf(if ((initial?.openingStock ?: 0.0) > 0) initial!!.openingStock.toString() else "") }
     var lowStock by remember { mutableStateOf((initial?.lowStockThreshold ?: 5.0).toString().removeSuffix(".0")) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
-            Column(
-                modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(if (initial == null) "Add Item / Service" else "Edit Item", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GstItemType.entries.forEach { t ->
-                        FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
+            Column(modifier = Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    if (initial == null) (if (isTrader) "Add Product / Service" else "Add Service") else "Edit Item",
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+                )
+                if (isTrader) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        GstItemType.entries.forEach { t ->
+                            FilterChip(selected = type == t, onClick = { type = t }, label = { Text(t.label) })
+                        }
                     }
                 }
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("gst_item_name_input"))
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Default Description") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = hsnSac, onValueChange = { hsnSac = it }, label = { Text("HSN / SAC") }, singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Unit") }, singleLine = true, modifier = Modifier.weight(0.8f))
-                    OutlinedTextField(value = gstRate, onValueChange = { gstRate = it }, label = { Text("GST %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(0.8f))
+                    OutlinedTextField(value = unit, onValueChange = { unit = it }, label = { Text("Base Unit") }, singleLine = true, modifier = Modifier.weight(0.9f))
+                    OutlinedTextField(value = hsnSac, onValueChange = { hsnSac = it }, label = { Text(if (type == GstItemType.GOODS) "HSN" else "SAC") }, singleLine = true, modifier = Modifier.weight(1f))
+                    OutlinedTextField(value = gstRate, onValueChange = { gstRate = it }, label = { Text("GST %") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(0.75f))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = salePrice, onValueChange = { salePrice = it }, label = { Text("Sale Price ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
-                    OutlinedTextField(value = purchasePrice, onValueChange = { purchasePrice = it }, label = { Text("Purchase ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    if (isTrader) {
+                        OutlinedTextField(value = purchasePrice, onValueChange = { purchasePrice = it }, label = { Text("Purchase ₹") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
                 }
-                if (type == GstItemType.GOODS) {
+                if (isTrader && type == GstItemType.GOODS) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = altUnit, onValueChange = { altUnit = it }, label = { Text("Alt Unit (Box)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = unitFactor, onValueChange = { unitFactor = it }, label = { Text("Factor (e.g. 12)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = skuBarcode, onValueChange = { skuBarcode = it }, label = { Text("Barcode / SKU") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = openingStock, onValueChange = { openingStock = it }, label = { Text("Opening Stock") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
                         OutlinedTextField(value = lowStock, onValueChange = { lowStock = it }, label = { Text("Low Alert Qty") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f))
@@ -311,15 +412,20 @@ fun GstItemEditorDialog(
                         onClick = {
                             onSave(
                                 (initial ?: GstItem()).copy(
-                                    type = type,
+                                    firmId = initial?.firmId?.ifBlank { firmId } ?: firmId,
+                                    type = if (isTrader) type else GstItemType.SERVICE,
                                     name = name.trim(),
+                                    description = description.trim(),
                                     hsnSac = hsnSac.trim(),
-                                    unit = unit.trim().ifBlank { "Nos" },
+                                    unit = unit.trim(),
+                                    altUnit = if (isTrader && type == GstItemType.GOODS) altUnit.trim() else "",
+                                    unitFactor = if (isTrader && type == GstItemType.GOODS) (unitFactor.toDoubleOrNull() ?: 1.0).coerceAtLeast(1.0) else 1.0,
+                                    skuBarcode = if (isTrader) skuBarcode.trim() else "",
                                     salePrice = salePrice.toDoubleOrNull() ?: 0.0,
-                                    purchasePrice = purchasePrice.toDoubleOrNull() ?: 0.0,
-                                    gstRate = (gstRate.toDoubleOrNull() ?: 18.0).coerceIn(0.0, 28.0),
-                                    openingStock = openingStock.toDoubleOrNull() ?: 0.0,
-                                    lowStockThreshold = lowStock.toDoubleOrNull() ?: 5.0
+                                    purchasePrice = if (isTrader) (purchasePrice.toDoubleOrNull() ?: 0.0) else 0.0,
+                                    gstRate = (gstRate.toDoubleOrNull() ?: 0.0).coerceIn(0.0, 28.0),
+                                    openingStock = if (isTrader && type == GstItemType.GOODS) (openingStock.toDoubleOrNull() ?: 0.0) else 0.0,
+                                    lowStockThreshold = if (isTrader && type == GstItemType.GOODS) (lowStock.toDoubleOrNull() ?: 5.0) else 0.0
                                 )
                             )
                         },
@@ -336,18 +442,39 @@ fun GstItemEditorDialog(
 fun GstPaymentsTab(
     snapshot: GstBillingSnapshot,
     kpis: GstKpiStats,
+    firms: List<BusinessProfile> = emptyList(),
     onRecordPayment: () -> Unit,
     onDeletePayment: (GstPayment) -> Unit
 ) {
+    val (openingBank, openingCash) = remember(snapshot.settings, firms) {
+        val ids = if (firms.isNotEmpty()) firms.map { it.id }.distinct() else snapshot.settings.byFirm.keys.toList()
+        GstTaxEngine.round2(ids.sumOf { snapshot.settings.byFirm[it]?.openingBankBalance ?: 0.0 }) to
+            GstTaxEngine.round2(ids.sumOf { snapshot.settings.byFirm[it]?.openingCashBalance ?: 0.0 })
+    }
+    val (bankIn, bankOut, cashIn, cashOut) = remember(snapshot.payments) {
+        var bIn = 0.0; var bOut = 0.0; var cIn = 0.0; var cOut = 0.0
+        snapshot.payments.forEach { p ->
+            val isCash = p.mode == GstPaymentMode.CASH
+            if (p.direction == GstPaymentDirection.RECEIPT_IN) {
+                if (isCash) cIn += p.amount else bIn += p.amount
+            } else {
+                if (isCash) cOut += p.amount else bOut += p.amount
+            }
+        }
+        listOf(bIn, bOut, cIn, cOut)
+    }
+    val closingBank = GstTaxEngine.round2(openingBank + bankIn - bankOut)
+    val closingCash = GstTaxEngine.round2(openingCash + cashIn - cashOut)
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Aging strip
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            AgingMiniCard("0–30 Days", kpis.aging0To30, Color(0xFF059669), Modifier.weight(1f))
-            AgingMiniCard("31–60 Days", kpis.aging31To60, Color(0xFFD97706), Modifier.weight(1f))
-            AgingMiniCard("60+ Days", kpis.aging60Plus, Color(0xFFDC2626), Modifier.weight(1f))
+        Row(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AgingMiniCard("Bank Balance", closingBank, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            AgingMiniCard("Cash Balance", closingCash, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
+        }
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AgingMiniCard("0–30 Days", kpis.aging0To30, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
+            AgingMiniCard("31–60 Days", kpis.aging31To60, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
+            AgingMiniCard("60+ Days", kpis.aging60Plus, MaterialTheme.colorScheme.error, Modifier.weight(1f))
         }
 
         if (snapshot.payments.isEmpty()) {
@@ -363,10 +490,7 @@ fun GstPaymentsTab(
                 )
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 88.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+            LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(snapshot.payments, key = { it.id }) { p ->
                     val isIn = p.direction == GstPaymentDirection.RECEIPT_IN
                     Surface(
@@ -376,16 +500,11 @@ fun GstPaymentsTab(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
                         Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            CategoryIconTile(
-                                icon = Icons.Rounded.Payments,
-                                tone = if (isIn) CategoryTone.EMERALD else CategoryTone.ROSE,
-                                size = 38.dp,
-                                iconSize = 19.dp
-                            )
+                            CategoryIconTile(icon = Icons.Rounded.Payments, tone = if (isIn) CategoryTone.EMERALD else CategoryTone.ROSE, size = 38.dp, iconSize = 19.dp)
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(p.partyName, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    "${p.paymentDate} · ${p.mode.label}${if (p.docNumber.isNotBlank()) " · ${p.docNumber}" else ""}",
+                                    "${GstTaxEngine.formatDisplayDate(p.paymentDate)} · ${p.mode.label}${if (p.docNumber.isNotBlank()) " · ${p.docNumber}" else ""}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -393,7 +512,7 @@ fun GstPaymentsTab(
                             Text(
                                 "${if (isIn) "+" else "-"}${PayrollFormatters.formatInr(p.amount)}",
                                 style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono),
-                                color = if (isIn) Color(0xFF059669) else Color(0xFFDC2626),
+                                color = if (isIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.Bold
                             )
                             IconButton(onClick = { onDeletePayment(p) }) {
@@ -408,7 +527,7 @@ fun GstPaymentsTab(
 }
 
 @Composable
-private fun AgingMiniCard(label: String, amount: Double, accent: Color, modifier: Modifier = Modifier) {
+private fun AgingMiniCard(label: String, amount: Double, accent: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
@@ -417,12 +536,7 @@ private fun AgingMiniCard(label: String, amount: Double, accent: Color, modifier
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(label, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
-            Text(
-                PayrollFormatters.formatInr(amount),
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono),
-                fontWeight = FontWeight.Bold,
-                maxLines = 1
-            )
+            Text(PayrollFormatters.formatInr(amount), style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }
@@ -475,7 +589,7 @@ fun GstPaymentDialog(
                     OutlinedTextField(value = amount, onValueChange = { amount = it }, label = { Text("Amount ₹ *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, modifier = Modifier.weight(1f).testTag("gst_pay_amount_input"))
                     OutlinedTextField(value = payDate, onValueChange = { payDate = it }, label = { Text("Date") }, singleLine = true, modifier = Modifier.weight(1f))
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     GstPaymentMode.entries.forEach { m ->
                         FilterChip(selected = mode == m, onClick = { mode = m }, label = { Text(m.label.substringBefore(" ")) })
                     }
@@ -484,18 +598,11 @@ fun GstPaymentDialog(
                 val enteredAmt = amount.toDoubleOrNull() ?: 0.0
                 val isOverpay = prefillDoc != null && direction == GstPaymentDirection.RECEIPT_IN && enteredAmt > prefillDoc.balanceDue + 0.5
                 if (isOverpay) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0xFFD97706).copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, Color(0xFFD97706).copy(alpha = 0.35f))
-                    ) {
-                        Text(
-                            "Overpayment: exceeds balance due (${PayrollFormatters.formatInr(prefillDoc!!.balanceDue)}). Extra ${PayrollFormatters.formatInr(enteredAmt - prefillDoc.balanceDue)} stays as advance credit in party ledger.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF92400E),
-                            modifier = Modifier.padding(8.dp)
-                        )
-                    }
+                    Text(
+                        "Overpayment: extra ${PayrollFormatters.formatInr(enteredAmt - prefillDoc!!.balanceDue)} remains as advance credit in party ledger.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary
+                    )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
@@ -504,16 +611,9 @@ fun GstPaymentDialog(
                             if (enteredAmt > 0 && partyName.isNotBlank()) {
                                 onSave(
                                     GstPayment(
-                                        partyId = partyId,
-                                        partyName = partyName.trim(),
-                                        docId = docId,
-                                        docNumber = docNumber,
-                                        firmId = prefillDoc?.firmId ?: defaultFirmId,
-                                        direction = direction,
-                                        amount = enteredAmt,
-                                        mode = mode,
-                                        referenceNo = refNo.trim(),
-                                        paymentDate = payDate.trim()
+                                        partyId = partyId, partyName = partyName.trim(), docId = docId, docNumber = docNumber,
+                                        firmId = prefillDoc?.firmId ?: defaultFirmId, direction = direction, amount = enteredAmt,
+                                        mode = mode, referenceNo = refNo.trim(), paymentDate = payDate.trim()
                                     )
                                 )
                             }

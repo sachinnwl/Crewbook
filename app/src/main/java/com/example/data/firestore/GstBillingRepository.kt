@@ -4,14 +4,19 @@ import android.content.Context
 import com.example.R
 import com.example.data.model.BusinessProfile
 import com.example.data.model.GstBillingSnapshot
+import com.example.data.model.GstDebitNote
 import com.example.data.model.GstDocStatus
 import com.example.data.model.GstDocType
 import com.example.data.model.GstDocument
 import com.example.data.model.GstFirmSettings
 import com.example.data.model.GstItem
+import com.example.data.model.GstOrderStatus
 import com.example.data.model.GstParty
 import com.example.data.model.GstPayment
 import com.example.data.model.GstPaymentDirection
+import com.example.data.model.GstPaymentMode
+import com.example.data.model.GstPurchaseBill
+import com.example.data.model.GstPurchaseOrder
 import com.example.data.model.GstSettings
 import com.example.data.model.GstStockMoveType
 import com.example.data.model.GstStockMovement
@@ -33,10 +38,9 @@ import org.json.JSONObject
 import java.util.UUID
 
 /**
- * Cloud-synced GST Billing repository backed by hidden FY-sharded documents inside
- * `users/{userId}/profile/` (`cb_gst_*`) — reusing the exact live-sync pattern of
- * `cb_skill_registry` so Android ↔ Desktop sync works instantaneously with zero
- * `firestore.rules` deployment risk and zero leakage into visible Firm lists.
+ * Cloud-synced GST Billing & Books repository backed by hidden FY-sharded documents inside
+ * `users/{userId}/profile/` (`cb_gst_*`). Android ↔ Desktop sync works instantaneously with
+ * zero `firestore.rules` changes and zero leakage into visible Firm lists.
  */
 class GstBillingRepository(
     private val db: FirebaseFirestore,
@@ -67,6 +71,9 @@ class GstBillingRepository(
                 var items = emptyList<GstItem>()
                 var payments = emptyList<GstPayment>()
                 var stockLog = emptyList<GstStockMovement>()
+                var purchaseOrders = emptyList<GstPurchaseOrder>()
+                var purchases = emptyList<GstPurchaseBill>()
+                var debitNotes = emptyList<GstDebitNote>()
                 val docs = mutableListOf<GstDocument>()
                 var maxShardBytes = 0
                 var totalBytes = 0
@@ -83,6 +90,9 @@ class GstBillingRepository(
                         d.id == GstTaxEngine.DOC_ID_ITEMS -> items = GstTaxEngine.parseItems(raw)
                         d.id == GstTaxEngine.DOC_ID_PAYMENTS -> payments = GstTaxEngine.parsePayments(raw)
                         d.id == GstTaxEngine.DOC_ID_STOCK_LOG -> stockLog = GstTaxEngine.parseStockLog(raw)
+                        d.id == GstTaxEngine.DOC_ID_PURCHASE_ORDERS -> purchaseOrders = GstTaxEngine.parsePurchaseOrders(raw)
+                        d.id == GstTaxEngine.DOC_ID_PURCHASES -> purchases = GstTaxEngine.parsePurchases(raw)
+                        d.id == GstTaxEngine.DOC_ID_DEBIT_NOTES -> debitNotes = GstTaxEngine.parseDebitNotes(raw)
                         d.id.startsWith(GstTaxEngine.DOC_PREFIX_DOCS) -> docs.addAll(GstTaxEngine.parseDocuments(raw))
                     }
                 }
@@ -98,6 +108,9 @@ class GstBillingRepository(
                     documents = resolvedDocs,
                     payments = payments.sortedWith(compareByDescending<GstPayment> { it.paymentDate }.thenByDescending { it.updatedAtMs }),
                     stockMovements = stockLog.sortedByDescending { it.timestampMs },
+                    purchaseOrders = purchaseOrders.sortedWith(compareByDescending<GstPurchaseOrder> { it.issueDate }.thenByDescending { it.updatedAtMs }),
+                    purchases = purchases.sortedWith(compareByDescending<GstPurchaseBill> { it.billDate }.thenByDescending { it.updatedAtMs }),
+                    debitNotes = debitNotes.sortedWith(compareByDescending<GstDebitNote> { it.issueDate }.thenByDescending { it.updatedAtMs }),
                     maxShardBytes = maxShardBytes,
                     totalCloudBytes = totalBytes,
                     isLoaded = true
@@ -194,6 +207,9 @@ class GstBillingRepository(
             id = id,
             name = cleanName,
             hsnSac = item.hsnSac.trim(),
+            skuBarcode = item.skuBarcode.trim(),
+            altUnit = item.altUnit.trim(),
+            unitFactor = if (item.altUnit.isBlank()) 1.0 else item.unitFactor.coerceAtLeast(1.0),
             currentStock = if (isNew) item.openingStock else item.currentStock,
             updatedAtMs = System.currentTimeMillis()
         )
@@ -214,7 +230,9 @@ class GstBillingRepository(
         itemId: String,
         qtyDelta: Double,
         moveType: GstStockMoveType,
-        note: String
+        note: String,
+        reason: String = "",
+        firmId: String = ""
     ): Result<Unit> = runCatchingSafe {
         val uid = requireMatchingUid(userId)
         require(kotlin.math.abs(qtyDelta) > 0.0001) { "Enter a non-zero quantity." }
@@ -222,7 +240,7 @@ class GstBillingRepository(
         val idx = items.indexOfFirst { it.id == itemId }
         require(idx >= 0) { "Item not found." }
         val item = items[idx]
-        val nextStock = GstTaxEngine.round2(item.currentStock + qtyDelta)
+        val nextStock = GstTaxEngine.round3(item.currentStock + qtyDelta)
         items[idx] = item.copy(currentStock = nextStock, updatedAtMs = System.currentTimeMillis())
         writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(items))
 
@@ -231,10 +249,12 @@ class GstBillingRepository(
             0,
             GstStockMovement(
                 id = "stk_${UUID.randomUUID().toString().take(8)}",
+                firmId = firmId.ifBlank { item.firmId },
                 itemId = item.id,
                 itemName = item.name,
                 moveType = moveType,
-                qtyDelta = GstTaxEngine.round2(qtyDelta),
+                qtyDelta = GstTaxEngine.round3(qtyDelta),
+                reason = reason.trim(),
                 date = PayrollFormatters.todayIso(),
                 note = note.trim(),
                 timestampMs = System.currentTimeMillis()
@@ -253,7 +273,8 @@ class GstBillingRepository(
         require(rawDoc.partyName.isNotBlank()) { "Select or enter a party name." }
         require(rawDoc.lines.isNotEmpty()) { "Add at least one line item." }
 
-        val fyKey = GstTaxEngine.financialYearKey(rawDoc.issueDate.ifBlank { PayrollFormatters.todayIso() })
+        val today = PayrollFormatters.todayIso()
+        val fyKey = GstTaxEngine.financialYearKey(rawDoc.issueDate.ifBlank { today })
         val shardId = GstTaxEngine.shardDocIdForFy(fyKey)
         val shardDocs = GstTaxEngine.parseDocuments(readRaw(uid, shardId)).toMutableList()
 
@@ -262,9 +283,11 @@ class GstBillingRepository(
         val existingDoc = shardDocs.getOrNull(existingIdx)
 
         var docNumber = rawDoc.docNumber.trim()
+        val settings = GstTaxEngine.parseSettings(readRaw(uid, GstTaxEngine.DOC_ID_SETTINGS))
+        val firmSettings = settings.forFirm(rawDoc.firmId, firm?.gstNumber.orEmpty())
+        val firmIsTrader = firmSettings.isTrader
+
         if (docNumber.isBlank()) {
-            val settings = GstTaxEngine.parseSettings(readRaw(uid, GstTaxEngine.DOC_ID_SETTINGS))
-            val firmSettings = settings.forFirm(rawDoc.firmId, firm?.gstNumber.orEmpty())
             val (genNo, updatedFirmSettings) = GstTaxEngine.nextDocNumber(
                 firmSettings = firmSettings,
                 firmShortCode = firm?.shortCode.orEmpty(),
@@ -281,6 +304,19 @@ class GstBillingRepository(
                 "GST",
                 GstTaxEngine.serializeSettings(settings.copy(byFirm = nextMap, updatedAtMs = System.currentTimeMillis()))
             )
+        } else {
+            val bumped = GstTaxEngine.raiseCounterIfHigher(firmSettings, rawDoc.docType, fyKey, docNumber)
+            if (bumped != firmSettings) {
+                val nextMap = settings.byFirm.toMutableMap()
+                nextMap[rawDoc.firmId] = bumped
+                writeShard(
+                    uid,
+                    GstTaxEngine.DOC_ID_SETTINGS,
+                    "GST Settings",
+                    "GST",
+                    GstTaxEngine.serializeSettings(settings.copy(byFirm = nextMap, updatedAtMs = System.currentTimeMillis()))
+                )
+            }
         }
 
         val computed = GstTaxEngine.computeDocumentTotals(
@@ -291,30 +327,93 @@ class GstBillingRepository(
                 updatedAtMs = System.currentTimeMillis()
             )
         )
-        val finalDoc = computed.copy(status = GstTaxEngine.resolveStatus(computed, PayrollFormatters.todayIso()))
+
+        // Optional instant receipt on new issued invoice/BOS
+        val applyReceivedNow = existingDoc == null &&
+            computed.receivedNowAmount > 0.01 &&
+            computed.docType.tracksPayment &&
+            computed.status != GstDocStatus.DRAFT &&
+            computed.status != GstDocStatus.CANCELLED &&
+            computed.paidAmount <= 0.01
+        val paidNow = if (applyReceivedNow) {
+            GstTaxEngine.round2(computed.receivedNowAmount.coerceAtMost(computed.grandTotal))
+        } else {
+            computed.paidAmount
+        }
+
+        val withStatus = computed.copy(
+            paidAmount = paidNow,
+            status = GstTaxEngine.resolveStatus(computed.copy(paidAmount = paidNow), today)
+        )
+        val newStockApplied = GstTaxEngine.stockEffectMap(withStatus, firmIsTrader)
+        val finalDoc = withStatus.copy(stockApplied = newStockApplied)
 
         if (existingIdx >= 0) shardDocs[existingIdx] = finalDoc else shardDocs.add(finalDoc)
         writeShard(uid, shardId, "GST Docs $fyKey", "DOC", GstTaxEngine.serializeDocuments(shardDocs))
 
-        // Optionally mark source quotation as CONVERTED
-        if (markLinkedQuoteConverted && finalDoc.linkedDocId.isNotBlank()) {
-            markQuotationConverted(uid, finalDoc.linkedDocId)
+        if (applyReceivedNow && paidNow > 0.01) {
+            val mode = GstPaymentMode.fromName(finalDoc.receivedNowMode.ifBlank { GstPaymentMode.UPI.name })
+            val payments = GstTaxEngine.parsePayments(readRaw(uid, GstTaxEngine.DOC_ID_PAYMENTS)).toMutableList()
+            payments.add(
+                0,
+                GstPayment(
+                    id = "pay_${UUID.randomUUID().toString().take(8)}",
+                    partyId = finalDoc.partyId,
+                    partyName = finalDoc.partyName,
+                    docId = finalDoc.id,
+                    docNumber = finalDoc.docNumber,
+                    firmId = finalDoc.firmId,
+                    direction = GstPaymentDirection.RECEIPT_IN,
+                    amount = paidNow,
+                    mode = mode,
+                    paymentDate = finalDoc.issueDate.ifBlank { today },
+                    note = "Received with ${finalDoc.docType.shortLabel}",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
+            writeShard(uid, GstTaxEngine.DOC_ID_PAYMENTS, "GST Payments", "PAY", GstTaxEngine.serializePayments(payments))
         }
 
-        // Apply automatic Goods stock deltas & log
-        val deltas = GstTaxEngine.computeStockDeltas(existingDoc, finalDoc)
+        if (markLinkedQuoteConverted && finalDoc.linkedDocId.isNotBlank()) {
+            markSourceDocConverted(uid, finalDoc.linkedDocId)
+        }
+
+        val deltas = GstTaxEngine.computeStockDeltas(existingDoc, finalDoc, firmIsTrader)
         if (deltas.isNotEmpty()) {
-            applyStockDeltas(uid, deltas, finalDoc)
+            applyStockDeltas(uid, deltas, finalDoc.id, finalDoc.docNumber, finalDoc.firmId, finalDoc.docType)
         }
         finalDoc
     }
 
-    private suspend fun markQuotationConverted(uid: String, quoteId: String) {
+    suspend fun cancelDocument(userId: String, doc: GstDocument): Result<GstDocument> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val fyKey = doc.fyKey.ifBlank { GstTaxEngine.financialYearKey(doc.issueDate) }
+        val shardId = GstTaxEngine.shardDocIdForFy(fyKey)
+        val shardDocs = GstTaxEngine.parseDocuments(readRaw(uid, shardId)).toMutableList()
+        val idx = shardDocs.indexOfFirst { it.id == doc.id }
+        require(idx >= 0) { "Document not found." }
+        val prev = shardDocs[idx]
+        val cancelled = prev.copy(
+            status = GstDocStatus.CANCELLED,
+            stockApplied = emptyMap(),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        shardDocs[idx] = cancelled
+        writeShard(uid, shardId, "GST Docs $fyKey", "DOC", GstTaxEngine.serializeDocuments(shardDocs))
+
+        val deltas = GstTaxEngine.computeStockDeltas(prev, cancelled, firmIsTrader = false)
+        if (deltas.isNotEmpty()) {
+            applyStockDeltas(uid, deltas, cancelled.id, "${cancelled.docNumber} (Cancelled)", cancelled.firmId, cancelled.docType)
+        }
+        cancelled
+    }
+
+    private suspend fun markSourceDocConverted(uid: String, sourceId: String) {
         val snap = profileCol(uid).get().await()
         val docShards = snap.documents.filter { it.id.startsWith(GstTaxEngine.DOC_PREFIX_DOCS) }
         for (s in docShards) {
             val list = GstTaxEngine.parseDocuments(s.getString("defaultSlipFooter").orEmpty()).toMutableList()
-            val idx = list.indexOfFirst { it.id == quoteId }
+            val idx = list.indexOfFirst { it.id == sourceId }
             if (idx >= 0) {
                 list[idx] = list[idx].copy(status = GstDocStatus.CONVERTED, updatedAtMs = System.currentTimeMillis())
                 writeShard(uid, s.id, "GST Docs", "DOC", GstTaxEngine.serializeDocuments(list))
@@ -331,13 +430,22 @@ class GstBillingRepository(
         val remaining = shardDocs.filterNot { it.id == doc.id }
         writeShard(uid, shardId, "GST Docs $fyKey", "DOC", GstTaxEngine.serializeDocuments(remaining))
 
-        val deltas = GstTaxEngine.computeStockDeltas(doc, null)
+        val deltas = GstTaxEngine.computeStockDeltas(doc, null, firmIsTrader = doc.stockApplied.isNotEmpty())
         if (deltas.isNotEmpty()) {
-            applyStockDeltas(uid, deltas, doc.copy(docNumber = "${doc.docNumber} (Deleted)"))
+            applyStockDeltas(uid, deltas, doc.id, "${doc.docNumber} (Deleted)", doc.firmId, doc.docType)
         }
     }
 
-    private suspend fun applyStockDeltas(uid: String, deltas: Map<String, Double>, refDoc: GstDocument) {
+    private suspend fun applyStockDeltas(
+        uid: String,
+        deltas: Map<String, Double>,
+        refDocId: String,
+        refDocNumber: String,
+        firmId: String,
+        docType: GstDocType?,
+        overrideMoveType: GstStockMoveType? = null,
+        noteOverride: String = ""
+    ) {
         val items = GstTaxEngine.parseItems(readRaw(uid, GstTaxEngine.DOC_ID_ITEMS)).toMutableList()
         val log = GstTaxEngine.parseStockLog(readRaw(uid, GstTaxEngine.DOC_ID_STOCK_LOG)).toMutableList()
         var itemsChanged = false
@@ -347,11 +455,11 @@ class GstBillingRepository(
             val idx = items.indexOfFirst { it.id == itemId }
             if (idx >= 0) {
                 val it = items[idx]
-                items[idx] = it.copy(currentStock = GstTaxEngine.round2(it.currentStock + delta), updatedAtMs = now)
+                items[idx] = it.copy(currentStock = GstTaxEngine.round3(it.currentStock + delta), updatedAtMs = now)
                 itemsChanged = true
-                val moveType = when {
-                    refDoc.docType == GstDocType.CREDIT_NOTE -> GstStockMoveType.CREDIT_RETURN
-                    refDoc.docType == GstDocType.DELIVERY_CHALLAN -> GstStockMoveType.CHALLAN_OUT
+                val moveType = overrideMoveType ?: when {
+                    docType == GstDocType.CREDIT_NOTE -> GstStockMoveType.CREDIT_RETURN
+                    docType == GstDocType.DELIVERY_CHALLAN -> GstStockMoveType.CHALLAN_OUT
                     delta < 0 -> GstStockMoveType.SALE_OUT
                     else -> GstStockMoveType.ADJUSTMENT
                 }
@@ -359,14 +467,15 @@ class GstBillingRepository(
                     0,
                     GstStockMovement(
                         id = "stk_${UUID.randomUUID().toString().take(8)}",
+                        firmId = firmId.ifBlank { it.firmId },
                         itemId = it.id,
                         itemName = it.name,
                         moveType = moveType,
-                        qtyDelta = delta,
-                        refDocId = refDoc.id,
-                        refDocNumber = refDoc.docNumber,
+                        qtyDelta = GstTaxEngine.round3(delta),
+                        refDocId = refDocId,
+                        refDocNumber = refDocNumber,
                         date = today,
-                        note = refDoc.docType.label,
+                        note = noteOverride.ifBlank { docType?.label ?: moveType.label },
                         timestampMs = now
                     )
                 )
@@ -375,6 +484,170 @@ class GstBillingRepository(
         if (itemsChanged) {
             writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(items))
             writeShard(uid, GstTaxEngine.DOC_ID_STOCK_LOG, "GST Stock Log", "STK", GstTaxEngine.serializeStockLog(log))
+        }
+    }
+
+    // ─── Purchase Orders, Purchase Bills & Debit Notes (Trader Mode) ────────────
+
+    suspend fun savePurchaseOrder(
+        userId: String,
+        po: GstPurchaseOrder,
+        firm: BusinessProfile?
+    ): Result<GstPurchaseOrder> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        require(po.vendorName.isNotBlank()) { "Select or enter a supplier name." }
+        require(po.lines.isNotEmpty()) { "Add at least one line item." }
+
+        val fyKey = GstTaxEngine.financialYearKey(po.issueDate.ifBlank { PayrollFormatters.todayIso() })
+        val list = GstTaxEngine.parsePurchaseOrders(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS)).toMutableList()
+        val id = po.id.ifBlank { "po_${UUID.randomUUID().toString().take(8)}" }
+        var poNumber = po.poNumber.trim()
+        if (poNumber.isBlank()) {
+            val settings = GstTaxEngine.parseSettings(readRaw(uid, GstTaxEngine.DOC_ID_SETTINGS))
+            val fs = settings.forFirm(po.firmId, firm?.gstNumber.orEmpty())
+            val (genNo, updatedFs) = GstTaxEngine.nextSeriesNumber(fs, "PO", fs.poPrefix.ifBlank { "PO" }, fyKey)
+            poNumber = genNo
+            val map = settings.byFirm.toMutableMap()
+            map[po.firmId] = updatedFs
+            writeShard(uid, GstTaxEngine.DOC_ID_SETTINGS, "GST Settings", "GST", GstTaxEngine.serializeSettings(settings.copy(byFirm = map, updatedAtMs = System.currentTimeMillis())))
+        }
+        val interState = GstTaxEngine.isInterState(firm?.gstNumber?.take(2).orEmpty().ifBlank { "27" }, po.vendorStateCode)
+        val computedLines = po.lines.map { GstTaxEngine.computeLine(it, GstDocType.TAX_INVOICE, interState, false, false) }
+        val saved = po.copy(
+            id = id,
+            poNumber = poNumber,
+            fyKey = fyKey,
+            lines = computedLines,
+            taxableTotal = GstTaxEngine.round2(computedLines.sumOf { it.taxableValue }),
+            totalTax = GstTaxEngine.round2(computedLines.sumOf { it.cgstAmount + it.sgstAmount + it.utgstAmount + it.igstAmount }),
+            grandTotal = GstTaxEngine.round2(computedLines.sumOf { it.lineTotal }),
+            updatedAtMs = System.currentTimeMillis()
+        )
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) list[idx] = saved else list.add(0, saved)
+        writeShard(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", GstTaxEngine.serializePurchaseOrders(list))
+        saved
+    }
+
+    suspend fun deletePurchaseOrder(userId: String, poId: String): Result<Unit> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val list = GstTaxEngine.parsePurchaseOrders(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS)).filterNot { it.id == poId }
+        writeShard(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", GstTaxEngine.serializePurchaseOrders(list))
+    }
+
+    suspend fun savePurchaseBill(
+        userId: String,
+        rawBill: GstPurchaseBill,
+        firm: BusinessProfile?,
+        markPoReceived: Boolean = false
+    ): Result<GstPurchaseBill> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        require(rawBill.vendorName.isNotBlank()) { "Select or enter a supplier name." }
+        require(rawBill.lines.isNotEmpty()) { "Add at least one line item." }
+
+        val fyKey = GstTaxEngine.financialYearKey(rawBill.billDate.ifBlank { PayrollFormatters.todayIso() })
+        val list = GstTaxEngine.parsePurchases(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASES)).toMutableList()
+        val id = rawBill.id.ifBlank { "pb_${UUID.randomUUID().toString().take(8)}" }
+        val existing = list.firstOrNull { it.id == id }
+
+        var billNo = rawBill.billNumber.trim()
+        if (billNo.isBlank()) {
+            val settings = GstTaxEngine.parseSettings(readRaw(uid, GstTaxEngine.DOC_ID_SETTINGS))
+            val fs = settings.forFirm(rawBill.firmId, firm?.gstNumber.orEmpty())
+            val (genNo, updatedFs) = GstTaxEngine.nextSeriesNumber(fs, "PB", "PB", fyKey)
+            billNo = genNo
+            val map = settings.byFirm.toMutableMap()
+            map[rawBill.firmId] = updatedFs
+            writeShard(uid, GstTaxEngine.DOC_ID_SETTINGS, "GST Settings", "GST", GstTaxEngine.serializeSettings(settings.copy(byFirm = map, updatedAtMs = System.currentTimeMillis())))
+        }
+
+        val computed = GstTaxEngine.computePurchaseTotals(
+            rawBill.copy(id = id, billNumber = billNo, fyKey = fyKey, updatedAtMs = System.currentTimeMillis())
+        )
+        val newEffect = GstTaxEngine.purchaseStockEffect(computed.lines)
+        val saved = computed.copy(stockApplied = newEffect)
+
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) list[idx] = saved else list.add(0, saved)
+        writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", GstTaxEngine.serializePurchases(list))
+
+        val delta = GstTaxEngine.mapDelta(existing?.stockApplied.orEmpty(), newEffect)
+        if (delta.isNotEmpty()) {
+            applyStockDeltas(uid, delta, saved.id, saved.billNumber, saved.firmId, null, GstStockMoveType.PURCHASE_IN, "Purchase Bill")
+        }
+
+        if (markPoReceived && saved.linkedPoId.isNotBlank()) {
+            val pos = GstTaxEngine.parsePurchaseOrders(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS)).toMutableList()
+            val pIdx = pos.indexOfFirst { it.id == saved.linkedPoId }
+            if (pIdx >= 0) {
+                pos[pIdx] = pos[pIdx].copy(status = GstOrderStatus.RECEIVED, updatedAtMs = System.currentTimeMillis())
+                writeShard(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", GstTaxEngine.serializePurchaseOrders(pos))
+            }
+        }
+        saved
+    }
+
+    suspend fun deletePurchaseBill(userId: String, bill: GstPurchaseBill): Result<Unit> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val list = GstTaxEngine.parsePurchases(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASES)).filterNot { it.id == bill.id }
+        writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", GstTaxEngine.serializePurchases(list))
+
+        val delta = GstTaxEngine.mapDelta(bill.stockApplied, emptyMap())
+        if (delta.isNotEmpty()) {
+            applyStockDeltas(uid, delta, bill.id, "${bill.billNumber} (Deleted)", bill.firmId, null, GstStockMoveType.ADJUSTMENT, "Purchase Deleted")
+        }
+    }
+
+    suspend fun saveDebitNote(
+        userId: String,
+        rawDn: GstDebitNote,
+        firm: BusinessProfile?
+    ): Result<GstDebitNote> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        require(rawDn.vendorName.isNotBlank()) { "Select or enter a supplier name." }
+        require(rawDn.lines.isNotEmpty()) { "Add at least one return line." }
+
+        val fyKey = GstTaxEngine.financialYearKey(rawDn.issueDate.ifBlank { PayrollFormatters.todayIso() })
+        val list = GstTaxEngine.parseDebitNotes(readRaw(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES)).toMutableList()
+        val id = rawDn.id.ifBlank { "dn_${UUID.randomUUID().toString().take(8)}" }
+        val existing = list.firstOrNull { it.id == id }
+
+        var dnNumber = rawDn.dnNumber.trim()
+        if (dnNumber.isBlank()) {
+            val settings = GstTaxEngine.parseSettings(readRaw(uid, GstTaxEngine.DOC_ID_SETTINGS))
+            val fs = settings.forFirm(rawDn.firmId, firm?.gstNumber.orEmpty())
+            val (genNo, updatedFs) = GstTaxEngine.nextSeriesNumber(fs, "DN", fs.dnPrefix.ifBlank { "DN" }, fyKey)
+            dnNumber = genNo
+            val map = settings.byFirm.toMutableMap()
+            map[rawDn.firmId] = updatedFs
+            writeShard(uid, GstTaxEngine.DOC_ID_SETTINGS, "GST Settings", "GST", GstTaxEngine.serializeSettings(settings.copy(byFirm = map, updatedAtMs = System.currentTimeMillis())))
+        }
+
+        val computed = GstTaxEngine.computeDebitNoteTotals(
+            rawDn.copy(id = id, dnNumber = dnNumber, fyKey = fyKey, updatedAtMs = System.currentTimeMillis())
+        )
+        val newEffect = GstTaxEngine.debitNoteStockEffect(computed.lines)
+        val saved = computed.copy(stockApplied = newEffect)
+
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx >= 0) list[idx] = saved else list.add(0, saved)
+        writeShard(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES, "GST Debit Notes", "DN", GstTaxEngine.serializeDebitNotes(list))
+
+        val delta = GstTaxEngine.mapDelta(existing?.stockApplied.orEmpty(), newEffect)
+        if (delta.isNotEmpty()) {
+            applyStockDeltas(uid, delta, saved.id, saved.dnNumber, saved.firmId, null, GstStockMoveType.DEBIT_RETURN, saved.reason.ifBlank { "Debit Note Return" })
+        }
+        saved
+    }
+
+    suspend fun deleteDebitNote(userId: String, dn: GstDebitNote): Result<Unit> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val list = GstTaxEngine.parseDebitNotes(readRaw(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES)).filterNot { it.id == dn.id }
+        writeShard(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES, "GST Debit Notes", "DN", GstTaxEngine.serializeDebitNotes(list))
+
+        val delta = GstTaxEngine.mapDelta(dn.stockApplied, emptyMap())
+        if (delta.isNotEmpty()) {
+            applyStockDeltas(uid, delta, dn.id, "${dn.dnNumber} (Deleted)", dn.firmId, null, GstStockMoveType.ADJUSTMENT, "Debit Note Deleted")
         }
     }
 
@@ -389,7 +662,6 @@ class GstBillingRepository(
         payments.add(0, saved)
         writeShard(uid, GstTaxEngine.DOC_ID_PAYMENTS, "GST Payments", "PAY", GstTaxEngine.serializePayments(payments))
 
-        // Update linked document paidAmount & status automatically
         if (saved.docId.isNotBlank() && saved.direction == GstPaymentDirection.RECEIPT_IN) {
             val snap = profileCol(uid).get().await()
             val today = PayrollFormatters.todayIso()
@@ -404,6 +676,20 @@ class GstBillingRepository(
                     writeShard(uid, s.id, "GST Docs", "DOC", GstTaxEngine.serializeDocuments(list))
                     break
                 }
+            }
+        } else if (saved.docId.isNotBlank() && saved.direction == GstPaymentDirection.PAYMENT_OUT) {
+            val bills = GstTaxEngine.parsePurchases(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASES)).toMutableList()
+            val idx = bills.indexOfFirst { it.id == saved.docId }
+            if (idx >= 0) {
+                val b = bills[idx]
+                val newPaid = GstTaxEngine.round2(b.paidAmount + saved.amount)
+                val nextStatus = when {
+                    newPaid >= b.grandTotal - 0.5 -> GstDocStatus.PAID
+                    newPaid > 0.01 -> GstDocStatus.PARTIAL
+                    else -> b.status
+                }
+                bills[idx] = b.copy(paidAmount = newPaid, status = nextStatus, updatedAtMs = System.currentTimeMillis())
+                writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", GstTaxEngine.serializePurchases(bills))
             }
         }
         saved
@@ -429,12 +715,26 @@ class GstBillingRepository(
                     break
                 }
             }
+        } else if (payment.docId.isNotBlank() && payment.direction == GstPaymentDirection.PAYMENT_OUT) {
+            val bills = GstTaxEngine.parsePurchases(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASES)).toMutableList()
+            val idx = bills.indexOfFirst { it.id == payment.docId }
+            if (idx >= 0) {
+                val b = bills[idx]
+                val newPaid = GstTaxEngine.round2((b.paidAmount - payment.amount).coerceAtLeast(0.0))
+                val nextStatus = when {
+                    newPaid >= b.grandTotal - 0.5 -> GstDocStatus.PAID
+                    newPaid > 0.01 -> GstDocStatus.PARTIAL
+                    else -> GstDocStatus.SENT
+                }
+                bills[idx] = b.copy(paidAmount = newPaid, status = nextStatus, updatedAtMs = System.currentTimeMillis())
+                writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", GstTaxEngine.serializePurchases(bills))
+            }
         }
     }
 
     fun exportBackupJson(snapshot: GstBillingSnapshot): String = JSONObject().apply {
         put("app", "CrewBook GST Billing")
-        put("version", "4.2")
+        put("version", "5.0")
         put("exportedAt", PayrollFormatters.todayIso())
         put("settings", JSONObject(GstTaxEngine.serializeSettings(snapshot.settings)))
         put("parties", JSONObject(GstTaxEngine.serializeParties(snapshot.parties)))
@@ -442,6 +742,9 @@ class GstBillingRepository(
         put("documents", JSONObject(GstTaxEngine.serializeDocuments(snapshot.documents)))
         put("payments", JSONObject(GstTaxEngine.serializePayments(snapshot.payments)))
         put("stockMovements", JSONObject(GstTaxEngine.serializeStockLog(snapshot.stockMovements)))
+        put("purchaseOrders", JSONObject(GstTaxEngine.serializePurchaseOrders(snapshot.purchaseOrders)))
+        put("purchases", JSONObject(GstTaxEngine.serializePurchases(snapshot.purchases)))
+        put("debitNotes", JSONObject(GstTaxEngine.serializeDebitNotes(snapshot.debitNotes)))
     }.toString(2)
 
     suspend fun importBackupJson(userId: String, jsonText: String): Result<Int> = runCatchingSafe {
@@ -466,6 +769,18 @@ class GstBillingRepository(
         }
         root.optJSONObject("stockMovements")?.let {
             writeShard(uid, GstTaxEngine.DOC_ID_STOCK_LOG, "GST Stock Log", "STK", it.toString())
+            count++
+        }
+        root.optJSONObject("purchaseOrders")?.let {
+            writeShard(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", it.toString())
+            count++
+        }
+        root.optJSONObject("purchases")?.let {
+            writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", it.toString())
+            count++
+        }
+        root.optJSONObject("debitNotes")?.let {
+            writeShard(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES, "GST Debit Notes", "DN", it.toString())
             count++
         }
         root.optJSONObject("documents")?.let { docsObj ->
@@ -510,6 +825,6 @@ class GstBillingRepository(
     }
 
     companion object {
-        const val MAX_SHARD_BYTES = 950_000 // Safe buffer under Firestore's 1 MiB document cap
+        const val MAX_SHARD_BYTES = 950_000
     }
 }

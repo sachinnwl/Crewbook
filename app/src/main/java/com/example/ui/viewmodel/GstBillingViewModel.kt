@@ -6,13 +6,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.firestore.GstBillingRepository
 import com.example.data.model.BusinessProfile
 import com.example.data.model.GstBillingSnapshot
+import com.example.data.model.GstDebitNote
 import com.example.data.model.GstDocStatus
 import com.example.data.model.GstDocType
 import com.example.data.model.GstDocument
+import com.example.data.model.GstFirmBusinessType
 import com.example.data.model.GstFirmSettings
 import com.example.data.model.GstItem
 import com.example.data.model.GstParty
 import com.example.data.model.GstPayment
+import com.example.data.model.GstPurchaseBill
+import com.example.data.model.GstPurchaseOrder
 import com.example.data.model.GstStockMoveType
 import com.example.data.model.PayrollFormatters
 import com.example.util.FreeGstBillingImporter
@@ -35,8 +39,12 @@ sealed interface GstBillingEvent {
     data class ShowMessage(val text: String) : GstBillingEvent
     data class ShowError(val text: String) : GstBillingEvent
     data class ShowUndo(val text: String, val onUndo: () -> Unit) : GstBillingEvent
-    data class ShareFile(val file: File, val mimeType: String, val title: String) : GstBillingEvent
+    data class ShareFile(val file: File, val mimeType: String, val title: String, val bodyText: String = "") : GstBillingEvent
     data class ShareText(val text: String, val title: String) : GstBillingEvent
+    data class ShareWhatsApp(val file: File, val message: String, val phone: String = "") : GstBillingEvent
+    data class ShareEmail(val file: File, val toEmail: String, val subject: String, val body: String) : GstBillingEvent
+    data class PrintPdf(val file: File, val jobName: String) : GstBillingEvent
+    data class CopyText(val label: String, val text: String) : GstBillingEvent
 }
 
 data class GstKpiStats(
@@ -65,23 +73,24 @@ class GstBillingViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private val _events = MutableSharedFlow<GstBillingEvent>(extraBufferCapacity = 8)
+    private val _events = MutableSharedFlow<GstBillingEvent>(extraBufferCapacity = 12)
     val events: SharedFlow<GstBillingEvent> = _events.asSharedFlow()
 
     fun selectTab(index: Int) {
         _selectedTab.value = index.coerceIn(0, 4)
     }
 
-    fun computeKpis(snap: GstBillingSnapshot): GstKpiStats {
+    fun computeKpis(snap: GstBillingSnapshot, firmId: String = ""): GstKpiStats {
         val today = PayrollFormatters.todayIso()
         val currentFy = GstTaxEngine.financialYearKey(today)
-        val billedDocs = snap.documents.filter {
+        val scopedDocs = if (firmId.isBlank()) snap.documents else snap.documents.filter { it.firmId == firmId }
+        val billedDocs = scopedDocs.filter {
             it.status != GstDocStatus.DRAFT &&
                 it.status != GstDocStatus.CANCELLED &&
                 (it.docType == GstDocType.TAX_INVOICE || it.docType == GstDocType.BILL_OF_SUPPLY)
         }
         val fyDocs = billedDocs.filter { it.fyKey.ifBlank { GstTaxEngine.financialYearKey(it.issueDate) } == currentFy }
-        val cnFy = snap.documents.filter {
+        val cnFy = scopedDocs.filter {
             it.status != GstDocStatus.DRAFT &&
                 it.status != GstDocStatus.CANCELLED &&
                 it.docType == GstDocType.CREDIT_NOTE &&
@@ -92,7 +101,16 @@ class GstBillingViewModel(
         val collected = GstTaxEngine.round2(fyDocs.sumOf { it.paidAmount })
         val outstanding = GstTaxEngine.round2(billedDocs.sumOf { it.balanceDue })
         val overdueCount = billedDocs.count { it.status == GstDocStatus.OVERDUE && it.balanceDue > 0.5 }
-        val lowStockCount = snap.items.count { it.isLowStock }
+        val showInventory = if (firmId.isBlank()) {
+            snap.settings.byFirm.values.any { it.isTrader }
+        } else {
+            snap.settings.forFirm(firmId).isTrader
+        }
+        val lowStockCount = if (!showInventory) 0 else {
+            val threshold = if (firmId.isNotBlank()) snap.settings.forFirm(firmId).lowStockThreshold else 0.0
+            snap.items.filter { firmId.isBlank() || it.firmId.isBlank() || it.firmId == firmId }
+                .count { it.type == com.example.data.model.GstItemType.GOODS && it.currentStock <= (if (threshold > 0.0) threshold else it.lowStockThreshold) }
+        }
 
         var a0 = 0.0
         var a31 = 0.0
@@ -116,6 +134,15 @@ class GstBillingViewModel(
             aging31To60 = GstTaxEngine.round2(a31),
             aging60Plus = GstTaxEngine.round2(a60)
         )
+    }
+
+    fun toggleFirmBusinessType(firmId: String, firm: BusinessProfile?, target: GstFirmBusinessType) {
+        val current = snapshot.value.settings.forFirm(firmId, firm?.gstNumber.orEmpty())
+        if (current.businessType == target) return
+        val label = if (target == GstFirmBusinessType.TRADER) "Trader / Material Supply (Inventory enabled)" else "Service Provider (Inventory hidden)"
+        runOp("Switched to $label") {
+            repo.saveFirmSettings(userId, firmId, current.copy(businessType = target)).getOrThrow()
+        }
     }
 
     fun saveParty(party: GstParty, onSaved: () -> Unit = {}) = runOp("Party saved.") {
@@ -170,20 +197,45 @@ class GstBillingViewModel(
         }
     }
 
-    fun adjustStock(itemId: String, qtyDelta: Double, moveType: GstStockMoveType, note: String, onDone: () -> Unit = {}) =
-        runOp("Stock updated.") {
-            repo.adjustStock(userId, itemId, qtyDelta, moveType, note).getOrThrow()
-            onDone()
-        }
+    fun adjustStock(
+        itemId: String,
+        qtyDelta: Double,
+        moveType: GstStockMoveType,
+        note: String,
+        reason: String = "",
+        firmId: String = "",
+        onDone: () -> Unit = {}
+    ) = runOp("Stock updated.") {
+        repo.adjustStock(userId, itemId, qtyDelta, moveType, note, reason, firmId).getOrThrow()
+        onDone()
+    }
 
     fun saveDocument(
         doc: GstDocument,
         firm: BusinessProfile?,
         markLinkedQuoteConverted: Boolean = false,
         onSaved: (GstDocument) -> Unit = {}
-    ) = runOp("Document saved.") {
+    ) = runOp("${doc.docType.label} saved.") {
         val saved = repo.saveDocument(userId, doc, firm, markLinkedQuoteConverted).getOrThrow()
         onSaved(saved)
+    }
+
+    fun cancelDocument(doc: GstDocument) = runOp("${doc.docNumber.ifBlank { doc.docType.shortLabel }} cancelled.") {
+        repo.cancelDocument(userId, doc).getOrThrow()
+    }
+
+    fun duplicateDocument(doc: GstDocument, firm: BusinessProfile?, onDuplicated: (GstDocument) -> Unit = {}) {
+        val today = PayrollFormatters.todayIso()
+        val draft = GstTaxEngine.duplicateAsDraft(
+            doc = doc,
+            newDocId = "gst_${UUID.randomUUID().toString().take(10)}",
+            todayIso = today,
+            dueIso = addDaysIso(today, 30)
+        )
+        runOp("Duplicated as draft.") {
+            val saved = repo.saveDocument(userId, draft, firm, markLinkedQuoteConverted = false).getOrThrow()
+            onDuplicated(saved)
+        }
     }
 
     fun deleteDocument(doc: GstDocument, firm: BusinessProfile? = null) {
@@ -205,19 +257,24 @@ class GstBillingViewModel(
         }
     }
 
-    fun convertQuoteToInvoice(quote: GstDocument, firm: BusinessProfile?) = runOp("Converted to Tax Invoice.") {
-        val today = PayrollFormatters.todayIso()
-        val draft = GstTaxEngine.convertQuotationToInvoice(
-            quote = quote,
-            newDocId = "gst_${UUID.randomUUID().toString().take(10)}",
-            invoiceNumber = "",
-            issueDate = today,
-            dueDate = addDaysIso(today, 30)
-        )
-        repo.saveDocument(userId, draft, firm, markLinkedQuoteConverted = true).getOrThrow()
-    }
+    fun convertQuoteToInvoice(quote: GstDocument, firm: BusinessProfile?) =
+        convertDocToType(quote, GstDocType.TAX_INVOICE, firm)
 
-    fun issueCreditNote(invoice: GstDocument, firm: BusinessProfile?) = runOp("Credit Note issued & stock reversed.") {
+    fun convertDocToType(source: GstDocument, targetType: GstDocType, firm: BusinessProfile?) =
+        runOp("Converted to ${targetType.label}.") {
+            val today = PayrollFormatters.todayIso()
+            val draft = GstTaxEngine.convertDocToType(
+                src = source,
+                targetType = targetType,
+                newDocId = "gst_${UUID.randomUUID().toString().take(10)}",
+                newNumber = "",
+                issueDate = today,
+                dueDate = addDaysIso(today, 30)
+            )
+            repo.saveDocument(userId, draft, firm, markLinkedQuoteConverted = true).getOrThrow()
+        }
+
+    fun issueCreditNote(invoice: GstDocument, firm: BusinessProfile?) = runOp("Credit Note issued.") {
         val today = PayrollFormatters.todayIso()
         val cn = GstTaxEngine.createCreditNoteFromInvoice(
             invoice = invoice,
@@ -227,6 +284,63 @@ class GstBillingViewModel(
         )
         repo.saveDocument(userId, cn, firm, markLinkedQuoteConverted = false).getOrThrow()
     }
+
+    // ─── Purchase Orders, Purchase Bills & Debit Notes ─────────────────────────
+
+    fun savePurchaseOrder(po: GstPurchaseOrder, firm: BusinessProfile?, onSaved: () -> Unit = {}) =
+        runOp("Purchase Order saved.") {
+            repo.savePurchaseOrder(userId, po, firm).getOrThrow()
+            onSaved()
+        }
+
+    fun deletePurchaseOrder(poId: String) = runOp("Purchase Order deleted.") {
+        repo.deletePurchaseOrder(userId, poId).getOrThrow()
+    }
+
+    fun convertPoToPurchaseBill(po: GstPurchaseOrder, firm: BusinessProfile?) =
+        runOp("Purchase Bill created & stock added.") {
+            val today = PayrollFormatters.todayIso()
+            val firmState = GstTaxEngine.inferStateCodeFromGstin(firm?.gstNumber.orEmpty(), "27")
+            val bill = GstPurchaseBill(
+                id = "pb_${UUID.randomUUID().toString().take(8)}",
+                firmId = po.firmId,
+                vendorId = po.vendorId,
+                vendorName = po.vendorName,
+                vendorGstin = po.vendorGstin,
+                vendorStateCode = po.vendorStateCode,
+                firmStateCode = firmState,
+                isInterState = GstTaxEngine.isInterState(firmState, po.vendorStateCode),
+                billDate = today,
+                dueDate = addDaysIso(today, 30),
+                linkedPoId = po.id,
+                linkedPoNumber = po.poNumber,
+                lines = po.lines,
+                notes = po.notes
+            )
+            repo.savePurchaseBill(userId, bill, firm, markPoReceived = true).getOrThrow()
+        }
+
+    fun savePurchaseBill(bill: GstPurchaseBill, firm: BusinessProfile?, onSaved: () -> Unit = {}) =
+        runOp("Purchase Bill saved & stock updated.") {
+            repo.savePurchaseBill(userId, bill, firm, markPoReceived = false).getOrThrow()
+            onSaved()
+        }
+
+    fun deletePurchaseBill(bill: GstPurchaseBill) = runOp("Purchase Bill deleted & stock reversed.") {
+        repo.deletePurchaseBill(userId, bill).getOrThrow()
+    }
+
+    fun saveDebitNote(dn: GstDebitNote, firm: BusinessProfile?, onSaved: () -> Unit = {}) =
+        runOp("Debit Note saved & stock deducted.") {
+            repo.saveDebitNote(userId, dn, firm).getOrThrow()
+            onSaved()
+        }
+
+    fun deleteDebitNote(dn: GstDebitNote) = runOp("Debit Note deleted & stock restored.") {
+        repo.deleteDebitNote(userId, dn).getOrThrow()
+    }
+
+    // ─── Payments & Settings ───────────────────────────────────────────────────
 
     fun recordPayment(payment: GstPayment, onSaved: () -> Unit = {}) = runOp("Payment recorded.") {
         repo.recordPayment(userId, payment).getOrThrow()
@@ -249,29 +363,99 @@ class GstBillingViewModel(
         }
     }
 
-    fun saveFirmSettings(firmId: String, settings: GstFirmSettings) = runOp("GST settings saved.") {
+    fun saveFirmSettings(firmId: String, settings: GstFirmSettings) = runOp("Invoice & Books settings saved.") {
         repo.saveFirmSettings(userId, firmId, settings).getOrThrow()
     }
 
-    fun shareDocumentPdf(context: Context, doc: GstDocument, firm: BusinessProfile?) {
+    // ─── PDF Generation, WhatsApp, Email, Print & Copy Summary ─────────────────
+
+    fun shareDocumentPdf(context: Context, doc: GstDocument, firm: BusinessProfile?, copyLabelOverride: String? = null) {
         viewModelScope.launch {
             runCatching {
                 val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
-                GstPdfGenerator.generateDocumentPdf(context, doc, firm, fs)
-            }.onSuccess { file ->
-                _events.tryEmit(GstBillingEvent.ShareFile(file, "application/pdf", doc.docNumber.ifBlank { doc.docType.label }))
+                val file = GstPdfGenerator.generateDocumentPdf(context, doc, firm, fs, copyLabelOverride)
+                file to GstTaxEngine.buildInvoiceShareText(doc, firm, fs)
+            }.onSuccess { (file, summary) ->
+                _events.tryEmit(
+                    GstBillingEvent.ShareFile(
+                        file = file,
+                        mimeType = "application/pdf",
+                        title = doc.docNumber.ifBlank { doc.docType.label },
+                        bodyText = summary
+                    )
+                )
             }.onFailure { err ->
                 _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Could not generate PDF."))
             }
         }
     }
 
+    fun shareWhatsAppPdf(context: Context, doc: GstDocument, firm: BusinessProfile?, copyLabelOverride: String? = null) {
+        viewModelScope.launch {
+            runCatching {
+                val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
+                val file = GstPdfGenerator.generateDocumentPdf(context, doc, firm, fs, copyLabelOverride)
+                val msg = GstTaxEngine.buildInvoiceShareText(doc, firm, fs)
+                Triple(file, msg, doc.partyPhone)
+            }.onSuccess { (file, msg, phone) ->
+                _events.tryEmit(GstBillingEvent.ShareWhatsApp(file, msg, phone))
+            }.onFailure { err ->
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Could not prepare WhatsApp PDF."))
+            }
+        }
+    }
+
+    fun shareEmailPdf(context: Context, doc: GstDocument, firm: BusinessProfile?, copyLabelOverride: String? = null) {
+        viewModelScope.launch {
+            runCatching {
+                val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
+                val file = GstPdfGenerator.generateDocumentPdf(context, doc, firm, fs, copyLabelOverride)
+                val subject = GstTaxEngine.buildEmailSubject(doc, firm)
+                val body = GstTaxEngine.buildInvoiceShareText(doc, firm, fs)
+                val email = doc.partyEmail.ifBlank {
+                    snapshot.value.parties.firstOrNull { it.id == doc.partyId }?.email.orEmpty()
+                }
+                Triple(file, email, subject to body)
+            }.onSuccess { (file, email, sb) ->
+                _events.tryEmit(GstBillingEvent.ShareEmail(file, email, sb.first, sb.second))
+            }.onFailure { err ->
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Could not prepare Email PDF."))
+            }
+        }
+    }
+
+    fun printDocumentPdf(context: Context, doc: GstDocument, firm: BusinessProfile?, copyLabelOverride: String? = null) {
+        viewModelScope.launch {
+            runCatching {
+                val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
+                GstPdfGenerator.generateDocumentPdf(context, doc, firm, fs, copyLabelOverride)
+            }.onSuccess { file ->
+                _events.tryEmit(GstBillingEvent.PrintPdf(file, doc.docNumber.ifBlank { doc.docType.label }))
+            }.onFailure { err ->
+                _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Could not open print preview."))
+            }
+        }
+    }
+
+    fun copyPaymentSummary(doc: GstDocument, firm: BusinessProfile?) {
+        val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
+        val text = GstTaxEngine.buildInvoiceShareText(doc, firm, fs)
+        _events.tryEmit(GstBillingEvent.CopyText(doc.docNumber.ifBlank { doc.docType.label }, text))
+    }
+
     fun sharePartyStatementPdf(context: Context, party: GstParty, firmName: String) {
         viewModelScope.launch {
             runCatching {
                 val snap = snapshot.value
-                val ledger = GstTaxEngine.computePartyLedger(party, snap.documents, snap.payments)
-                GstPdfGenerator.generatePartyStatementPdf(context, ledger, firmName)
+                val ledger = GstTaxEngine.computePartyLedger(
+                    party = party,
+                    allDocs = snap.documents,
+                    allPayments = snap.payments,
+                    allPurchases = snap.purchases,
+                    allDebitNotes = snap.debitNotes
+                )
+                val fmt = snap.settings.byFirm.values.firstOrNull()?.dateFormat?.ifBlank { "dd-mon-yyyy" } ?: "dd-mon-yyyy"
+                GstPdfGenerator.generatePartyStatementPdf(context, ledger, firmName, fmt)
             }.onSuccess { file ->
                 _events.tryEmit(GstBillingEvent.ShareFile(file, "application/pdf", "Statement — ${party.name}"))
             }.onFailure { err ->
@@ -295,7 +479,7 @@ class GstBillingViewModel(
                 val csv = GstTaxEngine.buildMonthlyCsv(summary, scopedDocs)
                 GstPdfGenerator.writeCsvExport(context, summary, csv)
             }.onSuccess { file ->
-                _events.tryEmit(GstBillingEvent.ShareFile(file, "text/csv", "GST Summary $monthYear"))
+                _events.tryEmit(GstBillingEvent.ShareFile(file, "text/csv", "Books Export $monthYear"))
             }.onFailure { err ->
                 _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "CSV export failed."))
             }
@@ -307,11 +491,11 @@ class GstBillingViewModel(
             runCatching {
                 val json = repo.exportBackupJson(snapshot.value)
                 val outDir = File(context.cacheDir, "gst_exports").apply { mkdirs() }
-                val file = File(outDir, "CrewBook_GST_Backup_${PayrollFormatters.todayIso()}.json")
+                val file = File(outDir, "CrewBook_Books_Backup_${PayrollFormatters.todayIso()}.json")
                 file.writeText(json)
                 file
             }.onSuccess { file ->
-                _events.tryEmit(GstBillingEvent.ShareFile(file, "application/json", "GST Backup JSON"))
+                _events.tryEmit(GstBillingEvent.ShareFile(file, "application/json", "Books Backup JSON"))
             }.onFailure { err ->
                 _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Backup export failed."))
             }
@@ -342,9 +526,12 @@ class GstBillingViewModel(
             runCatching {
                 repo.importFreeGstPlan(userId, plan).getOrThrow()
             }.onSuccess {
+                val updPart = if (plan.docsUpdated > 0) ", enriched ${plan.docsUpdated}" else ""
+                val nextNo = plan.nextInvoiceNumber.ifBlank { "#${plan.nextInvoiceSeq}" }
+                val bankPart = if (plan.openingBankBalance > 0.0) " Bank ${PayrollFormatters.formatInr(plan.openingBankBalance)}." else ""
                 _events.tryEmit(
                     GstBillingEvent.ShowMessage(
-                        "Imported ${plan.docsAdded} invoice(s), ${plan.partiesAdded} party(s), ${plan.itemsAdded} item(s). Next INV #${plan.nextInvoiceSeq}."
+                        "Imported ${plan.docsAdded} bill(s)$updPart. Next: $nextNo.$bankPart"
                     )
                 )
                 onDone()

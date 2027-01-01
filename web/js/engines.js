@@ -243,6 +243,22 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "5.0", versionCode: 36, date: "01 Jan 2027",
+    changes: [
+      "Service Provider vs. Trader Firm Mode: Switch each firm independently between clean Service Provider (hides stock, POs, and debit note clutter) and Trader / Material Supply (unlocks full inventory, POs, purchase bills, debit notes, free qty, secondary units, and barcode/SKU lookup).",
+      "5 Invoice Layouts × 8 Color Themes: Minimal, Classic, Modern, Boxed Grid, and Tally Style with 8 synced palettes across Android PDF and Desktop live split preview, plus Copy Stamps and CANCELLED watermarks.",
+      "Complete Sharing & Billing Suite: WhatsApp share, Email share, A4 print/PDF, Copy Payment Summary (with UPI link), core 4 docs always available for every firm, Sales Orders, Proforma Invoices, Credit Notes (Good vs. Damaged), whole-bill discounts, round-off modes, and exact CGST/SGST/UTGST/IGST."
+    ]
+  },
+  {
+    versionName: "4.9", versionCode: 35, date: "01 Jan 2027",
+    changes: [
+      "Clean Invoices, Books & Stock: Streamlined billing to match Free-GST-Billing-Software — exact customizable numbering (e.g., INV/2026-27/0076), warm-stone Minimalist A4 invoice layout, Work Details bar, per-line descriptions, dd-Mon-yyyy dates, and auto-hidden zero tax/discount/HSN columns.",
+      "Desktop Split Live-Preview Invoice Editor: Side-by-side form and real-time A4 preview updating on every keystroke with Save and Save & Print / PDF.",
+      "Opening Bank & Cash Books + Non-Destructive Enrichment: Imports opening bank/cash balances, print settings, and numbering rules from backups; re-importing safely fills missing Work Details and line descriptions without duplicating bills."
+    ]
+  },
+  {
     versionName: "4.8", versionCode: 34, date: "01 Jan 2027",
     changes: [
       "Accurate Skill Sync Status: Rate card cards now compare every assigned worker's actual/compliance rates and 7-part breakup against the card — showing a green Synced ✓ badge when up to date and only showing Sync N when N workers actually differ.",

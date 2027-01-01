@@ -100,9 +100,24 @@ class GstTaxEngineTest {
         val (n1, s1) = GstTaxEngine.nextDocNumber(s0, "UES", GstDocType.TAX_INVOICE, "2026-27")
         val (n2, s2) = GstTaxEngine.nextDocNumber(s1, "UES", GstDocType.TAX_INVOICE, "2026-27")
         val (q1, _) = GstTaxEngine.nextDocNumber(s2, "UES", GstDocType.QUOTATION, "2026-27")
-        assertEquals("INV/UES/2026-27/001", n1)
-        assertEquals("INV/UES/2026-27/002", n2)
-        assertEquals("QT/UES/2026-27/001", q1)
+        assertEquals("INV/2026-27/0001", n1)
+        assertEquals("INV/2026-27/0002", n2)
+        assertEquals("QT/2026-27/0001", q1)
+    }
+
+    @Test
+    fun dateFormatting_peekAndRaiseCounterIfHigher() {
+        assertEquals("14-Dec-2026", GstTaxEngine.formatDisplayDate("2026-12-14"))
+        assertEquals("14/12/2026", GstTaxEngine.formatDisplayDate("2026-12-14", "dd/mm/yyyy"))
+
+        val s0 = GstFirmSettings(firmId = "vedant", invoicePrefix = "INV", startNumber = 74, padDigits = 4)
+        val preview = GstTaxEngine.peekNextDocNumber(s0, GstDocType.TAX_INVOICE, "2026-27")
+        assertEquals("INV/2026-27/0074", preview)
+        assertTrue(s0.countersByFy.isEmpty())
+
+        val sRaised = GstTaxEngine.raiseCounterIfHigher(s0, GstDocType.TAX_INVOICE, "2026-27", "INV/2026-27/0090")
+        val nextAfterRaise = GstTaxEngine.peekNextDocNumber(sRaised, GstDocType.TAX_INVOICE, "2026-27")
+        assertEquals("INV/2026-27/0091", nextAfterRaise)
     }
 
     @Test
@@ -263,5 +278,113 @@ class GstTaxEngineTest {
         val sumUtil = GstTaxEngine.buildMonthlySummary(listOf(d1, d2), "2026-12", "utility")
         assertEquals(3000.0, sumAll.taxableTotal, 0.01)
         assertEquals(1000.0, sumUtil.taxableTotal, 0.01)
+    }
+
+    @Test
+    fun exactSplitRounding_usesCeilAndFloorPaise() {
+        // Taxable 100.05 * 5% = 5.0025 -> taxPaise = 500 -> 2.50 + 2.50
+        // Taxable 100.10 * 5% = 5.005 -> taxPaise = 501 -> CGST 2.51, SGST 2.50
+        val doc = GstTaxEngine.computeDocumentTotals(
+            GstDocument(
+                id = "split1",
+                docType = GstDocType.TAX_INVOICE,
+                firmStateCode = "27",
+                placeOfSupplyCode = "27",
+                issueDate = "2026-12-29",
+                roundOffMode = "none",
+                lines = listOf(GstLineItem(name = "Part", quantity = 1.0, rate = 100.10, gstRate = 5.0))
+            )
+        )
+        assertEquals(2.51, doc.cgstTotal, 0.001)
+        assertEquals(2.50, doc.sgstTotal, 0.001)
+        assertEquals(0.0, doc.utgstTotal, 0.001)
+        assertEquals(105.11, doc.grandTotal, 0.001)
+    }
+
+    @Test
+    fun unionTerritory_appliesCgstAndUtgst() {
+        val doc = GstTaxEngine.computeDocumentTotals(
+            GstDocument(
+                id = "ut1",
+                docType = GstDocType.TAX_INVOICE,
+                firmStateCode = "04", // Chandigarh (UT without legislature)
+                placeOfSupplyCode = "04",
+                issueDate = "2026-12-29",
+                lines = listOf(GstLineItem(name = "Cable", quantity = 1.0, rate = 1000.0, gstRate = 18.0))
+            )
+        )
+        assertTrue(doc.isIntraUt)
+        assertEquals(90.0, doc.cgstTotal, 0.01)
+        assertEquals(90.0, doc.utgstTotal, 0.01)
+        assertEquals(0.0, doc.sgstTotal, 0.01)
+        assertEquals(1180.0, doc.grandTotal, 0.01)
+    }
+
+    @Test
+    fun billDiscountBeforeGst_andRoundOffModes() {
+        val base = GstDocument(
+            id = "bd1",
+            docType = GstDocType.TAX_INVOICE,
+            firmStateCode = "27",
+            placeOfSupplyCode = "27",
+            issueDate = "2026-12-29",
+            billDiscountType = "percent",
+            billDiscountValue = 10.0,
+            billDiscountBeforeGst = true,
+            roundOffMode = "nearest",
+            lines = listOf(GstLineItem(name = "Material", quantity = 1.0, rate = 1000.0, gstRate = 18.0))
+        )
+        val calc = GstTaxEngine.computeDocumentTotals(base)
+        assertEquals(900.0, calc.taxableTotal, 0.01)
+        assertEquals(100.0, calc.billDiscountAmount, 0.01)
+        assertEquals(1062.0, calc.grandTotal, 0.01)
+
+        val fractional = GstDocument(
+            id = "ro1",
+            docType = GstDocType.TAX_INVOICE,
+            firmStateCode = "27",
+            placeOfSupplyCode = "27",
+            issueDate = "2026-12-29",
+            lines = listOf(GstLineItem(name = "X", quantity = 1.0, rate = 100.20, gstRate = 0.0))
+        )
+        assertEquals(101.0, GstTaxEngine.computeDocumentTotals(fractional.copy(roundOffMode = "up")).grandTotal, 0.001)
+        assertEquals(100.0, GstTaxEngine.computeDocumentTotals(fractional.copy(roundOffMode = "down")).grandTotal, 0.001)
+        assertEquals(100.20, GstTaxEngine.computeDocumentTotals(fractional.copy(roundOffMode = "none")).grandTotal, 0.001)
+    }
+
+    @Test
+    fun traderVsServiceProvider_secondaryUnitFreeQtyAndDamagedReturn() {
+        val inv = GstDocument(
+            id = "t1",
+            docType = GstDocType.TAX_INVOICE,
+            status = GstDocStatus.SENT,
+            lines = listOf(
+                GstLineItem(itemId = "itm_box", itemType = GstItemType.GOODS, name = "Bolts", quantity = 2.0, freeQty = 1.0, altUnitUsed = true, unitFactor = 10.0),
+                GstLineItem(itemId = "", itemType = GstItemType.SERVICE, name = "Delivery", hsnSac = "996812", quantity = 1.0, rate = 200.0, isDeliveryCharge = true)
+            )
+        )
+        // Trader: (2 + 1) * 10 = 30 deducted; delivery charge ignored
+        assertEquals(-30.0, GstTaxEngine.computeStockDeltas(null, inv, firmIsTrader = true)["itm_box"] ?: 0.0, 0.001)
+        // Service Provider: zero stock delta even for Goods line
+        assertTrue(GstTaxEngine.computeStockDeltas(null, inv, firmIsTrader = false).isEmpty())
+
+        val cnGood = inv.copy(docType = GstDocType.CREDIT_NOTE, lines = listOf(inv.lines[0].copy(returnCondition = "Good")))
+        val cnDmg = inv.copy(docType = GstDocType.CREDIT_NOTE, lines = listOf(inv.lines[0].copy(returnCondition = "Damaged")))
+        assertEquals(30.0, GstTaxEngine.computeStockDeltas(null, cnGood, firmIsTrader = true)["itm_box"] ?: 0.0, 0.001)
+        assertTrue(GstTaxEngine.computeStockDeltas(null, cnDmg, firmIsTrader = true).isEmpty())
+    }
+
+    @Test
+    fun purchaseAndDebitNoteStockEffects_andGstinChecksum() {
+        val lines = listOf(
+            GstLineItem(itemId = "cement", itemType = GstItemType.GOODS, name = "Cement", quantity = 10.0, freeQty = 2.0, unitFactor = 1.0),
+            GstLineItem(itemId = "freight", itemType = GstItemType.SERVICE, name = "Delivery", hsnSac = "996812", quantity = 1.0, isDeliveryCharge = true)
+        )
+        val purEff = GstTaxEngine.purchaseStockEffect(lines)
+        val dnEff = GstTaxEngine.debitNoteStockEffect(lines)
+        assertEquals(12.0, purEff["cement"] ?: 0.0, 0.001)
+        assertFalse(purEff.containsKey("freight"))
+        assertEquals(-12.0, dnEff["cement"] ?: 0.0, 0.001)
+        assertFalse(GstTaxEngine.gstinChecksumOk("27ABCDE1234F1Z5") && GstTaxEngine.gstinChecksumOk("27ABCDE1234F1Z6"))
     }
 }

@@ -399,21 +399,41 @@ fun CrewBookApp(
                 }
                 is GstBillingEvent.ShareFile -> {
                     runCatching {
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            ev.file
+                        com.example.util.GstShareHelper.shareFileChooser(
+                            context, ev.file, ev.mimeType, ev.title, ev.bodyText
                         )
-                        val send = Intent(Intent.ACTION_SEND).apply {
-                            type = ev.mimeType
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            putExtra(Intent.EXTRA_SUBJECT, ev.title)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
-                        context.startActivity(Intent.createChooser(send, "Share ${ev.title}"))
                     }.onFailure { err ->
                         snackbarHostState.showSnackbar(err.message ?: "Unable to share file.")
                     }
+                }
+                is GstBillingEvent.ShareWhatsApp -> {
+                    runCatching {
+                        com.example.util.GstShareHelper.sharePdfOnWhatsApp(
+                            context, ev.file, ev.message, ev.phone
+                        )
+                    }.onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Unable to open WhatsApp.")
+                    }
+                }
+                is GstBillingEvent.ShareEmail -> {
+                    runCatching {
+                        com.example.util.GstShareHelper.sharePdfByEmail(
+                            context, ev.file, ev.toEmail, ev.subject, ev.body
+                        )
+                    }.onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Unable to open email app.")
+                    }
+                }
+                is GstBillingEvent.PrintPdf -> {
+                    runCatching {
+                        com.example.util.GstShareHelper.printPdf(context, ev.file, ev.jobName)
+                    }.onFailure { err ->
+                        snackbarHostState.showSnackbar(err.message ?: "Unable to open print preview.")
+                    }
+                }
+                is GstBillingEvent.CopyText -> {
+                    com.example.util.GstShareHelper.copySummaryToClipboard(context, ev.label, ev.text)
+                    snackbarHostState.showSnackbar("Copied ${ev.label} summary to clipboard.")
                 }
             }
         }
@@ -1868,7 +1888,7 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.GST_BILLING) {
-                        ModuleScaffold(title = "GST Billing & Inventory", onBack = { navController.popBackStack() }) {
+                        ModuleScaffold(title = "Invoices, Books & Stock", onBack = { navController.popBackStack() }) {
                             GstBillingScreen(
                                 viewModel = gstViewModel,
                                 snapshot = gstSnapshot,

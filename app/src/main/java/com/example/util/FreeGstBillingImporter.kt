@@ -35,9 +35,13 @@ data class FreeGstImportPlan(
     val partiesAdded: Int,
     val itemsAdded: Int,
     val docsAdded: Int,
+    val docsUpdated: Int = 0,
     val paymentsAdded: Int,
     val duplicatesSkipped: Int,
     val nextInvoiceSeq: Int,
+    val nextInvoiceNumber: String = "",
+    val openingBankBalance: Double = 0.0,
+    val openingCashBalance: Double = 0.0,
     val warnings: List<String>,
     val mergedSettings: GstSettings,
     val mergedParties: List<GstParty>,
@@ -229,6 +233,40 @@ object FreeGstBillingImporter {
         val defaultTerms = resolveDefaultTerms(root, primarySrcProfile)
         var firmsUpdated = 0
 
+        val invNumSettings = meta?.optJSONObject("invoiceNumberSettings")
+        val invFormatMode = cleanText(invNumSettings?.optString("format")).ifBlank { "branded" }
+        val invBrandPrefix = cleanText(invNumSettings?.optString("brandPrefix"))
+        val invSep = cleanText(invNumSettings?.optString("separator")).let { if (it == "-") "-" else "/" }
+        val invShowFy = invNumSettings?.optBoolean("showFinYear", true) ?: true
+        val invStartNumber = invNumSettings?.optInt("startNumber", 1)?.coerceAtLeast(1) ?: 1
+        val invPadDigits = invNumSettings?.optInt("padDigits", 4)?.coerceIn(1, 6) ?: 4
+
+        val localStorageObj = root.optJSONObject("localStorage")
+        val rawPrintSettings = localStorageObj?.optString("gst_printSettings").orEmpty()
+        val parsedPrint = runCatching { if (rawPrintSettings.isNotBlank()) JSONObject(rawPrintSettings) else null }.getOrNull()
+        val importedDateFormat = cleanText(parsedPrint?.optString("dateFormat")).ifBlank { "dd-mon-yyyy" }
+        val importedTemplate = cleanText(parsedPrint?.optString("pdfTemplate")).ifBlank { "minimalist" }
+        val importedShowUpi = parsedPrint?.optBoolean("showUPI", false) ?: false
+
+        // Extract opening Bank / Cash balances from transfers[] (kind == "opening")
+        var importedOpeningBank = 0.0
+        var importedOpeningCash = 0.0
+        var importedOpeningDate = ""
+        root.optJSONArray("transfers")?.let { transfers ->
+            for (ti in 0 until transfers.length()) {
+                val tr = transfers.optJSONObject(ti) ?: continue
+                if (!cleanText(tr.optString("kind")).equals("opening", ignoreCase = true)) continue
+                val amt = tr.optDouble("amount", 0.0).takeIf { it.isFinite() } ?: 0.0
+                val dest = cleanText(tr.optString("to")).lowercase(Locale.US)
+                val dt = cleanText(tr.optString("date")).take(10)
+                if (dt.isNotBlank() && importedOpeningDate.isBlank()) importedOpeningDate = dt
+                if (dest == "cash") importedOpeningCash += amt
+                else importedOpeningBank += amt
+            }
+        }
+        importedOpeningBank = GstTaxEngine.round2(importedOpeningBank)
+        importedOpeningCash = GstTaxEngine.round2(importedOpeningCash)
+
         for (sp in srcProfiles) {
             val target = matchCrewBookFirm(sp, firms, preferredFirmId)
             val targetId = target?.id ?: preferredFirmId.ifBlank { DefaultFirms.UTILITY_ID }
@@ -244,6 +282,19 @@ object FreeGstBillingImporter {
             settingsByFirm[targetId] = currentFs.copy(
                 firmId = targetId,
                 stateCode = stCode,
+                brandPrefix = invBrandPrefix,
+                separator = invSep,
+                showFinYear = invShowFy,
+                numberFormatMode = invFormatMode,
+                padDigits = invPadDigits,
+                startNumber = invStartNumber,
+                dateFormat = importedDateFormat,
+                pdfTemplate = importedTemplate,
+                showUpi = importedShowUpi,
+                showHsnSummary = false,
+                openingBankBalance = if (importedOpeningBank > 0.0 || currentFs.openingBankBalance == 0.0) importedOpeningBank else currentFs.openingBankBalance,
+                openingCashBalance = if (importedOpeningCash > 0.0 || currentFs.openingCashBalance == 0.0) importedOpeningCash else currentFs.openingCashBalance,
+                openingBalanceDate = importedOpeningDate.ifBlank { currentFs.openingBalanceDate },
                 bankName = bankName,
                 bankAccountNumber = bankAc,
                 bankIfsc = bankIfsc,
@@ -366,12 +417,14 @@ object FreeGstBillingImporter {
 
         // 4. Merge Documents (bills[])
         val mergedDocs = existing.documents.toMutableList()
-        val existingDocKeys = mergedDocs.map { "${it.firmId}|${normKey(it.docNumber)}" }.toMutableSet()
+        val existingDocIndexByKey = mutableMapOf<String, Int>()
+        mergedDocs.forEachIndexed { idx, d -> existingDocIndexByKey["${d.firmId}|${normKey(d.docNumber)}"] = idx }
         val docByNumber = mergedDocs.associateBy { normKey(it.docNumber) }.toMutableMap()
         val touchedFyKeys = mutableSetOf<String>()
         val sampleDocNumbers = mutableListOf<String>()
         val maxSeqByFirmFy = mutableMapOf<String, MutableMap<String, MutableMap<String, Int>>>()
         var docsAdded = 0
+        var docsUpdated = 0
 
         val mergedPayments = existing.payments.toMutableList()
         val existingPayKeys = mergedPayments.map { "${it.id}|${normKey(it.docNumber)}|${GstTaxEngine.round2(it.amount)}|${it.paymentDate}" }.toMutableSet()
@@ -396,7 +449,15 @@ object FreeGstBillingImporter {
                     .ifBlank { cleanText(details.optString("invoiceNumber")) }
                     .ifBlank { cleanText(bill.optString("id")) }
                 val dedupeKey = "$targetFirmId|${normKey(docNumber)}"
-                if (docNumber.isNotEmpty() && dedupeKey in existingDocKeys) {
+                val existingDocIdx = if (docNumber.isNotEmpty()) existingDocIndexByKey[dedupeKey] else null
+                val existingMatch = existingDocIdx?.let { mergedDocs[it] }
+                val canEnrichExisting = existingMatch != null && (
+                    existingMatch.id.startsWith("fgst_") &&
+                        (existingMatch.workDetails.isBlank() ||
+                            existingMatch.customTerms.isBlank() ||
+                            existingMatch.lines.any { it.description.isBlank() })
+                    )
+                if (existingMatch != null && !canEnrichExisting) {
                     duplicatesSkipped++
                     continue
                 }
@@ -427,7 +488,6 @@ object FreeGstBillingImporter {
                 )
 
                 val lineItems = mutableListOf<GstLineItem>()
-                val lineDescriptions = mutableListOf<String>()
                 data.optJSONArray("items")?.let { arr ->
                     for (li in 0 until arr.length()) {
                         val lObj = arr.optJSONObject(li) ?: continue
@@ -436,15 +496,13 @@ object FreeGstBillingImporter {
                         val prodId = cleanText(lObj.optString("productId"))
                         val matchedItem = itemBySourceId[prodId] ?: itemByKey[normKey(itemName)]
                         val desc = stripHtmlPreserveLines(lObj.optString("description"))
-                        if (desc.isNotBlank()) lineDescriptions.add("• $itemName: $desc")
                         val rawUnit = cleanText(lObj.optString("unit"))
-                        val cleanUnit = if (rawUnit.isEmpty() || rawUnit.equals("NA", ignoreCase = true)) {
-                            matchedItem?.unit ?: "Service"
-                        } else rawUnit
+                        val cleanUnit = if (rawUnit.equals("NA", ignoreCase = true)) "" else rawUnit
                         lineItems.add(
                             GstLineItem(
                                 itemId = matchedItem?.id ?: prodId,
                                 name = itemName,
+                                description = desc,
                                 itemType = matchedItem?.type ?: GstItemType.SERVICE,
                                 hsnSac = cleanText(lObj.optString("hsn")).ifBlank { matchedItem?.hsnSac.orEmpty() },
                                 quantity = lObj.optDouble("quantity", 1.0).takeIf { it.isFinite() && it >= 0.0 } ?: 1.0,
@@ -463,18 +521,14 @@ object FreeGstBillingImporter {
 
                 val workDetails = cleanText(details.optString("workDetails"))
                 val customNotes = stripHtmlPreserveLines(data.optString("customNotes"))
+                val customTerms = stripHtmlPreserveLines(data.optString("customTerms"))
                 val internalNote = stripHtmlPreserveLines(data.optString("internalNote"))
-                val notesCombined = buildList {
-                    if (workDetails.isNotBlank()) add(workDetails)
-                    if (customNotes.isNotBlank()) add(customNotes)
-                    if (internalNote.isNotBlank()) add("Internal: $internalNote")
-                    if (lineDescriptions.isNotEmpty()) add(lineDescriptions.joinToString("\n"))
-                }.joinToString("\n")
 
-                val paidAmount = GstTaxEngine.round2(bill.optDouble("paidAmount", 0.0).coerceAtLeast(0.0))
+                val importedPaid = GstTaxEngine.round2(bill.optDouble("paidAmount", 0.0).coerceAtLeast(0.0))
+                val paidAmount = if (existingMatch != null) maxOf(existingMatch.paidAmount, importedPaid) else importedPaid
                 val isTaxIncl = data.optBoolean("taxInclusive", false)
                 val baseDoc = GstDocument(
-                    id = "fgst_${normKey(docNumber).ifBlank { UUID.randomUUID().toString().take(8) }}",
+                    id = existingMatch?.id ?: "fgst_${normKey(docNumber).ifBlank { UUID.randomUUID().toString().take(8) }}",
                     docType = docType,
                     docNumber = docNumber,
                     fyKey = fyKey,
@@ -482,7 +536,7 @@ object FreeGstBillingImporter {
                     firmName = targetFirmName,
                     firmGstin = targetFirmGstin,
                     firmStateCode = firmStateCode,
-                    partyId = matchedParty?.id.orEmpty(),
+                    partyId = matchedParty?.id.orEmpty().ifBlank { existingMatch?.partyId.orEmpty() },
                     partyName = matchedParty?.name ?: partyName,
                     partyGstin = partyGstin,
                     partyPhone = cleanText(clientObj.optString("phone")).ifBlank { matchedParty?.phone.orEmpty() },
@@ -494,18 +548,44 @@ object FreeGstBillingImporter {
                     isTaxInclusive = isTaxIncl,
                     lines = lineItems,
                     paidAmount = paidAmount,
-                    notes = notesCombined,
+                    workDetails = workDetails,
+                    notes = customNotes,
+                    customTerms = customTerms,
+                    internalNote = internalNote,
                     updatedAtMs = now
                 )
                 val computed = GstTaxEngine.computeDocumentTotals(baseDoc)
-                val status = mapStatus(bill.optString("status"), paidAmount, computed.grandTotal)
+                val status = if (existingMatch != null && existingMatch.paidAmount > 0.01) {
+                    GstTaxEngine.resolveStatus(computed, exportedAt.take(10))
+                } else {
+                    mapStatus(bill.optString("status"), paidAmount, computed.grandTotal)
+                }
                 val finalDoc = computed.copy(status = status)
-                mergedDocs.add(finalDoc)
-                existingDocKeys.add(dedupeKey)
-                docByNumber[normKey(docNumber)] = finalDoc
-                touchedFyKeys.add(fyKey)
+                if (existingDocIdx != null && existingMatch != null) {
+                    val didChange = existingMatch.workDetails != finalDoc.workDetails ||
+                        existingMatch.notes != finalDoc.notes ||
+                        existingMatch.customTerms != finalDoc.customTerms ||
+                        existingMatch.internalNote != finalDoc.internalNote ||
+                        existingMatch.lines.size != finalDoc.lines.size ||
+                        existingMatch.lines.indices.any { i ->
+                            existingMatch.lines[i].description != finalDoc.lines[i].description ||
+                                existingMatch.lines[i].unit != finalDoc.lines[i].unit
+                        }
+                    if (didChange) {
+                        mergedDocs[existingDocIdx] = finalDoc
+                        docsUpdated++
+                        touchedFyKeys.add(fyKey)
+                    } else {
+                        duplicatesSkipped++
+                    }
+                } else {
+                    mergedDocs.add(finalDoc)
+                    existingDocIndexByKey[dedupeKey] = mergedDocs.lastIndex
+                    docsAdded++
+                    touchedFyKeys.add(fyKey)
+                }
+                docByNumber[normKey(docNumber)] = if (existingDocIdx != null) mergedDocs[existingDocIdx] else finalDoc
                 if (sampleDocNumbers.size < 5) sampleDocNumbers.add(docNumber)
-                docsAdded++
 
                 // Track max invoice number sequence per firm/FY/docType
                 val seq = parseTrailingSeq(docNumber)
@@ -627,6 +707,10 @@ object FreeGstBillingImporter {
         if (expensesCount > 0) warnings.add("$expensesCount expense entry(ies) skipped (not in CrewBook GST schema).")
         if (purchasesCount > 0) warnings.add("$purchasesCount purchase entry(ies) skipped (not in CrewBook GST schema).")
 
+        val primarySettings = settingsByFirm[primaryFirmId] ?: existing.settings.forFirm(primaryFirmId)
+        val previewFy = maxSeqByFirmFy[primaryFirmId]?.keys?.maxOrNull() ?: currentFy
+        val nextInvNumber = GstTaxEngine.peekNextDocNumber(primarySettings, GstDocType.TAX_INVOICE, previewFy)
+
         return FreeGstImportPlan(
             sourceVersion = sourceVersion,
             exportedAt = exportedAt,
@@ -636,9 +720,13 @@ object FreeGstBillingImporter {
             partiesAdded = partiesAdded,
             itemsAdded = itemsAdded,
             docsAdded = docsAdded,
+            docsUpdated = docsUpdated,
             paymentsAdded = paymentsAdded,
             duplicatesSkipped = duplicatesSkipped,
             nextInvoiceSeq = highestInvSeq + 1,
+            nextInvoiceNumber = nextInvNumber,
+            openingBankBalance = importedOpeningBank,
+            openingCashBalance = importedOpeningCash,
             warnings = warnings,
             mergedSettings = existing.settings.copy(byFirm = settingsByFirm, updatedAtMs = now),
             mergedParties = mergedParties,

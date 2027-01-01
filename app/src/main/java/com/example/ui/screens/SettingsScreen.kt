@@ -316,13 +316,13 @@ fun SettingsScreen(
                 tools = listOf(
                     HubToolEntry(
                         icon = Icons.Rounded.Description,
-                        title = "GST Billing & Inventory",
-                        subtitle = "Tax Invoices, Quotes, BOS, Credit Notes, Ledgers & Stock",
+                        title = "Invoices, Books & Stock",
+                        subtitle = "Clean A4 Invoices, Quotes, Party Ledgers, Cash Book & Stock",
                         tone = CategoryTone.EMERALD,
                         badgeText = if (gstAlertCount > 0) "$gstAlertCount alert${if (gstAlertCount == 1) "" else "s"}" else "NEW",
                         badgeIsWarning = gstAlertCount > 0,
                         testTag = "settings_gst_billing_row",
-                        keywords = "gst tax invoice quotation bill of supply credit note challan ledger stock inventory hsn sac cgst sgst igst",
+                        keywords = "invoice quotation bill of supply credit note challan ledger cash bank books stock inventory",
                         onClick = onOpenGstBilling
                     ),
                     HubToolEntry(

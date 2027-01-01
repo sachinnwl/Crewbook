@@ -10,6 +10,26 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "5.0",
+            versionCode = 36,
+            date = "01 Jan 2027",
+            changes = listOf(
+                "Service Provider vs. Trader Firm Mode: Switch each firm independently between clean Service Provider (hides stock, POs, and debit note clutter) and Trader / Material Supply (unlocks full inventory, POs, purchase bills, debit notes, free qty, secondary units, and barcode/SKU lookup).",
+                "5 Invoice Layouts × 8 Color Themes: Minimal, Classic, Modern, Boxed Grid, and Tally Style with 8 matched palettes on both Android PDF and Desktop live split preview, plus Copy Stamps and CANCELLED watermarks.",
+                "Complete Sharing & Billing Suite: Direct WhatsApp PDF share, Email share, system A4 print, Copy Payment Summary (with UPI link), Tax Invoice / Bill of Supply / Quotation / Delivery Challan always enabled for every firm, Sales Orders, Proforma Invoices, Credit Notes (Good vs. Damaged), whole-bill discounts, round-off modes, and exact CGST/SGST/UTGST/IGST."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "4.9",
+            versionCode = 35,
+            date = "01 Jan 2027",
+            changes = listOf(
+                "Clean Invoices, Books & Stock: Streamlined billing to match Free-GST-Billing-Software — exact bill numbering (e.g., INV/2026-27/0076), warm-stone Minimalist A4 PDF layout, Work Details bar, per-line descriptions, dd-Mon-yyyy dates, and auto-hidden zero tax/discount/HSN columns.",
+                "Desktop Split Live-Preview Invoice Editor: Side-by-side form and real-time A4 preview updating on every keystroke with one-click Save & Print / PDF.",
+                "Opening Bank & Cash Books + Non-Destructive Enrichment: Imports opening bank/cash balances, print preferences, and numbering rules from backups; re-importing safely fills missing Work Details and line descriptions without duplicating bills."
+            )
+        ),
+        AppReleaseNote(
             versionName = "4.8",
             versionCode = 34,
             date = "01 Jan 2027",

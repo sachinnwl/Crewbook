@@ -158,6 +158,7 @@ class FreeGstBillingImporterTest {
         assertEquals(2, plan.docsAdded)
         assertEquals(0, plan.duplicatesSkipped)
         assertEquals(76, plan.nextInvoiceSeq)
+        assertEquals("INV/2026-27/0076", plan.nextInvoiceNumber)
 
         val fs = plan.mergedSettings.byFirm["vedant_eng"]
         assertNotNull(fs)
@@ -181,8 +182,9 @@ class FreeGstBillingImporterTest {
         assertEquals(7951.14, inv74.sgstTotal, 0.01)
         assertEquals(-0.28, inv74.roundOff, 0.01)
         assertEquals(104248.0, inv74.grandTotal, 0.01)
-        assertTrue(inv74.notes.startsWith("PF AND ESIC REIMBURSEMENT NOVEMBER 2026"))
-        assertTrue(inv74.notes.contains("Employers Share Rs 59716"))
+        assertEquals("PF AND ESIC REIMBURSEMENT NOVEMBER 2026", inv74.workDetails)
+        assertEquals("All Compliance Related Documents Attached with invoice", inv74.notes)
+        assertTrue(inv74.lines[0].description.startsWith("Employers Share Rs 59716"))
 
         val inv75 = plan.mergedDocuments.first { it.docNumber == "INV/2026-27/0075" }
         assertEquals(854743.0, inv75.taxableTotal, 0.01)
@@ -191,20 +193,47 @@ class FreeGstBillingImporterTest {
         assertEquals(0.0, inv75.roundOff, 0.01)
         assertEquals(854743.0, inv75.grandTotal, 0.01)
 
-        // Re-importing the exact same backup must be idempotent (0 new duplicates added)
-        val existingAfterFirst = GstBillingSnapshot(
+        // Re-importing over older docs missing workDetails / line description enriches cleanly without duplicating
+        val legacyDocs = plan.mergedDocuments.map { d ->
+            if (d.docNumber == "INV/2026-27/0074") {
+                d.copy(
+                    workDetails = "",
+                    customTerms = "",
+                    notes = "",
+                    lines = d.lines.map { it.copy(description = "") }
+                )
+            } else d
+        }
+        val legacySnapshot = GstBillingSnapshot(
             settings = plan.mergedSettings,
             parties = plan.mergedParties,
             items = plan.mergedItems,
-            documents = plan.mergedDocuments,
+            documents = legacyDocs,
             payments = plan.mergedPayments
         )
-        val secondPass = FreeGstBillingImporter.previewAndMap(sampleBackupJson, existingAfterFirst, listOf(vedantFirm))
-        assertEquals(0, secondPass.partiesAdded)
-        assertEquals(0, secondPass.itemsAdded)
-        assertEquals(0, secondPass.docsAdded)
-        assertTrue(secondPass.duplicatesSkipped >= 7)
-        assertEquals(76, secondPass.nextInvoiceSeq)
+        val enrichPass = FreeGstBillingImporter.previewAndMap(sampleBackupJson, legacySnapshot, listOf(vedantFirm))
+        assertEquals(0, enrichPass.docsAdded)
+        assertTrue(enrichPass.docsUpdated >= 1)
+        val enriched74 = enrichPass.mergedDocuments.first { it.docNumber == "INV/2026-27/0074" }
+        assertEquals("PF AND ESIC REIMBURSEMENT NOVEMBER 2026", enriched74.workDetails)
+        assertEquals("All Compliance Related Documents Attached with invoice", enriched74.notes)
+        assertTrue(enriched74.lines[0].description.startsWith("Employers Share Rs 59716"))
+
+        // 3rd pass over already-enriched docs must be fully idempotent (0 added, 0 updated)
+        val existingAfterEnrich = GstBillingSnapshot(
+            settings = enrichPass.mergedSettings,
+            parties = enrichPass.mergedParties,
+            items = enrichPass.mergedItems,
+            documents = enrichPass.mergedDocuments,
+            payments = enrichPass.mergedPayments
+        )
+        val thirdPass = FreeGstBillingImporter.previewAndMap(sampleBackupJson, existingAfterEnrich, listOf(vedantFirm))
+        assertEquals(0, thirdPass.partiesAdded)
+        assertEquals(0, thirdPass.itemsAdded)
+        assertEquals(0, thirdPass.docsAdded)
+        assertEquals(0, thirdPass.docsUpdated)
+        assertTrue(thirdPass.duplicatesSkipped >= 7)
+        assertEquals(76, thirdPass.nextInvoiceSeq)
     }
 
     @Test
@@ -218,6 +247,8 @@ class FreeGstBillingImporterTest {
         assertEquals(3, plan.itemsAdded)
         assertEquals(2, plan.docsAdded)
         assertEquals(76, plan.nextInvoiceSeq)
+        assertEquals("INV/2026-27/0076", plan.nextInvoiceNumber)
+        assertEquals(170818.84, plan.openingBankBalance, 0.01)
         assertEquals(104248.0, plan.mergedDocuments.first { it.docNumber == "INV/2026-27/0074" }.grandTotal, 0.01)
         assertEquals(854743.0, plan.mergedDocuments.first { it.docNumber == "INV/2026-27/0075" }.grandTotal, 0.01)
     }

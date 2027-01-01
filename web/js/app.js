@@ -869,7 +869,7 @@ const ROUTE_META = {
   rates_compliance: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "COMPLIANCE_RATES") },
   uploads: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "MANDAYS") },
   importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
-  gst_billing: { title: "GST Billing & Inventory", render: (el) => renderGstBilling(el, ctx) },
+  gst_billing: { title: "Invoices, Books & Stock", render: (el) => renderGstBilling(el, ctx) },
   ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
   profit: { title: "Site Expenses & Profit", render: (el) => renderSiteProfit(el, ctx) },
   rules: { title: "Statutory Rules (2026)", render: (el) => renderDeductionRules(el, ctx) },
@@ -960,7 +960,7 @@ function renderSidebar() {
     {
       label: "Client & Billing",
       items: [
-        ["gst_billing", "GST Billing & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : ""; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
+        ["gst_billing", "Invoices, Books & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : ""; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
         ["ra_bills", "Client RA Bills", overdueRa ? `${overdueRa}` : "", overdueRa ? "danger" : ""],
         ["profit", "Expenses & Profit", "", ""]
       ]
@@ -1110,7 +1110,7 @@ const renderQuickJumpList = (query = "") => {
 
   const quickActions = [
     { kind: "action", id: "new_worker", icon: "crew", tone: "tone-indigo", title: "Add New Worker", sub: "Open onboarding form immediately", badge: "Action" },
-    { kind: "action", id: "new_gst_doc", icon: "gst_billing", tone: "tone-amber", title: "New GST Invoice / Quotation", sub: "Jump to GST Billing & Inventory", badge: "Action" },
+    { kind: "action", id: "new_gst_doc", icon: "gst_billing", tone: "tone-amber", title: "New Invoice / Quotation", sub: "Jump to Invoices, Books & Stock", badge: "Action" },
     { kind: "action", id: "run_actual", icon: "sheets", tone: "tone-emerald", title: "Run Salary Sheet", sub: "Open monthly Actual / Compliance payroll sheet", badge: "Action" },
     { kind: "action", id: "record_adv", icon: "advances", tone: "tone-sky", title: "Record Advance / Payout", sub: "Jump to Advances & Bulk Payout", badge: "Action" },
     { kind: "action", id: "clean_sites", icon: "site_command", tone: "tone-emerald", title: "Clean Site Typos & Verify Firms", sub: "Audit and normalize all site names", badge: "Tool" }
@@ -1178,9 +1178,9 @@ const renderQuickJumpList = (query = "") => {
     { label: "Modules", items: routeHits, pillCls: "", tone: null, icon: null },
     { label: "Crew Directory", items: workerHits, pillCls: "ok", tone: "tone-indigo", icon: "crew" },
     { label: "Sites", items: siteHits, pillCls: "", tone: "tone-sky", icon: "site_command" },
-    { label: "GST Invoices & Documents", items: gstDocHits, pillCls: "warn", tone: "tone-amber", icon: "gst_billing" },
-    { label: "GST Parties", items: gstPartyHits, pillCls: "", tone: "tone-amber", icon: "crew" },
-    { label: "GST Items & Stock", items: gstItemHits, pillCls: "", tone: "tone-amber", icon: "skills" }
+    { label: "Invoices & Bills", items: gstDocHits, pillCls: "warn", tone: "tone-amber", icon: "gst_billing" },
+    { label: "Parties & Ledgers", items: gstPartyHits, pillCls: "", tone: "tone-amber", icon: "crew" },
+    { label: "Items & Stock", items: gstItemHits, pillCls: "", tone: "tone-amber", icon: "skills" }
   ].filter((g) => g.items.length > 0);
 
   qjItems = groups.flatMap((g) => g.items);

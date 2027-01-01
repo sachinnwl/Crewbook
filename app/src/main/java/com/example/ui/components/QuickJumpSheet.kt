@@ -113,9 +113,9 @@ fun QuickJumpPaletteDialog(
         )
         all += QuickJumpEntry(
             id = "act_gst", group = "Quick Actions",
-            title = "New GST Invoice / Quotation", subtitle = "Open GST Billing & Inventory",
+            title = "New Invoice / Quotation", subtitle = "Open Invoices, Books & Stock",
             badge = "Action", icon = Icons.Rounded.ReceiptLong, tone = CategoryTone.AMBER,
-            searchText = "new gst tax invoice quotation bill of supply credit note challan billing",
+            searchText = "new invoice quotation bill of supply credit note challan books stock",
             onSelect = { onDismiss(); onNavigate(Routes.GST_BILLING) }
         )
         all += QuickJumpEntry(
@@ -139,7 +139,7 @@ fun QuickJumpPaletteDialog(
             Triple(Routes.EMPLOYEES, "Crew Directory", Icons.Rounded.Groups to CategoryTone.INDIGO),
             Triple(Routes.SHEETS, "Salary Sheets", Icons.Rounded.Assessment to CategoryTone.EMERALD),
             Triple(Routes.SLIPS, "Salary Slips", Icons.Rounded.Description to CategoryTone.EMERALD),
-            Triple(Routes.GST_BILLING, "GST Billing & Inventory", Icons.Rounded.ReceiptLong to CategoryTone.AMBER),
+            Triple(Routes.GST_BILLING, "Invoices, Books & Stock", Icons.Rounded.ReceiptLong to CategoryTone.AMBER),
             Triple(Routes.SITE_COMMAND, "Site Command Center", Icons.Rounded.LocationCity to CategoryTone.SKY),
             Triple(Routes.HIRING_BOARD, "Client Hiring Board", Icons.Rounded.WorkOutline to CategoryTone.INDIGO),
             Triple(Routes.HR_LETTERS, "HR Letters & Gate Passes", Icons.Rounded.Badge to CategoryTone.INDIGO),

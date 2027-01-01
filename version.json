@@ -1,11 +1,12 @@
 {
-  "versionCode": 34,
-  "versionName": "4.8",
+  "versionCode": 36,
+  "versionName": "5.0",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v4.8 (Build 34): Accurate Skill Card Sync status (shows Synced ✓ once matching, Sync N only for drifted workers) and strict firm/site scope retention across sync, assign, and live refreshes.",
+  "releaseNotes": "CrewBook v5.0 (Build 36): Full Free-GST-Billing-Software parity across Android & Desktop — per-firm Service Provider vs. Trader switch, 5 invoice layouts × 8 color themes, direct WhatsApp/Email/Print/Copy sharing, POs, Purchase Bills, Debit Notes, secondary units, free qty, and exact CGST/SGST/UTGST/IGST.",
   "changes": [
-    "Accurate Skill Sync Status: Compares every assigned worker's actual/compliance rates and 7-part breakup against the card — shows a green Synced badge when up to date and only Sync N for workers who actually differ.",
-    "Zero Scope Reset on Skill Sync & Assign: Syncing, assigning, customizing, or deleting skill cards keeps the active firm and site locked across live Firestore refreshes."
+    "Per-Firm Service Provider vs. Trader Mode: Service firms hide inventory/PO clutter while keeping Tax Invoice, Bill of Supply, Quotation & Delivery Challan. Trader firms unlock full material inventory, POs, Purchase Bills, Debit Notes, free qty, secondary units & barcode/SKU lookup.",
+    "5 Invoice Layouts × 8 Color Themes: Minimal, Classic, Modern, Boxed Grid & Tally Style with 8 synced color palettes across Android PDF and Desktop live preview, plus copy stamps and CANCELLED watermarks.",
+    "Complete Sharing & Exact Tax Engine: Direct WhatsApp PDF share, Email share, system A4 print, Copy Payment Summary, whole-bill discounts, round-off modes, and exact CGST/SGST/UTGST/IGST without filing clutter."
   ],
   "publishedAt": "2027-01-01"
 }
