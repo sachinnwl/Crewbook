@@ -218,6 +218,85 @@ fun DeductionConfigScreen(
                 }
             }
 
+            // v5.5 State Presets + Live What-If & 50% Wage Code Preview
+            item {
+                val sampleGross = 20000.0
+                val sampleBasicDa = 9000.0 // 45% to clearly illustrate 50% Wage Code check
+                val draftRule = com.example.util.StatutoryRuleVersion(
+                    pfWageCap = pfWageCap.toDoubleOrNull() ?: 25000.0,
+                    pfEmpPct = pfPercent.toDoubleOrNull() ?: 12.0,
+                    esiWageCap = esicWageCap.toDoubleOrNull() ?: 21000.0,
+                    esiEmpPct = esicPercent.toDoubleOrNull() ?: 0.75,
+                    wageCode50Enabled = applyFiftyPctWageRule,
+                    wageCodeFloorPct = 50.0
+                )
+                val baselineRule = com.example.util.StatutoryRuleVersion(
+                    pfWageCap = baseConfig.pfWageCap,
+                    pfEmpPct = baseConfig.pfPercent,
+                    esiWageCap = baseConfig.esicWageCap,
+                    esiEmpPct = baseConfig.esicPercent,
+                    wageCode50Enabled = baseConfig.applyFiftyPctWageRule,
+                    wageCodeFloorPct = 50.0
+                )
+                val impact = com.example.util.CrewBookRuleEngine.previewRuleImpact(sampleGross, sampleBasicDa, baselineRule, draftRule)
+                RuleCard(title = "State Presets & Live What-If Preview") {
+                    Text(
+                        "Past closed payrolls stay locked to their saved slips. Tap a state preset to prefill PT & MLWF rules:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
+                        com.example.util.CrewBookRuleEngine.STATE_PRESETS.forEach { preset ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    ptrcEnabled = preset.ptrcEnabled
+                                    ptrcMode = "SLAB"
+                                    ptrcSlabLow = PayrollFormatters.formatNumber(preset.ptrcSlabLow)
+                                    ptrcSlabMid = PayrollFormatters.formatNumber(preset.ptrcSlabMid)
+                                    ptrcSlabMidAmt = PayrollFormatters.formatNumber(preset.ptrcSlabMidAmt)
+                                    ptrcSlabHighAmt = PayrollFormatters.formatNumber(preset.ptrcSlabHighAmt)
+                                    ptrcFebAmount = PayrollFormatters.formatNumber(preset.ptrcFebAmount)
+                                    ptrcFemaleExemption = PayrollFormatters.formatNumber(preset.ptrcFemaleExemption)
+                                    mlwfEnabled = preset.mlwfEnabled
+                                    mlwfEmployeeAmount = PayrollFormatters.formatNumber(preset.mlwfEmpAmount)
+                                    mlwfEmployerAmount = PayrollFormatters.formatNumber(preset.mlwfErAmount)
+                                },
+                                label = { Text(preset.statePreset, maxLines = 1) }
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Sample ₹20,000 Gross (₹9,000 Basic+DA = ${impact.wageCodeCheck.ratioPct}%)",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "PF Emp: ${PayrollFormatters.formatInr(impact.oldPfEmp)} → ${PayrollFormatters.formatInr(impact.newPfEmp)}  |  ESI Emp: ${PayrollFormatters.formatInr(impact.newEsiEmp)}  |  Net Δ: ${PayrollFormatters.formatInr(impact.deltaNet)}",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            if (impact.wageCodeCheck.isBelowFloor) {
+                                Text(
+                                    if (applyFiftyPctWageRule) "50% Wage Code ON — add-back ${PayrollFormatters.formatInr(impact.wageCodeCheck.addBackAmount)} applied to PF wage base."
+                                    else "50% Wage Code check: Basic+DA is below 50% (shortfall ${PayrollFormatters.formatInr(impact.wageCodeCheck.addBackAmount)}).",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // EPFO / PF Rules
             item {
                 ToggleRuleCard(

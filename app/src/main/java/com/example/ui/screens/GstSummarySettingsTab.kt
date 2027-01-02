@@ -514,6 +514,41 @@ fun GstSummarySettingsTab(
             }
         }
 
+        // v5.5 Future-Proof Tax Rules, GST 2.0 Slabs & 1-Click CA Pack
+        item {
+            val gstrItc = remember(snapshot.documents, snapshot.purchases, selectedFirmId, monthKey) {
+                val fDocs = snapshot.documents.filter { selectedFirmId.isBlank() || it.firmId == selectedFirmId }
+                val fPurchases = snapshot.purchases.filter { selectedFirmId.isBlank() || it.firmId == selectedFirmId }
+                com.example.util.CrewBookRuleEngine.computeGstrSummaryAndItc(fDocs, fPurchases, monthKey)
+            }
+            GstTaxSlabsAndCaPackCard(
+                firmName = selectedFirm?.companyName ?: "All Firms",
+                monthKey = monthKey,
+                settings = loadedSettings,
+                gstrItc = gstrItc,
+                onSaveRuleSettings = { updated ->
+                    if (selectedFirmId.isNotBlank()) onSaveFirmSettings(selectedFirmId, updated)
+                },
+                onExportCaPackCsv = {
+                    val fDocs = snapshot.documents.filter { selectedFirmId.isBlank() || it.firmId == selectedFirmId }
+                    val fPurchases = snapshot.purchases.filter { selectedFirmId.isBlank() || it.firmId == selectedFirmId }
+                    val csv = com.example.util.CrewBookRuleEngine.buildCaPackCsv(
+                        firmName = selectedFirm?.companyName ?: "All Firms",
+                        monthKey = monthKey,
+                        salesDocs = fDocs,
+                        purchaseBills = fPurchases,
+                        slips = emptyList()
+                    )
+                    val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = "text/csv"
+                        putExtra(android.content.Intent.EXTRA_SUBJECT, "CrewBook CA Pack — ${selectedFirm?.companyName ?: "Group"} ($monthKey)")
+                        putExtra(android.content.Intent.EXTRA_TEXT, csv)
+                    }
+                    context.startActivity(android.content.Intent.createChooser(sendIntent, "Share CA Pack CSV"))
+                }
+            )
+        }
+
         // Free-GST-Billing Importer
         item {
             Surface(

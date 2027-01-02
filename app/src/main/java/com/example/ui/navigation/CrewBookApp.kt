@@ -943,6 +943,37 @@ fun CrewBookApp(
                                 overdueInvoices = cockpitOverdue
                             )
                         }
+                        val groupPnl = remember(firms, gstSnapshot, slipsList, employeesList) {
+                            com.example.util.CrewBookRuleEngine.computeGroupPnlRollup(
+                                firms = firms,
+                                docs = gstSnapshot.documents,
+                                payments = gstSnapshot.payments,
+                                slips = slipsList,
+                                items = gstSnapshot.items,
+                                employees = employeesList,
+                                settingsByFirm = gstSnapshot.settings.byFirm,
+                                todayIso = PayrollFormatters.todayIso()
+                            )
+                        }
+                        val calFirm = firms.firstOrNull { it.id == activeFirmScope } ?: firms.firstOrNull()
+                        val calFirmSettings = calFirm?.let { gstSnapshot.settings.forFirm(it.id, it.gstNumber) }
+                        val calDoneKeys = remember(calFirmSettings?.filingChecksJson, currentMonthKey) {
+                            runCatching {
+                                val raw = calFirmSettings?.filingChecksJson.orEmpty()
+                                if (raw.isBlank()) emptySet<String>()
+                                else {
+                                    val arr = org.json.JSONObject(raw).optJSONArray(currentMonthKey) ?: org.json.JSONArray()
+                                    (0 until arr.length()).map { arr.optString(it) }.toSet()
+                                }
+                            }.getOrDefault(emptySet())
+                        }
+                        val calendarItems = remember(currentMonthKey, calDoneKeys) {
+                            com.example.util.CrewBookRuleEngine.buildMonthlyOwnerCalendar(
+                                monthKey = currentMonthKey,
+                                completedKeys = calDoneKeys,
+                                todayIso = PayrollFormatters.todayIso()
+                            )
+                        }
                         DashboardScreen(
                             summary = dashboardSummary,
                             firms = firms,
@@ -953,6 +984,21 @@ fun CrewBookApp(
                             anomalies = anomalies,
                             siteHubRows = siteHubRows,
                             cockpit = cockpit,
+                            groupPnl = groupPnl,
+                            calendarItems = calendarItems,
+                            onToggleCalendarItem = { itemKey ->
+                                if (calFirm != null && calFirmSettings != null) {
+                                    val nextSet = if (itemKey in calDoneKeys) calDoneKeys - itemKey else calDoneKeys + itemKey
+                                    val rootObj = runCatching {
+                                        if (calFirmSettings.filingChecksJson.isBlank()) org.json.JSONObject()
+                                        else org.json.JSONObject(calFirmSettings.filingChecksJson)
+                                    }.getOrDefault(org.json.JSONObject())
+                                    val arr = org.json.JSONArray()
+                                    nextSet.forEach { arr.put(it) }
+                                    rootObj.put(currentMonthKey, arr)
+                                    gstViewModel.saveFirmSettings(calFirm.id, calFirmSettings.copy(filingChecksJson = rootObj.toString()))
+                                }
+                            },
                             onSelectFirm = viewModel::setSelectedFirm,
                             onOpenBilling = {
                                 billingHubTab = BillingHubTab.DOCUMENTS

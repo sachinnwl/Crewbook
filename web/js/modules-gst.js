@@ -11,6 +11,12 @@ import {
   exactDaysBetween
 } from "./v54-bridges.js";
 import {
+  resolveActiveGstSlabs,
+  parseSlabsCsv,
+  computeGstrSummaryAndItc,
+  buildCaPackCsv
+} from "./v55-rules.js";
+import {
   GST_DOC_ID_SETTINGS,
   GST_DOC_ID_PARTIES,
   GST_DOC_ID_ITEMS,
@@ -2156,10 +2162,40 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
         <div style="display:flex;gap:8px">
           <input type="file" id="gs-import-file" accept=".json,application/json" style="display:none" />
           <button class="btn btn-sm" id="gs-import-json">Import JSON</button>
-          <button class="btn btn-sm" id="gs-export-json">Export JSON (v5.1)</button>
+          <button class="btn btn-sm" id="gs-export-json">Export JSON (v5.5)</button>
         </div>
       </div>
     </div>
+
+    ${(() => {
+      const mKey = ctx.month || new Date().toISOString().slice(0, 7);
+      const fDocs = (gst.documents || []).filter((d) => !firm?.id || d.firmId === firm.id);
+      const fPurchases = (gst.purchases || []).filter((p) => !firm?.id || p.firmId === firm.id);
+      const gstr = computeGstrSummaryAndItc(fDocs, fPurchases, mKey);
+      const slabsStr = String(fs.gstSlabsCsv || "0,5,18,40");
+      return `
+      <div class="card" style="margin-top:12px;border:1px solid var(--border)">
+        <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">
+          <div>
+            <h3 class="card-title" style="margin:0">Tax Rules, GST 2.0 Slabs &amp; CA Pack</h3>
+            <div class="muted" style="font-size:11px">Older invoices stay locked to their saved tax rates. Changes apply only to new drafts.</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" id="gs-ca-pack">Download CA Pack CSV (${escHtml(mKey)})</button>
+        </div>
+        <div class="form-grid" style="margin-bottom:10px">
+          <label class="field">Active GST Slabs % (comma-separated)<input class="input mono" id="gs-slabs-csv" value="${escHtml(slabsStr)}" placeholder="0,5,18,40" /></label>
+          <label class="field" style="justify-content:center"><span class="row small" style="cursor:pointer;margin-top:16px"><input type="checkbox" id="gs-legacy-slabs" ${fs.includeLegacySlabs ? "checked" : ""} /> Show legacy 12% &amp; 28% on new drafts</span></label>
+          <label class="field">E-Way Bill Threshold (₹)<input class="input mono" type="number" id="gs-eway-lim" value="${Number(fs.ewayThreshold ?? 50000)}" /></label>
+          <label class="field">TDS 194C Ind/HUF %<input class="input mono" type="number" step="0.1" id="gs-tds-ind" value="${Number(fs.tds194cIndPct ?? 1)}" /></label>
+          <label class="field">TDS 194C Company/Firm %<input class="input mono" type="number" step="0.1" id="gs-tds-co" value="${Number(fs.tds194cCoPct ?? 2)}" /></label>
+        </div>
+        <div class="grid-3" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px">
+          <div class="stat-tile" style="border:1px solid var(--border);padding:8px 10px"><div class="muted" style="font-size:11px">Output GST (${escHtml(mKey)})</div><div class="mono bold">${fmtInr(gstr.totalOutputTax)}</div></div>
+          <div class="stat-tile" style="border:1px solid var(--border);padding:8px 10px"><div class="muted" style="font-size:11px">Purchase ITC</div><div class="mono bold" style="color:var(--success)">${fmtInr(gstr.totalItc)}</div></div>
+          <div class="stat-tile" style="border:1px solid var(--border);padding:8px 10px"><div class="muted" style="font-size:11px">Net GST Payable</div><div class="mono bold" style="color:var(--primary)">${fmtInr(gstr.netTaxPayable)}</div></div>
+        </div>
+      </div>`;
+    })()}
   `;
 
   body.querySelectorAll("[data-gslayout]").forEach((b) => {
@@ -2246,13 +2282,34 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
       showSystemGeneratedNote: body.querySelector("#gs-t-sysn").checked,
       signatureLabel: body.querySelector("#gs-siglbl").value.trim() || "AUTHORIZED SIGNATORY",
       declaration: body.querySelector("#gs-decl").value.trim(),
-      terms: body.querySelector("#gs-terms").value.trim()
+      terms: body.querySelector("#gs-terms").value.trim(),
+      gstSlabsCsv: resolveActiveGstSlabs(parseSlabsCsv(body.querySelector("#gs-slabs-csv")?.value || "0,5,18,40")).join(",") || "0,5,18,40",
+      includeLegacySlabs: Boolean(body.querySelector("#gs-legacy-slabs")?.checked),
+      ewayThreshold: Math.max(0, Number(body.querySelector("#gs-eway-lim")?.value ?? 50000) || 50000),
+      tds194cIndPct: Math.min(100, Math.max(0, Number(body.querySelector("#gs-tds-ind")?.value ?? 1) || 1)),
+      tds194cCoPct: Math.min(100, Math.max(0, Number(body.querySelector("#gs-tds-co")?.value ?? 2) || 2))
     };
     const nextSettings = { ...gst.settings, byFirm: { ...(gst.settings.byFirm || {}), [firm.id]: nextFs }, updatedAtMs: Date.now() };
     await saveGstShard(ctx, GST_DOC_ID_SETTINGS, "GST Settings", "GST", { v: 1, ...nextSettings });
     ctx.toast(`Settings saved for ${firm.companyName}.`, "ok");
     renderGstBilling(rootEl, ctx);
   };
+
+  body.querySelector("#gs-ca-pack")?.addEventListener("click", () => {
+    const mKey = ctx.month || new Date().toISOString().slice(0, 7);
+    const fDocs = (gst.documents || []).filter((d) => !firm?.id || d.firmId === firm.id);
+    const fPurchases = (gst.purchases || []).filter((p) => !firm?.id || p.firmId === firm.id);
+    const fSlips = (ctx.state?.salary_slips || []).filter((s) => !firm?.id || s.firmId === firm.id);
+    const csv = buildCaPackCsv({
+      firmName: firm?.companyName || "All Firms",
+      monthKey: mKey,
+      salesDocs: fDocs,
+      purchaseBills: fPurchases,
+      slips: fSlips
+    });
+    downloadBlob(`CrewBook_CA_Pack_${(firm?.id || "group")}_${mKey}.csv`, csv, "text/csv;charset=utf-8");
+    ctx.toast(`CA Pack CSV downloaded for ${firm?.companyName || "Group"} (${mKey}).`, "ok");
+  });
 
   body.querySelector("#gs-export-json").onclick = () => {
     const backup = JSON.stringify({

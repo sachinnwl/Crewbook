@@ -8,6 +8,7 @@ import {
 } from "./engines.js";
 import { GST_DOC_ID_SETTINGS, defaultFirmSettings, derivePanFromGstin, getFirmSettings } from "./gst-engine.js";
 import { buildTaxInvoiceFromRaBill } from "./v54-bridges.js";
+import { STATE_PRESETS, previewRuleImpact } from "./v55-rules.js";
 
 function suggestFirmShortCode(name) {
   const words = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -714,6 +715,28 @@ export function renderDeductionRules(el, ctx) {
         </div>
       </div>
 
+      ${(() => {
+        const preview = previewRuleImpact(
+          20000,
+          9000,
+          { pfWageCap: num(cfg.pfWageCap, 25000), pfEmpPct: num(cfg.pfPercent, 12), esiWageCap: num(cfg.esicWageCap, 21000), esiEmpPct: num(cfg.esicPercent, 0.75), wageCode50Enabled: Boolean(cfg.applyFiftyPctWageRule), wageCodeFloorPct: 50 },
+          { pfWageCap: num(cfg.pfWageCap, 25000), pfEmpPct: num(cfg.pfPercent, 12), esiWageCap: num(cfg.esicWageCap, 21000), esiEmpPct: num(cfg.esicPercent, 0.75), wageCode50Enabled: Boolean(cfg.applyFiftyPctWageRule), wageCodeFloorPct: 50 }
+        );
+        return `
+        <div style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2,rgba(37,99,235,0.03))">
+          <div class="row-between" style="flex-wrap:wrap;gap:8px;margin-bottom:8px">
+            <div>
+              <div class="bold small">State Presets &amp; 50% Wage Code Check</div>
+              <div class="muted" style="font-size:11px">Closed salary slips stay permanently locked. Tap a preset to prefill PT &amp; MLWF rules:</div>
+            </div>
+            <div class="row" style="gap:6px;flex-wrap:wrap">
+              ${STATE_PRESETS.map((p) => `<button type="button" class="chip" data-preset="${p.statePreset}">${p.statePreset}</button>`).join("")}
+            </div>
+          </div>
+          <div class="small mono">Sample ₹20,000 Gross (₹9,000 Basic+DA = ${preview.wageCodeCheck.ratioPct}%) • PF Emp ${formatInr(preview.newPfEmp)} • ESI Emp ${formatInr(preview.newEsiEmp)}${preview.wageCodeCheck.isBelowFloor ? ` • <span style="color:var(--warn)">Below 50% Wage Code floor (add-back ${formatInr(preview.wageCodeCheck.addBackAmount)})</span>` : ""}</div>
+        </div>`;
+      })()}
+
       <form id="rule-form" class="form-grid">
         <div class="field full"><div class="card-title">Provident Fund (EPFO)</div></div>
         <div class="field"><label class="row" style="cursor:pointer"><input type="checkbox" name="pfEnabled" ${cfg.pfEnabled ? "checked" : ""} /> Enable PF Deduction</label></div>
@@ -810,6 +833,24 @@ export function renderDeductionRules(el, ctx) {
   };
 
   el.querySelectorAll("[data-rs]").forEach((btn) => { btn.onclick = () => { ruleSheet = btn.dataset.rs; renderDeductionRules(el, ctx); }; });
+  el.querySelectorAll("[data-preset]").forEach((btn) => {
+    btn.onclick = () => {
+      const p = STATE_PRESETS.find((x) => x.statePreset === btn.dataset.preset);
+      const form = el.querySelector("#rule-form");
+      if (!p || !form) return;
+      if (form.ptrcEnabled) form.ptrcEnabled.checked = p.ptrcEnabled;
+      if (form.ptrcSlabLow) form.ptrcSlabLow.value = p.ptrcSlabLow;
+      if (form.ptrcSlabMid) form.ptrcSlabMid.value = p.ptrcSlabMid;
+      if (form.ptrcSlabMidAmt) form.ptrcSlabMidAmt.value = p.ptrcSlabMidAmt;
+      if (form.ptrcSlabHighAmt) form.ptrcSlabHighAmt.value = p.ptrcSlabHighAmt;
+      if (form.ptrcFebAmount) form.ptrcFebAmount.value = p.ptrcFebAmount;
+      if (form.ptrcFemaleExemption) form.ptrcFemaleExemption.value = p.ptrcFemaleExemption;
+      if (form.mlwfEnabled) form.mlwfEnabled.checked = p.mlwfEnabled;
+      if (form.mlwfEmployeeAmount) form.mlwfEmployeeAmount.value = p.mlwfEmpAmount;
+      if (form.mlwfEmployerAmount) form.mlwfEmployerAmount.value = p.mlwfErAmount;
+      ctx.toast?.(`Loaded ${p.label} preset — click Save Rules to apply.`, "ok");
+    };
+  });
   el.querySelector("#rule-reset").onclick = async () => {
     const def = defaultDeductionConfig(fid, ruleSheet);
     const { id, ...data } = def;

@@ -263,6 +263,14 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "5.5", versionCode: 41, date: "02 Jan 2027",
+    changes: [
+      "Future-Proof GST & Statutory Rule Engine: Editable GST 2.0 slabs (0/5/18/40%, optional legacy 12%/28%, custom rates), configurable E-Way Bill threshold (₹50,000 default) & TDS Sec 194C rates (1%/2%), plus 1-tap state presets (MH, KA, GJ, TN, WB) and live What-If & 50% Wage Code preview — historical invoices and closed payroll remain locked.",
+      "Consolidated 3-Firm Group P&L & Cash View: When viewing All Firms, see a read-only rollup across your Trading and Service Provider firms with billed FY, collections, overdue health dots, statutory liability, low-stock alerts, and 1-tap firm switching.",
+      "1-Click CA Pack & Monthly Owner Calendar: Export GSTR-1 outward register + GSTR-3B & Purchase ITC reconciliation + EPF/ESIC/PT/MLWF totals in one CSV, and track India's statutory due dates (7th TDS, 11th GSTR-1, 15th EPF/ESIC, 20th GSTR-3B) with live countdowns."
+    ]
+  },
+  {
     versionName: "5.4", versionCode: 40, date: "02 Jan 2027",
     changes: [
       "1-Tap Billing Bridges & Repeat Invoices: Convert any Salary Sheet (Bill Client), Client RA Bill (Tax Invoice), Quotation, or Delivery Challan straight into a pre-filled GST Tax Invoice (SAC 998519), and clone monthly invoices with fresh sequential numbers, preserved credit terms, and automatic month-name bumping.",

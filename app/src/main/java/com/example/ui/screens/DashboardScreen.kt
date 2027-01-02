@@ -90,6 +90,9 @@ fun DashboardScreen(
     anomalies: List<PayrollAnomaly> = emptyList(),
     siteHubRows: List<SiteHubRow> = emptyList(),
     cockpit: OwnerCockpitSummary = OwnerCockpitSummary(),
+    groupPnl: com.example.util.GroupPnlSummary? = null,
+    calendarItems: List<com.example.util.OwnerCalendarItem> = emptyList(),
+    onToggleCalendarItem: (String) -> Unit = {},
     onSelectFirm: (String) -> Unit,
     onAddEmployee: () -> Unit,
     onGenerateSlip: () -> Unit,
@@ -201,6 +204,27 @@ fun DashboardScreen(
                     onOpenCrew = { onOpenEmployees(false) },
                     onSendReminder = onSendOverdueReminder
                 )
+            }
+
+            // 2b. 3-Firm Consolidated Group P&L & Cash View (when viewing All Firms)
+            if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID && groupPnl != null && groupPnl.rows.size >= 2) {
+                item {
+                    GroupPnlOverviewCard(
+                        summary = groupPnl,
+                        onSelectFirm = onSelectFirm
+                    )
+                }
+            }
+
+            // 2c. Smart Monthly Owner Statutory Calendar (7th/11th/15th/20th)
+            if (calendarItems.isNotEmpty()) {
+                item {
+                    MonthlyOwnerCalendarCard(
+                        monthLabel = monthLabel,
+                        items = calendarItems,
+                        onToggleDone = onToggleCalendarItem
+                    )
+                }
             }
 
             // 5. Payroll Trend & Site Breakdown Mini-Charts

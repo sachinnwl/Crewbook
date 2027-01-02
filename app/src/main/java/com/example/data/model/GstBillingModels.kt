@@ -326,11 +326,28 @@ data class GstFirmSettings(
     val terms: String = "1. Payment due within 30 days of invoice date.\n2. Subject to local jurisdiction.",
     val declaration: String = "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct.",
     val signatureLabel: String = "AUTHORIZED SIGNATORY",
+    val gstSlabsCsv: String = "0,5,18,40",
+    val includeLegacySlabs: Boolean = false,
+    val defaultGstRate: Double = 18.0,
+    val ewayThreshold: Double = 50000.0,
+    val tds194cIndPct: Double = 1.0,
+    val tds194cCoPct: Double = 2.0,
+    val clientPosJson: String = "",
+    val filingChecksJson: String = "",
     val countersByFy: Map<String, Map<String, Int>> = emptyMap()
 ) {
     val isTrader: Boolean get() = businessType == GstFirmBusinessType.TRADER
     val layout: GstInvoiceLayout get() = GstInvoiceLayout.fromId(pdfTemplate)
     val themePalette: GstInvoiceThemePalette get() = GstInvoiceThemes.byId(invoiceTheme)
+
+    fun activeGstSlabs(alwaysInclude: Double? = null): List<Double> {
+        val parsed = com.example.util.CrewBookRuleEngine.parseSlabsCsv(gstSlabsCsv)
+        return com.example.util.CrewBookRuleEngine.resolveActiveGstSlabs(
+            customSlabs = if (includeLegacySlabs) (parsed + listOf(12.0, 28.0)).distinct().sorted() else parsed,
+            includeLegacy = includeLegacySlabs,
+            alwaysIncludeRate = alwaysInclude
+        )
+    }
 
     fun prefixFor(type: GstDocType): String = when (type) {
         GstDocType.TAX_INVOICE -> invoicePrefix.ifBlank { "INV" }

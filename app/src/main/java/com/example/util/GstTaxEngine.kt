@@ -1243,6 +1243,14 @@ object GstTaxEngine {
             o.put("terms", fs.terms)
             o.put("declaration", fs.declaration)
             o.put("signatureLabel", fs.signatureLabel)
+            o.put("gstSlabsCsv", fs.gstSlabsCsv)
+            o.put("includeLegacySlabs", fs.includeLegacySlabs)
+            o.put("defaultGstRate", fs.defaultGstRate)
+            o.put("ewayThreshold", fs.ewayThreshold)
+            o.put("tds194cIndPct", fs.tds194cIndPct)
+            o.put("tds194cCoPct", fs.tds194cCoPct)
+            o.put("clientPosJson", fs.clientPosJson)
+            o.put("filingChecksJson", fs.filingChecksJson)
             val countersObj = JSONObject()
             fs.countersByFy.forEach { (fy, map) ->
                 val fyObj = JSONObject()
@@ -1321,6 +1329,14 @@ object GstTaxEngine {
                     terms = o.optString("terms", ""),
                     declaration = o.optString("declaration", "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct."),
                     signatureLabel = o.optString("signatureLabel", "AUTHORIZED SIGNATORY"),
+                    gstSlabsCsv = o.optString("gstSlabsCsv", "0,5,18,40").ifBlank { "0,5,18,40" },
+                    includeLegacySlabs = o.optBoolean("includeLegacySlabs", false),
+                    defaultGstRate = o.optDouble("defaultGstRate", 18.0).takeIf { it.isFinite() && it in 0.0..100.0 } ?: 18.0,
+                    ewayThreshold = o.optDouble("ewayThreshold", 50000.0).takeIf { it.isFinite() && it >= 0.0 } ?: 50000.0,
+                    tds194cIndPct = o.optDouble("tds194cIndPct", 1.0).takeIf { it.isFinite() && it in 0.0..100.0 } ?: 1.0,
+                    tds194cCoPct = o.optDouble("tds194cCoPct", 2.0).takeIf { it.isFinite() && it in 0.0..100.0 } ?: 2.0,
+                    clientPosJson = o.optString("clientPosJson", ""),
+                    filingChecksJson = o.optString("filingChecksJson", ""),
                     countersByFy = counters
                 )
             }

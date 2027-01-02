@@ -18,6 +18,10 @@ import {
   buildWhatsAppDeepLink,
   buildTaxInvoiceFromSalarySheet
 } from "./v54-bridges.js";
+import {
+  computeGroupPnlRollup,
+  buildMonthlyOwnerCalendar
+} from "./v55-rules.js";
 
 function inScope(ctx, item) {
   const fOk = ctx.firmId === ALL_FIRMS_ID || item.firmId === ctx.firmId;
@@ -149,6 +153,74 @@ export function renderHome(el, ctx) {
         }).join("")}
       </div>` : ""}
     </div>
+
+    ${(() => {
+      if (ctx.firmId !== ALL_FIRMS_ID || firms.length < 2) return "";
+      const gp = computeGroupPnlRollup({
+        firms,
+        docs: gst.documents || [],
+        payments: gst.payments || [],
+        slips: ctx.state.salary_slips || [],
+        items: gst.items || [],
+        employees: ctx.state.employees || [],
+        settingsByFirm: gst.settings?.byFirm || {},
+        todayIso: todayIso()
+      });
+      return `
+      <div class="card" style="padding:16px">
+        <div class="row-between" style="margin-bottom:10px;flex-wrap:wrap;gap:8px">
+          <div>
+            <h3 class="card-title" style="margin:0">Group P&amp;L &amp; Cash (${gp.rows.length} Firms)</h3>
+            <div class="muted" style="font-size:11px">Click any firm row to isolate its books, stock &amp; payroll</div>
+          </div>
+          <div class="row" style="gap:8px;flex-wrap:wrap">
+            <span class="pill info mono">Billed ${formatInr(gp.totalBilledFy)}</span>
+            <span class="pill ok mono">Collected ${formatInr(gp.totalCollected)}</span>
+            <span class="pill ${gp.totalNetCash < 0 ? "danger" : "ok"} mono">Net ${formatInr(gp.totalNetCash)}</span>
+          </div>
+        </div>
+        <div class="col" style="gap:6px">
+          ${gp.rows.map((r) => {
+            const dotColor = r.health === "ROSE" ? "var(--danger)" : r.health === "AMBER" ? "var(--warn)" : "var(--success)";
+            return `<button type="button" class="list-row clickable" data-gp-firm="${esc(r.firmId)}" style="width:100%;text-align:left;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--surface)">
+              <div class="row" style="gap:10px;flex:1;min-width:0">
+                <span style="width:10px;height:10px;border-radius:99px;background:${dotColor};flex-shrink:0"></span>
+                <div style="min-width:0">
+                  <div class="small bold">${esc(r.firmName)} <span class="pill ${r.isTrader ? "warn" : "info"}" style="margin-left:6px">${r.isTrader ? "TRADER" : "SERVICE"}</span></div>
+                  <div class="muted" style="font-size:11px">${r.isTrader ? `Overdue ${formatInr(r.overdueAmount)} • ${r.lowStockCount} low stock` : `Crew ${r.activeCrewCount} • Payroll ${formatInr(r.payrollOut)} • Overdue ${formatInr(r.overdueAmount)}`}</div>
+                </div>
+              </div>
+              <span class="mono bold small" style="color:var(--primary)">${formatInr(r.billedFy)}</span>
+            </button>`;
+          }).join("")}
+        </div>
+      </div>`;
+    })()}
+
+    ${(() => {
+      let checksMap = {};
+      try { checksMap = firmSettings.filingChecksJson ? JSON.parse(firmSettings.filingChecksJson) : {}; } catch { checksMap = {}; }
+      const doneArr = Array.isArray(checksMap[ctx.month]) ? checksMap[ctx.month] : [];
+      const cal = buildMonthlyOwnerCalendar(ctx.month, new Set(doneArr), todayIso());
+      const doneCount = cal.filter((x) => x.status === "DONE").length;
+      return `
+      <div class="card" style="padding:14px">
+        <div class="row-between" style="margin-bottom:8px">
+          <h3 class="card-title" style="margin:0">Monthly Statutory Calendar • ${esc(monthLabel(ctx.month))}</h3>
+          <span class="pill info mono">${doneCount}/${cal.length} filed</span>
+        </div>
+        <div class="grid-5" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px">
+          ${cal.map((c) => {
+            const cls = c.status === "DONE" ? "ok" : c.status === "OVERDUE" ? "danger" : c.status === "DUE_SOON" ? "warn" : "";
+            const lbl = c.status === "DONE" ? "Filed ✓" : c.status === "OVERDUE" ? `${-c.daysLeft}d late` : c.status === "DUE_SOON" ? `In ${c.daysLeft}d` : `${c.dayOfMonth}th`;
+            return `<button type="button" class="stat-tile" data-cal-nav="${esc(c.routeHint)}" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:10px">
+              <div class="row-between"><span class="small bold">${esc(c.title.split(" ")[0])}</span><span class="pill ${cls}">${lbl}</span></div>
+              <div class="muted" style="font-size:11px;margin-top:4px">${esc(c.title)}</div>
+            </button>`;
+          }).join("")}
+        </div>
+      </div>`;
+    })()}
 
     ${(() => {
       const b = ctx.getAiBriefing?.();
@@ -295,6 +367,12 @@ export function renderHome(el, ctx) {
     ctx.navigate("site_command");
   });
   el.querySelector("#cockpit-new-inv")?.addEventListener("click", () => ctx.navigate("billing_hub"));
+  el.querySelectorAll("[data-gp-firm]").forEach((b) => {
+    b.onclick = () => ctx.setScope(b.dataset.gpFirm, ALL_SITES);
+  });
+  el.querySelectorAll("[data-cal-nav]").forEach((b) => {
+    b.onclick = () => ctx.navigate(b.dataset.calNav);
+  });
   el.querySelector("#home-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
   el.querySelector("#empty-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
   el.querySelector("#home-search").oninput = (e) => {

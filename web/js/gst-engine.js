@@ -302,6 +302,14 @@ export function defaultFirmSettings(firmId, gstNumber = "") {
     terms: "1. Payment due within 30 days of invoice date.\n2. Subject to local jurisdiction.",
     declaration: "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct.",
     signatureLabel: "AUTHORIZED SIGNATORY",
+    gstSlabsCsv: "0,5,18,40",
+    includeLegacySlabs: false,
+    defaultGstRate: 18,
+    ewayThreshold: 50000,
+    tds194cIndPct: 1,
+    tds194cCoPct: 2,
+    clientPosJson: "",
+    filingChecksJson: "",
     countersByFy: {}
   };
 }
