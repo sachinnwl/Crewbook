@@ -1,12 +1,12 @@
 {
-  "versionCode": 39,
-  "versionName": "5.3",
+  "versionCode": 40,
+  "versionName": "5.4",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v5.3 (Build 39): Flagship Hub Consolidation & Crisp Fintech Light Redesign across Android and Desktop — unified Billing, Payroll, Compliance, Site Ops, Skills & Rates, and Import Center hubs, new Home | Billing | Crew | Payroll | More bottom bar, streamlined 10-item Desktop sidebar, and Swipe/Zoho Books-inspired royal blue light theme with full dark mode parity.",
+  "releaseNotes": "CrewBook v5.4 (Build 40): Executive Polish & Clutter-Free Refinement across Android and Desktop — Owner Cockpit Home, 1-tap Salary Sheet & RA Bill to GST Invoice bridges, 4-bucket Aging (0-30/31-60/61-90/90+) with overdue follow-up queue, WhatsApp + UPI payment reminders, Repeat/Clone Invoice with smart month bump, Trader Inventory Margin & Low-Stock summary, slimmed 7-row More hub, and smart empty-module hiding.",
   "changes": [
-    "Unified Flagship Hubs (Android & Desktop): Merged overlapping modules into Billing Hub (Invoices & Books, RA Bills, Site Profit), Payroll Hub (Sheets, Slips, Advances, Bank Payout), Compliance Hub (Challan, CLRA, Vault & Calendar, Bonus & Gratuity), Site Ops Hub (Overview, PPE Log, HSE Safety), Skills & Rates Hub, and Import Center — zero clutter, zero broken links.",
-    "One-Tap Navigation Upgrade: Promoted Billing & Payroll to the Android bottom bar (Home | Billing | Crew | Payroll | More) and streamlined the Desktop sidebar from 23 flat links down to 10 crisp destinations across 4 sections.",
-    "Crisp Fintech Light Visual System: Harmonized both Android Material 3 and Desktop CSS around Swipe & Zoho Books aesthetics — electric royal blue accents (#2563EB), pure white cards on cool alabaster (#F6F8FB), hairline borders (#E5EAF2), segmented pill hub tabs, and synced dark mode parity."
+    "1-Tap Billing Bridges & Repeat Invoices: Convert any Salary Sheet (Bill Client), Client RA Bill (Tax Invoice), Quotation, or Delivery Challan straight into a pre-filled GST Tax Invoice (SAC 998519), and clone monthly invoices with fresh sequential numbers, preserved credit terms, and automatic month-name bumping.",
+    "4-Bucket Aging & WhatsApp + UPI Reminders: Split receivables into 0–30, 31–60, 61–90, and 90+ day buckets with an Overdue Follow-Up Queue featuring 1-tap WhatsApp reminders embedded with firm UPI ID and clickable pay links.",
+    "Owner Cockpit & Lean Workspace: Replaced stacked Home cards with one crisp Owner Cockpit (Billed FY, Cashflow, Active Crew or Trader Low-Stock Alerts, Overdue Follow-Up), slimmed Android More/Settings to 7 clean rows, added Trader stock cost/sale/margin insights, and hid empty PPE/Safety tabs until activated."
   ],
   "publishedAt": "2027-01-02"
 }

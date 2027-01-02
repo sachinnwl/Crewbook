@@ -263,6 +263,14 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "5.4", versionCode: 40, date: "02 Jan 2027",
+    changes: [
+      "1-Tap Billing Bridges & Repeat Invoices: Convert any Salary Sheet (Bill Client), Client RA Bill (Tax Invoice), Quotation, or Delivery Challan straight into a pre-filled GST Tax Invoice (SAC 998519), and clone monthly invoices with fresh sequential numbers, preserved credit terms, and automatic month-name bumping.",
+      "4-Bucket Aging & WhatsApp + UPI Reminders: Split receivables into 0–30, 31–60, 61–90, and 90+ day buckets with an Overdue Follow-Up Queue featuring 1-tap WhatsApp reminders embedded with firm UPI ID and clickable pay links.",
+      "Owner Cockpit & Lean Workspace: Replaced stacked Home cards with one unified Owner Cockpit (Billed FY, Cashflow, Active Crew or Trader Low-Stock Alerts, Overdue Follow-Up), added Trader stock cost/sale/margin insights, and hid empty PPE/Safety tabs until activated."
+    ]
+  },
+  {
     versionName: "5.3", versionCode: 39, date: "02 Jan 2027",
     changes: [
       "Unified Flagship Hubs (Android & Desktop): Merged overlapping modules into Billing Hub (Invoices & Books, RA Bills, Site Profit), Payroll Hub (Sheets, Slips, Advances, Bank Payout), Compliance Hub (Challan, CLRA, Vault & Calendar, Bonus & Gratuity), Site Ops Hub (Overview, PPE Log, HSE Safety), Skills & Rates Hub, and Import Center — zero clutter, zero broken links.",

@@ -106,6 +106,8 @@ fun GstBillingScreen(
     salarySlips: List<SalarySlip>,
     currentMonthKey: String,
     isBusy: Boolean,
+    pendingDraft: GstDocument? = null,
+    onConsumePendingDraft: () -> Unit = {},
     onAddFirm: (BusinessProfile, com.example.data.model.GstFirmSettings, () -> Unit) -> Unit = { _, _, done -> done() }
 ) {
     val context = LocalContext.current
@@ -147,6 +149,15 @@ fun GstBillingScreen(
     var deletingPayment by remember { mutableStateOf<GstPayment?>(null) }
     var showAddFirmDialog by remember { mutableStateOf(false) }
     val unassignedCount = remember(snapshot) { viewModel.countUnassigned(snapshot) }
+
+    androidx.compose.runtime.LaunchedEffect(pendingDraft) {
+        if (pendingDraft != null) {
+            if (pendingDraft.firmId.isNotBlank()) activeFirmId = pendingDraft.firmId
+            editingDoc = pendingDraft
+            showDocEditor = true
+            onConsumePendingDraft()
+        }
+    }
 
     val launchNewDoc: (GstDocType) -> Unit = { type ->
         val today = PayrollFormatters.todayIso()
@@ -264,13 +275,15 @@ fun GstBillingScreen(
                         onIssueCreditNote = { inv -> issuingCnInvoice = inv },
                         onDuplicateDoc = { src ->
                             val today = PayrollFormatters.todayIso()
-                            editingDoc = GstTaxEngine.duplicateAsDraft(
-                                doc = src,
-                                newDocId = "",
+                            editingDoc = com.example.util.GstBridgeAndAging.cloneInvoiceForNextCycle(
+                                src = src,
                                 todayIso = today,
-                                dueIso = GstBillingViewModel.addDaysIso(today, 30)
+                                fallbackDueDays = 30
                             )
                             showDocEditor = true
+                        },
+                        onOverdueReminder = { d ->
+                            viewModel.sendOverdueWhatsAppReminder(context, d, firms.firstOrNull { it.id == d.firmId } ?: activeFirm)
                         }
                     )
                     1 -> GstPartiesTab(
@@ -307,7 +320,10 @@ fun GstBillingScreen(
                         kpis = kpis,
                         activeFirmId = activeFirmId,
                         onRecordPayment = { payingDoc = null; showPaymentDialog = true },
-                        onDeletePayment = { deletingPayment = it }
+                        onDeletePayment = { deletingPayment = it },
+                        onSendOverdueReminder = { doc ->
+                            viewModel.sendOverdueWhatsAppReminder(context, doc, firms.firstOrNull { it.id == doc.firmId } ?: activeFirm)
+                        }
                     )
                     4 -> GstSummarySettingsTab(
                         snapshot = snapshot,
@@ -672,7 +688,8 @@ private fun GstDocsTab(
     onRecordPayment: (GstDocument) -> Unit,
     onConvert: (GstDocument, GstDocType) -> Unit,
     onIssueCreditNote: (GstDocument) -> Unit,
-    onDuplicateDoc: (GstDocument) -> Unit
+    onDuplicateDoc: (GstDocument) -> Unit,
+    onOverdueReminder: (GstDocument) -> Unit = {}
 ) {
     var search by remember { mutableStateOf("") }
     var typeFilter by remember { mutableStateOf<GstDocType?>(null) }
@@ -760,7 +777,8 @@ private fun GstDocsTab(
                         onRecordPayment = { onRecordPayment(doc) },
                         onConvert = { target -> onConvert(doc, target) },
                         onIssueCreditNote = { onIssueCreditNote(doc) },
-                        onDuplicate = { onDuplicateDoc(doc) }
+                        onDuplicate = { onDuplicateDoc(doc) },
+                        onOverdueReminder = { onOverdueReminder(doc) }
                     )
                 }
             }
@@ -783,7 +801,8 @@ private fun GstDocCard(
     onRecordPayment: () -> Unit,
     onConvert: (GstDocType) -> Unit,
     onIssueCreditNote: () -> Unit,
-    onDuplicate: () -> Unit
+    onDuplicate: () -> Unit,
+    onOverdueReminder: () -> Unit = {}
 ) {
     var moreMenu by remember { mutableStateOf(false) }
     val isCancelled = doc.status == GstDocStatus.CANCELLED
@@ -918,10 +937,23 @@ private fun GstDocCard(
                                 onClick = { moreMenu = false; onEdit() }
                             )
                             DropdownMenuItem(
-                                text = { Text("Duplicate as Draft") },
+                                text = {
+                                    Text(
+                                        if (doc.docType == GstDocType.TAX_INVOICE || doc.docType == GstDocType.BILL_OF_SUPPLY)
+                                            "Repeat / Clone Invoice"
+                                        else "Duplicate as Draft"
+                                    )
+                                },
                                 leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
                                 onClick = { moreMenu = false; onDuplicate() }
                             )
+                            if (!isCancelled && doc.docType.tracksPayment && doc.balanceDue > 0.5) {
+                                DropdownMenuItem(
+                                    text = { Text("WhatsApp Reminder (UPI)") },
+                                    leadingIcon = { Icon(Icons.Rounded.Chat, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                    onClick = { moreMenu = false; onOverdueReminder() }
+                                )
+                            }
                             if (doc.docType == GstDocType.QUOTATION || doc.docType == GstDocType.PROFORMA) {
                                 DropdownMenuItem(
                                     text = { Text("Convert → Sales Order") },
@@ -934,12 +966,14 @@ private fun GstDocCard(
                                     onClick = { moreMenu = false; onConvert(GstDocType.TAX_INVOICE) }
                                 )
                             }
-                            if (doc.docType == GstDocType.SALES_ORDER) {
-                                DropdownMenuItem(
-                                    text = { Text("Convert → Delivery Challan") },
-                                    leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
-                                    onClick = { moreMenu = false; onConvert(GstDocType.DELIVERY_CHALLAN) }
-                                )
+                            if (doc.docType == GstDocType.SALES_ORDER || doc.docType == GstDocType.DELIVERY_CHALLAN) {
+                                if (doc.docType == GstDocType.SALES_ORDER) {
+                                    DropdownMenuItem(
+                                        text = { Text("Convert → Delivery Challan") },
+                                        leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },
+                                        onClick = { moreMenu = false; onConvert(GstDocType.DELIVERY_CHALLAN) }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Convert → Tax Invoice") },
                                     leadingIcon = { Icon(Icons.Rounded.SwapHoriz, contentDescription = null) },

@@ -122,7 +122,8 @@ fun SalarySheetsScreen(
     onExportPdf: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double, clientBillAmount: Double) -> Unit,
     isTableMode: Boolean = true,
     onTableModeChange: (Boolean) -> Unit = {},
-    onGenerateSlips: (monthYear: String, rows: List<SalarySheetRow>, attendanceToSave: List<AttendanceEntry>) -> Unit
+    onGenerateSlips: (monthYear: String, rows: List<SalarySheetRow>, attendanceToSave: List<AttendanceEntry>) -> Unit,
+    onCreateInvoiceFromSheet: (firm: BusinessProfile, siteLabel: String, monthYear: String, sheetType: SalarySheetType, rows: List<SalarySheetRow>, totals: SalarySheetTotals, serviceChargePercent: Double) -> Unit = { _, _, _, _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     // Salary sheets always operate on a single firm for clean accounting
@@ -570,9 +571,14 @@ fun SalarySheetsScreen(
                             )
                             FilterChip(
                                 selected = false,
-                                onClick = onOpenProfit,
-                                label = { Text("Site Profit", maxLines = 1) },
-                                modifier = Modifier.weight(1f).testTag("sheets_open_profit_chip")
+                                onClick = {
+                                    onCreateInvoiceFromSheet(
+                                        activeFirm, siteLabel, selectedMonth, sheetType,
+                                        computedRows, totals, serviceChargePctDraft
+                                    )
+                                },
+                                label = { Text("Bill Client", maxLines = 1) },
+                                modifier = Modifier.weight(1f).testTag("sheets_bill_client_chip")
                             )
                         }
 

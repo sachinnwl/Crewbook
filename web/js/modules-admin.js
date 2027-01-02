@@ -6,7 +6,8 @@ import {
   parseCustomComponents, serializeCustomComponents, slugifyComponentId,
   exportXlsx, exportCsv, progressRingSvg, maskAadhaar
 } from "./engines.js";
-import { GST_DOC_ID_SETTINGS, defaultFirmSettings, derivePanFromGstin } from "./gst-engine.js";
+import { GST_DOC_ID_SETTINGS, defaultFirmSettings, derivePanFromGstin, getFirmSettings } from "./gst-engine.js";
+import { buildTaxInvoiceFromRaBill } from "./v54-bridges.js";
 
 function suggestFirmShortCode(name) {
   const words = String(name || "").trim().split(/\s+/).filter(Boolean);
@@ -279,6 +280,7 @@ export function renderRaBills(el, ctx) {
                 <td>
                   <div class="row" style="gap:4px;flex-wrap:nowrap">
                     ${due > 0 ? `<button class="btn btn-sm btn-success" data-rapay="${esc(b.id)}">Log Pay</button>` : ""}
+                    <button class="btn btn-sm btn-primary" data-rainv="${esc(b.id)}" title="Create GST Tax Invoice (SAC 998519)">Tax Invoice</button>
                     <button class="btn btn-sm" data-rawa="${esc(b.id)}" title="Copy WhatsApp reminder">WA</button>
                     <button class="btn btn-sm" data-raedit="${esc(b.id)}">Edit</button>
                     <button class="btn btn-sm btn-danger" data-radel="${esc(b.id)}">Del</button>
@@ -314,6 +316,17 @@ export function renderRaBills(el, ctx) {
   });
   el.querySelectorAll("[data-rapay]").forEach((btn) => {
     btn.onclick = () => openRaPaymentModal(ctx, ctx.state.client_ra_bills.find((b) => b.id === btn.dataset.rapay), () => renderRaBills(el, ctx));
+  });
+  el.querySelectorAll("[data-rainv]").forEach((btn) => {
+    btn.onclick = () => {
+      const b = ctx.state.client_ra_bills.find((x) => x.id === btn.dataset.rainv);
+      if (!b) return;
+      const firm = ctx.firms().find((f) => f.id === b.firmId) || ctx.firms()[0];
+      const gst = ctx.getGstState?.() || { settings: {}, parties: [] };
+      const fs = getFirmSettings(gst.settings, firm?.id, firm?.gstNumber);
+      const draft = buildTaxInvoiceFromRaBill(b, firm, fs, gst.parties || [], todayIso());
+      ctx.openInvoiceDraft?.(draft);
+    };
   });
   el.querySelectorAll("[data-rawa]").forEach((btn) => {
     btn.onclick = async () => {

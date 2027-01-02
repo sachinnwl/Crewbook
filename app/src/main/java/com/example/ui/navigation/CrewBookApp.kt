@@ -8,11 +8,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -318,8 +320,11 @@ fun CrewBookApp(
     )
     val gstSnapshot by gstViewModel.snapshot.collectAsStateWithLifecycle()
     val gstSelectedTab by gstViewModel.selectedTab.collectAsStateWithLifecycle()
+    val gstPendingDraft by gstViewModel.pendingInvoiceDraft.collectAsStateWithLifecycle()
     val gstIsBusy by gstViewModel.isBusy.collectAsStateWithLifecycle()
     val gstKpis = remember(gstSnapshot) { gstViewModel.computeKpis(gstSnapshot) }
+    var siteOpsShowPpe by remember { mutableStateOf(false) }
+    var siteOpsShowSafety by remember { mutableStateOf(false) }
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -916,6 +921,28 @@ fun CrewBookApp(
                     }
                 ) {
                     composable(Routes.DASHBOARD) {
+                        val activeFirmScope = if (selectedFirmId == DefaultFirms.ALL_FIRMS_ID) "" else selectedFirmId
+                        val cockpitKpis = remember(gstSnapshot, activeFirmScope) {
+                            gstViewModel.computeKpis(gstSnapshot, activeFirmScope)
+                        }
+                        val cockpitIsTrader = remember(gstSnapshot, activeFirmScope) {
+                            if (activeFirmScope.isNotBlank()) gstSnapshot.settings.forFirm(activeFirmScope).isTrader
+                            else gstSnapshot.settings.byFirm.values.any { it.isTrader }
+                        }
+                        val cockpitOverdue = remember(gstSnapshot, activeFirmScope) {
+                            val docs = if (activeFirmScope.isBlank()) gstSnapshot.documents else gstSnapshot.documents.filter { it.firmId == activeFirmScope }
+                            com.example.util.GstBridgeAndAging.overdueDocsWithDays(docs, PayrollFormatters.todayIso())
+                        }
+                        val cockpit = remember(cockpitKpis, cockpitIsTrader, cockpitOverdue) {
+                            com.example.ui.screens.OwnerCockpitSummary(
+                                isTrader = cockpitIsTrader,
+                                billedFy = cockpitKpis.totalBilledFy,
+                                collectedFy = cockpitKpis.totalCollectedFy,
+                                outstanding = cockpitKpis.outstanding,
+                                lowStockCount = cockpitKpis.lowStockCount,
+                                overdueInvoices = cockpitOverdue
+                            )
+                        }
                         DashboardScreen(
                             summary = dashboardSummary,
                             firms = firms,
@@ -925,7 +952,42 @@ fun CrewBookApp(
                             closeSteps = closeSteps,
                             anomalies = anomalies,
                             siteHubRows = siteHubRows,
+                            cockpit = cockpit,
                             onSelectFirm = viewModel::setSelectedFirm,
+                            onOpenBilling = {
+                                billingHubTab = BillingHubTab.DOCUMENTS
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onNewInvoice = {
+                                val targetFirm = firms.firstOrNull { it.id == activeFirmScope } ?: firms.firstOrNull()
+                                val fs = gstSnapshot.settings.forFirm(targetFirm?.id.orEmpty(), targetFirm?.gstNumber.orEmpty())
+                                val today = PayrollFormatters.todayIso()
+                                gstViewModel.queueInvoiceDraft(
+                                    com.example.data.model.GstDocument(
+                                        docType = com.example.data.model.GstDocType.TAX_INVOICE,
+                                        firmId = targetFirm?.id ?: DefaultFirms.UTILITY_ID,
+                                        firmName = targetFirm?.companyName.orEmpty(),
+                                        firmGstin = targetFirm?.gstNumber.orEmpty(),
+                                        firmStateCode = fs.stateCode,
+                                        issueDate = today,
+                                        dueDate = com.example.util.GstBridgeAndAging.addDaysIso(today, 30),
+                                        status = com.example.data.model.GstDocStatus.DRAFT
+                                    )
+                                )
+                                billingHubTab = BillingHubTab.DOCUMENTS
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onSendOverdueReminder = { doc ->
+                                gstViewModel.sendOverdueWhatsAppReminder(context, doc, firms.firstOrNull { it.id == doc.firmId })
+                            },
                             onAddEmployee = {
                                 pendingHireCandidate = null
                                 navController.navigate(Routes.EMPLOYEE_ADD)
@@ -1203,6 +1265,35 @@ fun CrewBookApp(
                                         onTableModeChange = onSheetsTableModeChange,
                                         onGenerateSlips = { monthYear, rows, attendance ->
                                             viewModel.generateSlipsFromSheet(monthYear, rows, attendance)
+                                        },
+                                        onCreateInvoiceFromSheet = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct ->
+                                            val fs = gstSnapshot.settings.forFirm(firm.id, firm.gstNumber)
+                                            val clientParty = gstSnapshot.parties.firstOrNull { p ->
+                                                (p.firmId.isBlank() || p.firmId == firm.id) &&
+                                                    p.name.trim().equals(siteLabel.trim(), ignoreCase = true)
+                                            }
+                                            val draft = com.example.util.GstBridgeAndAging.buildTaxInvoiceFromSalarySheet(
+                                                firm = firm,
+                                                firmSettings = fs,
+                                                site = siteLabel,
+                                                monthKey = monthYear,
+                                                workerCount = totals.employeeCount,
+                                                totalMandays = rows.sumOf { it.presentDays },
+                                                wagesTotal = totals.totalGross,
+                                                statutoryTotal = 0.0,
+                                                serviceChargePct = svcPct,
+                                                gstRatePct = 18.0,
+                                                clientParty = clientParty,
+                                                todayIso = PayrollFormatters.todayIso(),
+                                                isCompliance = sheetType == SalarySheetType.COMPLIANCE
+                                            )
+                                            gstViewModel.queueInvoiceDraft(draft)
+                                            billingHubTab = BillingHubTab.DOCUMENTS
+                                            navController.navigate(Routes.GST_BILLING) {
+                                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
                                         }
                                     )
                                     PayrollHubTab.SLIPS -> SalarySlipsScreen(
@@ -1948,13 +2039,16 @@ fun CrewBookApp(
                         val firmObj = firms.firstOrNull { it.id == firmArg } ?: firms.firstOrNull() ?: DefaultFirms.list.first()
                         val unretPpe = remember(ppeIssues) { ppeIssues.count { it.statusEnum == PpeStatus.ISSUED } }
                         val openInc = remember(siteIncidents) { siteIncidents.count { it.statusEnum != IncidentStatus.CLOSED } }
+                        val showPpeTab = com.example.util.GstBridgeAndAging.shouldShowOptionalModule(ppeIssues.size, siteOpsShowPpe || siteOpsHubTab == SiteOpsHubTab.PPE)
+                        val showSafetyTab = com.example.util.GstBridgeAndAging.shouldShowOptionalModule(siteIncidents.size, siteOpsShowSafety || siteOpsHubTab == SiteOpsHubTab.SAFETY)
+                        val visibleSiteTabs = buildList {
+                            add(HubTabItem(SiteOpsHubTab.OVERVIEW.key, SiteOpsHubTab.OVERVIEW.label))
+                            if (showPpeTab) add(HubTabItem(SiteOpsHubTab.PPE.key, SiteOpsHubTab.PPE.label, badgeCount = unretPpe))
+                            if (showSafetyTab) add(HubTabItem(SiteOpsHubTab.SAFETY.key, SiteOpsHubTab.SAFETY.label, badgeCount = openInc, isAlertBadge = openInc > 0))
+                        }
                         Column(modifier = Modifier.fillMaxSize()) {
                             HubTabStrip(
-                                tabs = listOf(
-                                    HubTabItem(SiteOpsHubTab.OVERVIEW.key, SiteOpsHubTab.OVERVIEW.label),
-                                    HubTabItem(SiteOpsHubTab.PPE.key, SiteOpsHubTab.PPE.label, badgeCount = unretPpe),
-                                    HubTabItem(SiteOpsHubTab.SAFETY.key, SiteOpsHubTab.SAFETY.label, badgeCount = openInc, isAlertBadge = openInc > 0)
-                                ),
+                                tabs = visibleSiteTabs,
                                 selectedId = siteOpsHubTab.key,
                                 onSelect = { key ->
                                     haptics.tap()
@@ -1962,6 +2056,25 @@ fun CrewBookApp(
                                 },
                                 testTagPrefix = "site_ops_hub_tab"
                             )
+                            if (!showPpeTab || !showSafetyTab) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (!showPpeTab) {
+                                        androidx.compose.material3.AssistChip(
+                                            onClick = { siteOpsShowPpe = true; siteOpsHubTab = SiteOpsHubTab.PPE },
+                                            label = { Text("+ PPE Log") }
+                                        )
+                                    }
+                                    if (!showSafetyTab) {
+                                        androidx.compose.material3.AssistChip(
+                                            onClick = { siteOpsShowSafety = true; siteOpsHubTab = SiteOpsHubTab.SAFETY },
+                                            label = { Text("+ HSE Safety") }
+                                        )
+                                    }
+                                }
+                            }
                             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
                                 when (siteOpsHubTab) {
                                     SiteOpsHubTab.OVERVIEW -> SiteCommandCenterScreen(
@@ -2199,6 +2312,8 @@ fun CrewBookApp(
                                         salarySlips = slipsList,
                                         currentMonthKey = currentMonthKey,
                                         isBusy = gstIsBusy,
+                                        pendingDraft = gstPendingDraft,
+                                        onConsumePendingDraft = gstViewModel::consumeInvoiceDraft,
                                         onAddFirm = { profile, fs, done ->
                                             viewModel.saveBusinessProfile(profile.id, profile) {
                                                 gstViewModel.saveFirmSettings(profile.id, fs)
@@ -2213,7 +2328,20 @@ fun CrewBookApp(
                                         configs = deductionConfigs,
                                         bills = raBills,
                                         onSaveBill = lifecycleViewModel::saveRaBill,
-                                        onDeleteBill = lifecycleViewModel::deleteRaBill
+                                        onDeleteBill = lifecycleViewModel::deleteRaBill,
+                                        onCreateTaxInvoice = { bill ->
+                                            val firm = firms.firstOrNull { it.id == bill.firmId } ?: firms.firstOrNull()
+                                            val fs = gstSnapshot.settings.forFirm(firm?.id.orEmpty(), firm?.gstNumber.orEmpty())
+                                            val draft = com.example.util.GstBridgeAndAging.buildTaxInvoiceFromRaBill(
+                                                bill = bill,
+                                                firm = firm,
+                                                firmSettings = fs,
+                                                parties = gstSnapshot.parties,
+                                                todayIso = PayrollFormatters.todayIso()
+                                            )
+                                            gstViewModel.queueInvoiceDraft(draft)
+                                            billingHubTab = BillingHubTab.DOCUMENTS
+                                        }
                                     )
                                     BillingHubTab.SITE_PROFIT -> SiteProfitScreen(
                                         firms = firms,
@@ -2242,7 +2370,21 @@ fun CrewBookApp(
                                 configs = deductionConfigs,
                                 bills = raBills,
                                 onSaveBill = lifecycleViewModel::saveRaBill,
-                                onDeleteBill = lifecycleViewModel::deleteRaBill
+                                onDeleteBill = lifecycleViewModel::deleteRaBill,
+                                onCreateTaxInvoice = { bill ->
+                                    val firm = firms.firstOrNull { it.id == bill.firmId } ?: firms.firstOrNull()
+                                    val fs = gstSnapshot.settings.forFirm(firm?.id.orEmpty(), firm?.gstNumber.orEmpty())
+                                    val draft = com.example.util.GstBridgeAndAging.buildTaxInvoiceFromRaBill(
+                                        bill = bill,
+                                        firm = firm,
+                                        firmSettings = fs,
+                                        parties = gstSnapshot.parties,
+                                        todayIso = PayrollFormatters.todayIso()
+                                    )
+                                    gstViewModel.queueInvoiceDraft(draft)
+                                    billingHubTab = BillingHubTab.DOCUMENTS
+                                    navController.navigate(Routes.GST_BILLING) { launchSingleTop = true }
+                                }
                             )
                         }
                     }

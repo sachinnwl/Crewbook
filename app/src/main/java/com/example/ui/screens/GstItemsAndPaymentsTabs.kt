@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.History
@@ -111,6 +112,9 @@ fun GstItemsTab(
     val valuation = remember(scopedItems, isTrader) {
         if (isTrader) GstTaxEngine.computeStockValuation(scopedItems) else null
     }
+    val marginSummary = remember(scopedItems, isTrader) {
+        if (isTrader) com.example.util.GstBridgeAndAging.computeCatalogMarginSummary(scopedItems) else null
+    }
     val visibleItems = remember(scopedItems, lowStockOnly, search, isTrader) {
         val q = search.trim().lowercase()
         scopedItems.filter { item ->
@@ -187,25 +191,69 @@ fun GstItemsTab(
                             modifier = Modifier.fillMaxWidth().testTag("gst_items_search")
                         )
                     }
-                    if (isTrader && valuation != null) {
+                    if (isTrader && valuation != null && marginSummary != null) {
                         item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Surface(shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) {
-                                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-                                        Text("Stock Value (${valuation.goodsCount} Goods)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(PayrollFormatters.formatInr(valuation.totalValue), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                            Text("Stock Cost (${valuation.goodsCount})", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(PayrollFormatters.formatInr(marginSummary.totalCostValue), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                            Text("Avg Margin", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(
+                                                if (marginSummary.pricedCount > 0) "${marginSummary.avgMarginPct}%" else "—",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono),
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (marginSummary.avgMarginPct < 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                    ) {
+                                        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                            Text("Est. Profit", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text(PayrollFormatters.formatInr(marginSummary.totalPotentialProfit), style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, maxLines = 1)
+                                        }
                                     }
                                 }
-                                FilterChip(
-                                    selected = lowStockOnly,
-                                    onClick = { lowStockOnly = !lowStockOnly },
-                                    label = { Text("Low Stock (${valuation.lowStockCount})") },
-                                    modifier = Modifier.testTag("gst_low_stock_filter")
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        "Sale Value: ${PayrollFormatters.formatInr(marginSummary.totalRetailValue)}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    FilterChip(
+                                        selected = lowStockOnly,
+                                        onClick = { lowStockOnly = !lowStockOnly },
+                                        label = { Text("Low Stock (${valuation.lowStockCount})") },
+                                        modifier = Modifier.testTag("gst_low_stock_filter")
+                                    )
+                                }
                             }
                         }
                     }
@@ -250,7 +298,18 @@ fun GstItemsTab(
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(PayrollFormatters.formatInr(item.salePrice), style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold)
-                                    if (item.unit.isNotBlank()) Text("/ ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    val margin = remember(item.salePrice, item.purchasePrice) { com.example.util.GstBridgeAndAging.computeItemMargin(item) }
+                                    if (isTrader && margin.hasCost) {
+                                        Text(
+                                            "${if (margin.unitMargin >= 0) "+" else ""}${PayrollFormatters.formatInr(margin.unitMargin)} (${margin.marginPct}%)",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                            color = if (margin.isNegative) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    } else if (item.unit.isNotBlank()) {
+                                        Text("/ ${item.unit}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
                                 }
                                 if (isTrader && item.type == GstItemType.GOODS) {
                                     IconButton(onClick = { historyItem = item }) {
@@ -444,10 +503,22 @@ fun GstPaymentsTab(
     kpis: GstKpiStats,
     activeFirmId: String = "",
     onRecordPayment: () -> Unit,
-    onDeletePayment: (GstPayment) -> Unit
+    onDeletePayment: (GstPayment) -> Unit,
+    onSendOverdueReminder: (GstDocument) -> Unit = {}
 ) {
+    var selectedBucket by remember { mutableStateOf<String?>(null) }
     val firmPayments = remember(snapshot.payments, activeFirmId) {
         if (activeFirmId.isBlank()) snapshot.payments else snapshot.payments.filter { it.firmId == activeFirmId }
+    }
+    val firmDocs = remember(snapshot.documents, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.documents else snapshot.documents.filter { it.firmId == activeFirmId }
+    }
+    val today = remember { PayrollFormatters.todayIso() }
+    val overdueRows = remember(firmDocs, today) {
+        com.example.util.GstBridgeAndAging.overdueDocsWithDays(firmDocs, today)
+    }
+    val filteredOverdue = remember(overdueRows, selectedBucket) {
+        if (selectedBucket == null) overdueRows else overdueRows.filter { it.bucketKey == selectedBucket }
     }
     val (openingBank, openingCash) = remember(snapshot.settings, activeFirmId) {
         if (activeFirmId.isNotBlank()) {
@@ -478,10 +549,68 @@ fun GstPaymentsTab(
             AgingMiniCard("Bank Balance", closingBank, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
             AgingMiniCard("Cash Balance", closingCash, MaterialTheme.colorScheme.secondary, Modifier.weight(1f))
         }
-        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AgingMiniCard("0–30 Days", kpis.aging0To30, MaterialTheme.colorScheme.primary, Modifier.weight(1f))
-            AgingMiniCard("31–60 Days", kpis.aging31To60, MaterialTheme.colorScheme.tertiary, Modifier.weight(1f))
-            AgingMiniCard("60+ Days", kpis.aging60Plus, MaterialTheme.colorScheme.error, Modifier.weight(1f))
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AgingMiniCard(
+                "0–30d", kpis.aging0To30, MaterialTheme.colorScheme.primary,
+                Modifier.weight(1f).clickable { selectedBucket = if (selectedBucket == "0_30") null else "0_30" }.testTag("aging_bucket_0_30"),
+                selected = selectedBucket == "0_30"
+            )
+            AgingMiniCard(
+                "31–60d", kpis.aging31To60, MaterialTheme.colorScheme.tertiary,
+                Modifier.weight(1f).clickable { selectedBucket = if (selectedBucket == "31_60") null else "31_60" }.testTag("aging_bucket_31_60"),
+                selected = selectedBucket == "31_60"
+            )
+            AgingMiniCard(
+                "61–90d", kpis.aging61To90, MaterialTheme.colorScheme.secondary,
+                Modifier.weight(1f).clickable { selectedBucket = if (selectedBucket == "61_90") null else "61_90" }.testTag("aging_bucket_61_90"),
+                selected = selectedBucket == "61_90"
+            )
+            AgingMiniCard(
+                "90+d", kpis.aging90Plus, MaterialTheme.colorScheme.error,
+                Modifier.weight(1f).clickable { selectedBucket = if (selectedBucket == "90_plus") null else "90_plus" }.testTag("aging_bucket_90_plus"),
+                selected = selectedBucket == "90_plus"
+            )
+        }
+        if (filteredOverdue.isNotEmpty()) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.25f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Overdue Follow-Up (${filteredOverdue.size})",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    filteredOverdue.take(4).forEach { row ->
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${row.doc.partyName} · ${row.doc.docNumber.ifBlank { row.doc.docType.shortLabel }}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    "${row.overdueDays}d overdue · ${PayrollFormatters.formatInr(row.balanceDue)}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            IconButton(
+                                onClick = { onSendOverdueReminder(row.doc) },
+                                modifier = Modifier.testTag("overdue_remind_btn_${row.doc.id}")
+                            ) {
+                                Icon(Icons.Rounded.Chat, contentDescription = "Send WhatsApp UPI reminder", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (firmPayments.isEmpty()) {
@@ -534,16 +663,22 @@ fun GstPaymentsTab(
 }
 
 @Composable
-private fun AgingMiniCard(label: String, amount: Double, accent: androidx.compose.ui.graphics.Color, modifier: Modifier = Modifier) {
+private fun AgingMiniCard(
+    label: String,
+    amount: Double,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false
+) {
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(12.dp),
-        color = accent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
+        color = if (selected) accent.copy(alpha = 0.16f) else accent.copy(alpha = 0.08f),
+        border = BorderStroke(if (selected) 2.dp else 1.dp, accent.copy(alpha = if (selected) 0.7f else 0.25f))
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold)
-            Text(PayrollFormatters.formatInr(amount), style = MaterialTheme.typography.labelMedium.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, maxLines = 1)
+        Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = accent, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text(PayrollFormatters.formatInr(amount), style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, maxLines = 1)
         }
     }
 }

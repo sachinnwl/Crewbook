@@ -84,7 +84,8 @@ fun RaBillsScreen(
     configs: List<DeductionConfig>,
     bills: List<ClientRaBill>,
     onSaveBill: (ClientRaBill, () -> Unit) -> Unit,
-    onDeleteBill: (String) -> Unit
+    onDeleteBill: (String) -> Unit,
+    onCreateTaxInvoice: (ClientRaBill) -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedFirmId by remember { mutableStateOf(DefaultFirms.ALL_FIRMS_ID) }
@@ -294,6 +295,12 @@ fun RaBillsScreen(
                                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text("Remind", maxLines = 1)
+                                }
+                                OutlinedButton(
+                                    onClick = { onCreateTaxInvoice(bill) },
+                                    modifier = Modifier.weight(1f).testTag("ra_to_invoice_${bill.id}")
+                                ) {
+                                    Text("Tax Invoice", maxLines = 1)
                                 }
                                 IconButton(onClick = { onDeleteBill(bill.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete bill", tint = MaterialTheme.colorScheme.error)

@@ -1,4 +1,15 @@
-// CrewBook v5.1 — Desktop Invoices, Books of Account & Material Stock Workspace
+// CrewBook v5.4 — Desktop Invoices, Books of Account & Material Stock Workspace
+import {
+  cloneInvoiceForNextCycle,
+  computeCatalogMarginSummary,
+  computeItemMargin,
+  compute4BucketAging,
+  overdueDocsWithDays,
+  buildWhatsAppOverdueMessage,
+  buildPartyWhatsAppReminderMessage,
+  buildWhatsAppDeepLink,
+  exactDaysBetween
+} from "./v54-bridges.js";
 import {
   GST_DOC_ID_SETTINGS,
   GST_DOC_ID_PARTIES,
@@ -283,8 +294,12 @@ export function renderGstBilling(el, ctx) {
   const ringDash = 157.08;
   const ringOffset = ringDash * (1 - kpis.collectionRatio);
 
+  const pendingBridgeDraft = ctx.consumePendingInvoiceDraft?.();
+  if (pendingBridgeDraft) {
+    activeTab = "docs";
+    setTimeout(() => openDocEditor(el, ctx, pendingBridgeDraft), 0);
+  }
   if (!trader && itemsSubView !== "catalog") itemsSubView = "catalog";
-
   const activeFirmId = activeFirm?.id || "";
   const firmDocsAll = (gst.documents || []).filter((d) => !activeFirmId || d.firmId === activeFirmId);
   const firmPartiesAll = (gst.parties || []).filter((p) => !activeFirmId || p.firmId === activeFirmId);
@@ -576,7 +591,7 @@ function renderDocsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trad
     b.onclick = () => {
       const src = gst.documents.find((x) => x.id === b.dataset.ddup);
       if (!src) return;
-      openDocEditor(rootEl, ctx, duplicateAsDraft(src));
+      openDocEditor(rootEl, ctx, cloneInvoiceForNextCycle(src));
     };
   });
   body.querySelectorAll("[data-dconv]").forEach((b) => {
@@ -1555,7 +1570,15 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
           <tbody>${ldg.entries.length ? ldg.entries.map((e) => `<tr><td class="mono">${escHtml(e.date === "Opening" ? "Opening" : formatDisplayDate(e.date, dFmt))}</td><td class="mono">${escHtml(e.refNumber)}</td><td>${escHtml(e.description)}</td><td class="r mono">${e.debit ? fmtInr(e.debit) : "—"}</td><td class="r mono">${e.credit ? fmtInr(e.credit) : "—"}</td><td class="r mono"><b>${fmtInr(e.runningBalance)}</b></td></tr>`).join("") : `<tr><td colspan="6" class="muted">No transactions recorded yet.</td></tr>`}</tbody>
         </table></div>
         <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
-          ${ldg.closingBalance > 0.5 && p.phone ? `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="https://wa.me/91${p.phone.replace(/\D/g, "").slice(-10)}?text=${encodeURIComponent(`Hello ${p.name}, friendly payment reminder from ${firmName}: pending balance is ${fmtInr(ldg.closingBalance)}.`)}">WhatsApp Remind</a>` : ""}
+          ${ldg.closingBalance > 0.5 ? (() => {
+            const pFs = getFirmSettings(gst.settings, activeFirm?.id, activeFirm?.gstNumber);
+            const todayStr = new Date().toISOString().slice(0, 10);
+            const oldest = firmDocs
+              .filter((d) => (d.partyId === p.id || String(d.partyName || "").toLowerCase() === String(p.name || "").toLowerCase()) && (d.docType === "TAX_INVOICE" || d.docType === "BILL_OF_SUPPLY") && (Number(d.grandTotal || 0) - Number(d.paidAmount || 0)) > 0.5)
+              .reduce((mx, d) => Math.max(mx, exactDaysBetween(d.dueDate || d.issueDate || todayStr, todayStr)), 0);
+            const msg = buildPartyWhatsAppReminderMessage(p.name, ldg.closingBalance, firmName, pFs.upiId || "", oldest);
+            return `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="${buildWhatsAppDeepLink(p.phone || "", msg)}">WhatsApp Remind (UPI)</a>`;
+          })() : ""}
           <button class="btn btn-primary btn-sm" id="ldg-print">Print Statement PDF</button>
         </div>`,
         740
@@ -1681,6 +1704,7 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
   if (itemsSubView === "debit_notes") { renderDebitNotesPanel(subHost, rootEl, ctx, gst, firms, activeFirm, activeFs, helpers); return; }
 
   const val = computeStockValuation(firmItems);
+  const mSum = computeCatalogMarginSummary(firmItems);
   const q = itemSearch.trim().toLowerCase();
   const shown = firmItems.filter((i) => {
     if (lowStockOnly && !(i.type === "GOODS" && Number(i.currentStock) <= Number(i.lowStockThreshold || 5))) return false;
@@ -1689,10 +1713,16 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
   });
 
   subHost.innerHTML = `
+    <div class="grid-4" style="gap:8px;margin-bottom:10px">
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Stock Cost (${mSum.goodsCount})</div><div class="mono" style="font-size:15px;font-weight:800">${fmtInr(mSum.totalCostValue)}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Est. Sale Value</div><div class="mono" style="font-size:15px;font-weight:800">${fmtInr(mSum.totalRetailValue)}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Avg Margin</div><div class="mono" style="font-size:15px;font-weight:800;color:${mSum.avgMarginPct < 0 ? "#dc2626" : "#059669"}">${mSum.pricedCount ? `${mSum.avgMarginPct}%` : "—"}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Est. Profit</div><div class="mono" style="font-size:15px;font-weight:800;color:${mSum.totalPotentialProfit < 0 ? "#dc2626" : "#2563eb"}">${fmtInr(mSum.totalPotentialProfit)}</div></div>
+    </div>
     <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <span class="badge info">Stock Value: <b class="mono">${fmtInr(val.totalValue)}</b> (${val.goodsCount} Goods)</span>
-        <button class="btn btn-sm ${lowStockOnly ? "btn-primary" : ""}" id="gst-low-stock-toggle">${lowStockOnly ? "Showing Low Stock" : `Low Stock (${val.lowStockCount})`}</button>
+        <button class="btn btn-sm ${lowStockOnly ? "btn-primary" : ""}" id="gst-low-stock-toggle">${lowStockOnly ? "Showing Low Stock" : `Low Stock Alerts (${val.lowStockCount})`}</button>
+        ${mSum.negativeMarginCount ? `<span class="badge danger">${mSum.negativeMarginCount} Negative Margin</span>` : ""}
       </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
         <input class="input" id="itm-search" placeholder="Search name, barcode, SKU, HSN…" value="${escHtml(itemSearch)}" style="min-width:210px" />
@@ -1702,10 +1732,11 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
     ${shown.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">${lowStockOnly ? "No low-stock items!" : "No items yet"}</div><button class="btn btn-primary" id="gst-empty-item">+ Add Item</button></div>` : `
       <div class="card" style="padding:0;overflow:auto;margin-bottom:14px">
         <table class="table compact">
-          <thead><tr><th>Name / SKU</th><th>Type</th><th class="r">Sale / Buy</th><th class="r">Stock</th><th>HSN/SAC</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Name / SKU</th><th>Type</th><th class="r">Sale / Buy</th><th class="r">Margin</th><th class="r">Stock</th><th>HSN/SAC</th><th>Actions</th></tr></thead>
           <tbody>
             ${shown.map((it) => {
               const low = it.type === "GOODS" && Number(it.currentStock) <= Number(it.lowStockThreshold || 5);
+              const mg = computeItemMargin(it);
               return `<tr>
                 <td>
                   <b>${escHtml(it.name)}</b>
@@ -1713,6 +1744,7 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
                 </td>
                 <td><span class="badge ${it.type === "GOODS" ? "info" : "ok"}">${escHtml(it.type)}</span></td>
                 <td class="r mono">${fmtInr(it.salePrice)}${it.purchasePrice ? `<div class="muted" style="font-size:10px">Buy ${fmtInr(it.purchasePrice)}</div>` : ""}</td>
+                <td class="r mono">${mg.hasCost ? `<b style="color:${mg.isNegative ? "#dc2626" : "#059669"}">${mg.unitMargin >= 0 ? "+" : ""}${fmtInr(mg.unitMargin)}</b><div class="muted" style="font-size:10px">${mg.marginPct}%</div>` : "—"}</td>
                 <td class="r mono">${it.type === "GOODS" ? `<b style="color:${low ? "#d97706" : "#059669"}">${it.currentStock} ${escHtml(it.unit)}</b>${low ? ` <span class="badge warn">LOW</span>` : ""}` : "—"}</td>
                 <td class="mono muted">${escHtml(it.hsnSac || "—")}</td>
                 <td style="white-space:nowrap">
@@ -1851,14 +1883,39 @@ function renderBooksTab(body, rootEl, ctx, gst, firms, activeFirm) {
   const closingBank = round2(opening.bank + bankIn - bankOut);
   const closingCash = round2(opening.cash + cashIn - cashOut);
   const dFmt = getEffectiveDateFmt(gst, firms, activeFirm?.id);
+  const booksFs = getFirmSettings(gst.settings, activeFirm?.id, activeFirm?.gstNumber);
+  const todayIsoStr = new Date().toISOString().slice(0, 10);
+  const aging4 = compute4BucketAging(firmDocs, todayIsoStr);
+  const overdueRows = overdueDocsWithDays(firmDocs, todayIsoStr);
+  const firmTitle = activeFirm?.companyName || "CrewBook";
 
   body.innerHTML = `
-    <div class="grid-4" style="gap:10px;margin-bottom:12px">
+    <div class="grid-4" style="gap:10px;margin-bottom:10px">
       <div class="card" style="padding:12px"><div class="muted" style="font-size:11px">Opening Bank</div><div class="mono" style="font-size:16px;font-weight:800">${fmtInr(opening.bank)}</div></div>
       <div class="card" style="padding:12px"><div class="muted" style="font-size:11px">Opening Cash</div><div class="mono" style="font-size:16px;font-weight:800">${fmtInr(opening.cash)}</div></div>
       <div class="card" style="padding:12px"><div class="muted" style="font-size:11px">In / Out</div><div class="mono" style="font-size:13.5px;font-weight:700"><span style="color:#059669">+${fmtInr(bankIn + cashIn)}</span> · <span style="color:#dc2626">-${fmtInr(bankOut + cashOut)}</span></div></div>
       <div class="card" style="padding:12px;border-color:rgba(5,150,105,.35);background:rgba(5,150,105,.06)"><div class="muted" style="font-size:11px">Closing Bank / Cash</div><div class="mono" style="font-size:15px;font-weight:800;color:#059669">${fmtInr(closingBank)}</div><div class="mono muted" style="font-size:11px">Cash: ${fmtInr(closingCash)}</div></div>
     </div>
+    <div class="grid-4" style="gap:8px;margin-bottom:12px">
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Aging 0–30 Days</div><div class="mono" style="font-size:15px;font-weight:800;color:#2563eb">${fmtInr(aging4.bucket0To30)}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Aging 31–60 Days</div><div class="mono" style="font-size:15px;font-weight:800;color:#d97706">${fmtInr(aging4.bucket31To60)}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Aging 61–90 Days</div><div class="mono" style="font-size:15px;font-weight:800;color:#ea580c">${fmtInr(aging4.bucket61To90)}</div></div>
+      <div class="card" style="padding:10px"><div class="muted" style="font-size:11px">Aging 90+ Days</div><div class="mono" style="font-size:15px;font-weight:800;color:#dc2626">${fmtInr(aging4.bucket90Plus)}</div></div>
+    </div>
+    ${overdueRows.length ? `
+      <div class="card" style="padding:12px;margin-bottom:12px;border-color:rgba(220,38,38,.3)">
+        <div style="font-weight:700;font-size:13px;color:#dc2626;margin-bottom:8px">Overdue Follow-Up Queue (${overdueRows.length})</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          ${overdueRows.slice(0, 6).map((row) => {
+            const msg = buildWhatsAppOverdueMessage(row.doc, firmTitle, booksFs.upiId || "", todayIsoStr);
+            return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-top:1px solid var(--border)">
+              <div><b>${escHtml(row.doc.partyName)}</b> · <span class="mono">${escHtml(row.doc.docNumber || row.doc.docType)}</span> <span class="badge danger">${row.overdueDays}d overdue</span></div>
+              <div style="display:flex;align-items:center;gap:8px"><b class="mono">${fmtInr(row.balanceDue)}</b><a class="btn btn-sm btn-success" target="_blank" rel="noopener noreferrer" href="${buildWhatsAppDeepLink(row.doc.partyPhone || "", msg)}">WhatsApp (UPI)</a></div>
+            </div>`;
+          }).join("")}
+        </div>
+      </div>
+    ` : ""}
     <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
       <span class="muted" style="font-size:12px">Receipts update invoice status, Party Ledgers &amp; Closing Bank/Cash automatically.</span>
       <div style="display:flex;gap:8px">

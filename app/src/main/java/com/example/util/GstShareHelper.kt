@@ -158,6 +158,21 @@ object GstShareHelper {
         cm.setPrimaryClip(ClipData.newPlainText(label, text))
     }
 
+    /** Launches WhatsApp directly with pre-filled text (or falls back to system share chooser). */
+    fun openWhatsAppText(context: Context, phone: String, message: String, fallbackTitle: String = "Payment Reminder") {
+        val url = GstBridgeAndAging.buildWhatsAppDeepLink(phone, message)
+        val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        val launched = runCatching { context.startActivity(waIntent) }.isSuccess
+        if (!launched) {
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, fallbackTitle)
+                putExtra(Intent.EXTRA_TEXT, message)
+            }
+            context.startActivity(Intent.createChooser(send, fallbackTitle))
+        }
+    }
+
     private fun Context.findActivity(): Activity? {
         var ctx: Context? = this
         while (ctx is ContextWrapper) {

@@ -11,6 +11,13 @@ import {
   parseCustomComponents
 } from "./engines.js";
 import { runLocalOcrScan, openOcrReviewModal } from "./ocr.js";
+import { computeGstKpis, getFirmSettings, isFirmTrader } from "./gst-engine.js";
+import {
+  overdueDocsWithDays,
+  buildWhatsAppOverdueMessage,
+  buildWhatsAppDeepLink,
+  buildTaxInvoiceFromSalarySheet
+} from "./v54-bridges.js";
 
 function inScope(ctx, item) {
   const fOk = ctx.firmId === ALL_FIRMS_ID || item.firmId === ctx.firmId;
@@ -67,18 +74,80 @@ export function renderHome(el, ctx) {
   const icoTrend = svgIcon(`<path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/>`);
   const icoSites = svgIcon(`<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>`);
 
+  const gst = ctx.getGstState?.() || { settings: {}, documents: [], parties: [], items: [], payments: [] };
+  const scopeFirmId = ctx.firmId === ALL_FIRMS_ID ? "" : ctx.firmId;
+  const gk = computeGstKpis(gst, scopeFirmId);
+  const firmDocs = (gst.documents || []).filter((d) => !scopeFirmId || d.firmId === scopeFirmId);
+  const firmSettings = getFirmSettings(gst.settings, activeFirm?.id || "", activeFirm?.gstNumber || "");
+  const isTraderScope = activeFirm ? isFirmTrader(gst.settings, activeFirm.id) : false;
+  const overdueQueue = overdueDocsWithDays(firmDocs, todayIso());
+  const firmCashIn = (gst.payments || [])
+    .filter((p) => (!scopeFirmId || p.firmId === scopeFirmId) && p.direction === "RECEIPT_IN")
+    .reduce((a, p) => a + num(p.amount), 0);
+  const cashNet = firmCashIn - payrollTotal;
+
   el.innerHTML = `
-    <div class="hero-card">
-      <div>
-        <div class="row" style="gap:7px;opacity:.88;font-size:12px"><span class="pulse-dot" style="background:${critCount ? "#fbbf24" : "#34d399"}"></span><span>${ctx.syncText()} • ${esc(monthLabel(ctx.month))}</span></div>
-        <div class="hero-greeting">${greetingPrefix} — ${esc(activeFirm ? activeFirm.companyName : "Utility & Vedant Group")}</div>
-        <div class="hero-value" data-count-inr="${payrollTotal}">${formatInr(payrollTotal)}</div>
-        <div class="hero-pills">
-          <span class="hero-pill mono">${crew.length} active crew</span>
-          <span class="hero-pill ${critCount ? "crit" : warnCount ? "warn" : "ok"}">${critCount ? `${critCount} critical` : warnCount ? `${warnCount} to review` : "Ready to close"}</span>
+    <div class="card" style="padding:20px;border:1px solid var(--border);background:linear-gradient(135deg,var(--surface) 0%,var(--surface-2,var(--surface)) 100%)">
+      <div class="row-between" style="flex-wrap:wrap;gap:12px;margin-bottom:14px">
+        <div>
+          <div class="row" style="gap:7px;font-size:12px;color:var(--muted)"><span class="pulse-dot" style="background:${critCount || overdueQueue.length ? "#f59e0b" : "#10b981"}"></span><span>${ctx.syncText()} • ${esc(monthLabel(ctx.month))}</span></div>
+          <div style="font-size:20px;font-weight:800;margin-top:4px;letter-spacing:-0.02em">${greetingPrefix} — ${esc(activeFirm ? activeFirm.companyName : "Owner Cockpit")}</div>
+        </div>
+        <div class="row" style="gap:8px;flex-wrap:wrap">
+          <button type="button" class="btn btn-primary btn-sm" id="cockpit-new-inv">+ Invoice</button>
+          <button type="button" class="btn btn-sm" data-nav="payroll_hub">Payroll</button>
+          <button type="button" class="btn btn-sm" id="home-add-crew">+ Crew</button>
         </div>
       </div>
-      ${progressRingSvg(closeProg, 90, 7.5, closeProg >= 0.99 ? "#34d399" : "#fbbf24", `${Math.round(closeProg * 100)}%`, "#fff")}
+      <div class="grid-4" style="margin-bottom:${overdueQueue.length ? "14px" : "0"}">
+        <button type="button" class="stat-tile" data-nav="billing_hub" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">Billed (FY)</div>
+          <div class="mono bold" style="font-size:20px;margin-top:4px;color:var(--primary)">${formatInr(gk.totalBilled)}</div>
+          <div class="muted" style="font-size:11px">${gk.overdueCount ? `${gk.overdueCount} overdue` : `${Math.round(gk.collectionRatio * 100)}% collected`}</div>
+        </button>
+        <button type="button" class="stat-tile" data-nav="billing_hub" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">Cashflow (In − Payroll)</div>
+          <div class="mono bold" style="font-size:20px;margin-top:4px;color:${cashNet >= 0 ? "var(--success)" : "var(--danger)"}">${formatInr(cashNet)}</div>
+          <div class="muted" style="font-size:11px">In ${shortInr(firmCashIn)} • Out ${shortInr(payrollTotal)}</div>
+        </button>
+        ${isTraderScope ? `
+        <button type="button" class="stat-tile" data-nav="billing_hub" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">Low Stock Alerts</div>
+          <div class="mono bold" style="font-size:20px;margin-top:4px;color:${gk.lowStockCount > 0 ? "var(--danger)" : "var(--success)"}">${gk.lowStockCount}</div>
+          <div class="muted" style="font-size:11px">Stock value ${shortInr(gk.inventoryValue || 0)}</div>
+        </button>` : `
+        <button type="button" class="stat-tile" data-nav="crew" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">Active Crew</div>
+          <div class="mono bold" style="font-size:20px;margin-top:4px">${crew.length}</div>
+          <div class="muted" style="font-size:11px">${paidCount} paid • ${pendingSlips.length} pending</div>
+        </button>`}
+        <button type="button" class="stat-tile" id="kpi-jump-alerts" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:12px">
+          <div class="muted" style="font-size:11px;font-weight:700;text-transform:uppercase">Overdue / Alerts</div>
+          <div class="mono bold" style="font-size:20px;margin-top:4px;color:${overdueQueue.length || critCount ? "var(--danger)" : "var(--success)"}">${overdueQueue.length} / ${alerts.length}</div>
+          <div class="muted" style="font-size:11px">${overdueQueue.length ? formatInr(overdueQueue.reduce((a, r) => a + r.balanceDue, 0)) : "All bills clear"}</div>
+        </button>
+      </div>
+      ${overdueQueue.length ? `
+      <div style="border-top:1px solid var(--border);padding-top:10px">
+        <div class="row-between" style="margin-bottom:6px">
+          <span class="small bold" style="color:var(--danger)">Overdue Follow-Up (WhatsApp + UPI)</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-nav="billing_hub">View All</button>
+        </div>
+        ${overdueQueue.slice(0, 3).map((r) => {
+          const d = r.doc;
+          const docFirm = firms.find((f) => f.id === d.firmId) || activeFirm;
+          const dFs = getFirmSettings(gst.settings, docFirm?.id || "", docFirm?.gstNumber || "");
+          const msg = buildWhatsAppOverdueMessage(d, dFs.displayName || docFirm?.companyName || d.firmName || "Our Firm", dFs.upiId || firmSettings.upiId || "", todayIso());
+          const waUrl = buildWhatsAppDeepLink(d.partyPhone || "", msg);
+          return `<div class="list-row" style="padding:6px 0">
+            <div style="min-width:0;flex:1">
+              <div class="small bold">${esc(d.partyName || "Client")} <span class="pill danger" style="margin-left:4px">${r.overdueDays}d overdue</span></div>
+              <div class="muted mono" style="font-size:11px">${esc(d.docNumber || d.docType)} • Due ${formatInr(r.balanceDue)}</div>
+            </div>
+            <a class="btn btn-sm btn-success" href="${esc(waUrl)}" target="_blank" rel="noopener">WhatsApp</a>
+          </div>`;
+        }).join("")}
+      </div>` : ""}
     </div>
 
     ${(() => {
@@ -100,11 +169,7 @@ export function renderHome(el, ctx) {
       </div>`;
     })()}
 
-    <div class="grid-4">
-      <button type="button" class="kpi-card" data-nav="crew">
-        <span class="ico-tile tone-indigo">${icoCrew}</span>
-        <div style="min-width:0"><div class="kpi-num" data-count-int="${crew.length}">${crew.length}</div><div class="kpi-lbl">Active Crew</div><div class="kpi-sub">${esc(activeFirm ? firmShort(activeFirm) : "All firms")}</div></div>
-      </button>
+    <div class="grid-4" style="margin-bottom:12px">
       <button type="button" class="kpi-card" data-nav="slips">
         <span class="ico-tile tone-emerald">${icoPaid}</span>
         <div style="min-width:0"><div class="kpi-num" data-count-int="${paidCount}">${paidCount}</div><div class="kpi-lbl">Paid Slips</div><div class="kpi-sub">${esc(monthLabel(ctx.month).slice(0, 3))} cycle</div></div>
@@ -113,17 +178,14 @@ export function renderHome(el, ctx) {
         <span class="ico-tile tone-amber">${icoPending}</span>
         <div style="min-width:0"><div class="kpi-num" data-count-int="${pendingSlips.length}">${pendingSlips.length}</div><div class="kpi-lbl">Pending Slips</div><div class="kpi-sub mono">${pendingTotal > 0 ? formatInr(pendingTotal) : "All clear"}</div></div>
       </button>
-      <button type="button" class="kpi-card" id="kpi-jump-alerts">
-        <span class="ico-tile ${alerts.length ? "tone-rose" : "tone-sky"}">${icoAlert}</span>
-        <div style="min-width:0"><div class="kpi-num" data-count-int="${alerts.length}">${alerts.length}</div><div class="kpi-lbl">Action Alerts</div><div class="kpi-sub">${critCount ? `${critCount} critical` : alerts.length ? "Review needed" : "Clean slate"}</div></div>
+      <button type="button" class="kpi-card" data-nav="advances">
+        <span class="ico-tile tone-indigo">${icoSlip}</span>
+        <div style="min-width:0"><div class="kpi-num">${Math.round(closeProg * 100)}%</div><div class="kpi-lbl">Month Close</div><div class="kpi-sub">${esc(monthLabel(ctx.month).slice(0, 3))} payroll</div></div>
       </button>
-    </div>
-
-    <div class="grid-4">
-      <button type="button" class="dock-tile" id="home-add-crew"><span class="ico-tile lg tone-indigo">${icoAdd}</span><span class="dock-tile-label">Add Crew</span></button>
-      <button type="button" class="dock-tile" data-nav="slips"><span class="ico-tile lg tone-emerald">${icoSlip}</span><span class="dock-tile-label">Salary Slips</span></button>
-      <button type="button" class="dock-tile" data-nav="advances"><span class="ico-tile lg tone-amber">${icoPending}</span><span class="dock-tile-label">Advances</span></button>
-      <button type="button" class="dock-tile" data-nav="hr_letters"><span class="ico-tile lg tone-sky">${icoLetter}</span><span class="dock-tile-label">HR Letters</span></button>
+      <button type="button" class="kpi-card" data-nav="hr_letters">
+        <span class="ico-tile tone-sky">${icoLetter}</span>
+        <div style="min-width:0"><div class="kpi-num">${crew.length}</div><div class="kpi-lbl">HR &amp; Letters</div><div class="kpi-sub">Quick issue</div></div>
+      </button>
     </div>
 
     <div class="grid-2">
@@ -232,6 +294,7 @@ export function renderHome(el, ctx) {
     ctx.setScope(fid, site);
     ctx.navigate("site_command");
   });
+  el.querySelector("#cockpit-new-inv")?.addEventListener("click", () => ctx.navigate("billing_hub"));
   el.querySelector("#home-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
   el.querySelector("#empty-add-crew")?.addEventListener("click", () => openEmployeeModal(ctx, null));
   el.querySelector("#home-search").oninput = (e) => {
@@ -1254,6 +1317,7 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
             <button type="button" class="btn btn-sm" id="sh-up-comp">Comp. Rates</button>
             <button type="button" class="btn btn-sm" id="sh-export">Export Excel</button>
             <button type="button" class="btn btn-sm" id="sh-print">Print PDF</button>
+            <button type="button" class="btn btn-sm" id="sh-bill-client">Bill Client</button>
             <button type="button" class="btn btn-sm" id="sh-save">Save Attendance</button>
             <button type="button" class="btn btn-primary btn-sm" id="sh-slips">Generate ${sheetType === "COMPLIANCE" ? "Compliance" : "Actual"} Slips</button>
           </div>
@@ -1456,6 +1520,36 @@ export function renderSalarySheets(el, ctx, initialSheetType = "ACTUAL") {
           </div>`);
       }
     };
+    el.querySelector("#sh-bill-client")?.addEventListener("click", () => {
+      const worked = rows.filter((r) => r.presentDays > 0 || r.grossEarnings > 0);
+      if (!worked.length) {
+        ctx.toast("Enter attendance days (>0) for at least one worker first.", "warn");
+        return;
+      }
+      const wagesTotal = worked.reduce((a, r) => a + r.grossEarnings, 0);
+      const statutoryTotal = worked.reduce((a, r) => a + r.pfEr + r.esicEr + r.mlwfEr, 0);
+      const totalMandays = worked.reduce((a, r) => a + r.presentDays, 0);
+      const gst = ctx.getGstState?.() || { settings: {}, parties: [] };
+      const fs = getFirmSettings(gst.settings, activeFirm?.id || "", activeFirm?.gstNumber || "");
+      const siteName = ctx.site === ALL_SITES ? (worked[0]?.employee?.siteLocation || "Contract Site") : ctx.site;
+      const clientParty = (gst.parties || []).find((p) => (!p.firmId || p.firmId === effectiveFirmId) && String(p.name || "").toLowerCase().includes(siteName.toLowerCase())) || null;
+      const draft = buildTaxInvoiceFromSalarySheet({
+        firm: activeFirm,
+        firmSettings: fs,
+        site: siteName,
+        monthKey: ctx.month,
+        workerCount: worked.length,
+        totalMandays,
+        wagesTotal,
+        statutoryTotal,
+        serviceChargePct: 0,
+        gstRatePct: 18,
+        clientParty,
+        todayIso: todayIso(),
+        isCompliance: sheetType === "COMPLIANCE"
+      });
+      ctx.openInvoiceDraft?.(draft);
+    });
   };
   draw();
 }

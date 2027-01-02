@@ -160,10 +160,17 @@ fun GstPartiesTab(
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(party.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                val todayIso = remember { PayrollFormatters.todayIso() }
+                                val maxOverdue = remember(party, firmDocs, todayIso) {
+                                    firmDocs
+                                        .filter { (it.partyId == party.id || it.partyName.equals(party.name, true)) && it.docType.tracksPayment && it.balanceDue > 0.5 && it.status != com.example.data.model.GstDocStatus.DRAFT && it.status != com.example.data.model.GstDocStatus.CANCELLED }
+                                        .maxOfOrNull { GstTaxEngine.exactDaysBetween(it.dueDate.ifBlank { it.issueDate }, todayIso) }
+                                        ?.coerceAtLeast(0L) ?: 0L
+                                }
                                 Text(
-                                    "${party.type.label}${if (party.gstin.isNotBlank()) " · ${party.gstin}" else " · ${IndianStates.nameForCode(party.stateCode)}"}",
+                                    "${party.type.label}${if (party.gstin.isNotBlank()) " · ${party.gstin}" else " · ${IndianStates.nameForCode(party.stateCode)}"}${if (maxOverdue > 0L) " · ${maxOverdue}d overdue" else ""}",
                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = if (maxOverdue > 0L) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -271,7 +278,7 @@ private fun GstPartyLedgerDialog(
                         Button(onClick = onWhatsApp, modifier = Modifier.weight(1f)) {
                             Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.size(4.dp))
-                            Text("Remind")
+                            Text("Remind (UPI)")
                         }
                     }
                     IconButton(onClick = onDeleteParty) {

@@ -70,6 +70,15 @@ import com.example.util.SiteHubRow
 import com.example.util.rememberIsOnline
 import java.util.Calendar
 
+data class OwnerCockpitSummary(
+    val isTrader: Boolean = false,
+    val billedFy: Double = 0.0,
+    val collectedFy: Double = 0.0,
+    val outstanding: Double = 0.0,
+    val lowStockCount: Int = 0,
+    val overdueInvoices: List<com.example.util.OverdueInvoiceRow> = emptyList()
+)
+
 @Composable
 fun DashboardScreen(
     summary: DashboardSummary,
@@ -80,6 +89,7 @@ fun DashboardScreen(
     closeSteps: List<PayrollCloseStep> = emptyList(),
     anomalies: List<PayrollAnomaly> = emptyList(),
     siteHubRows: List<SiteHubRow> = emptyList(),
+    cockpit: OwnerCockpitSummary = OwnerCockpitSummary(),
     onSelectFirm: (String) -> Unit,
     onAddEmployee: () -> Unit,
     onGenerateSlip: () -> Unit,
@@ -89,6 +99,9 @@ fun DashboardScreen(
     onOpenAdvances: () -> Unit = {},
     onOpenChallan: () -> Unit = {},
     onOpenProfit: () -> Unit = {},
+    onOpenBilling: () -> Unit = {},
+    onNewInvoice: () -> Unit = onOpenBilling,
+    onSendOverdueReminder: (com.example.data.model.GstDocument) -> Unit = {},
     onOpenMandaysUpload: () -> Unit = {},
     onOpenOtDaysUpload: () -> Unit = {},
     onOpenBankPayout: () -> Unit = {},
@@ -170,43 +183,23 @@ fun DashboardScreen(
                 )
             }
 
-            // 2. Living Executive Progress Hero
+            // 2. Unified Owner Cockpit (Billing, Cashflow, Crew & Overdue/Low-Stock Alerts)
             item {
-                ExecutiveProgressHero(
+                OwnerCockpitCard(
                     greeting = greeting,
                     firmTitle = companyLabel,
                     monthLabel = monthLabel,
                     isOnline = isOnline,
                     activeCrew = summary.activeEmployees,
                     payrollTotal = summary.currentMonthPayrollTotal,
-                    closeProgress = closeProgress,
-                    criticalCount = criticalCount,
-                    warningCount = warningCount,
-                    onOpenSheets = onOpenSalarySheets
-                )
-            }
-
-            // 3. Animated KPI Strip
-            item {
-                HomeKpiStrip(
-                    activeCrew = summary.activeEmployees,
-                    paidSlipsCount = summary.currentMonthPaidCount,
                     pendingSlipsCount = summary.pendingSlipsCount,
-                    alertsCount = anomalies.size,
-                    pendingSlipsTotal = summary.pendingSlipsTotal,
-                    onOpenCrew = { onOpenEmployees(false) },
-                    onOpenSlips = onOpenSlips,
-                    onOpenAlerts = { inboxExpanded = true }
-                )
-            }
-
-            // 4. Color-Coded Quick Action Dock
-            item {
-                HomeQuickActionDock(
+                    cockpit = cockpit,
+                    onOpenBilling = onOpenBilling,
+                    onNewInvoice = onNewInvoice,
+                    onOpenSalarySheets = onOpenSalarySheets,
                     onAddEmployee = onAddEmployee,
-                    onGenerateSlip = onGenerateSlip,
-                    onOpenAdvances = onOpenAdvances,
-                    onOpenMore = onOpenSettings
+                    onOpenCrew = { onOpenEmployees(false) },
+                    onSendReminder = onSendOverdueReminder
                 )
             }
 
@@ -508,6 +501,181 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OwnerCockpitCard(
+    greeting: String,
+    firmTitle: String,
+    monthLabel: String,
+    isOnline: Boolean,
+    activeCrew: Int,
+    payrollTotal: Double,
+    pendingSlipsCount: Int,
+    cockpit: OwnerCockpitSummary,
+    onOpenBilling: () -> Unit,
+    onNewInvoice: () -> Unit,
+    onOpenSalarySheets: () -> Unit,
+    onAddEmployee: () -> Unit,
+    onOpenCrew: () -> Unit,
+    onSendReminder: (com.example.data.model.GstDocument) -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag("owner_cockpit_card"),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(greeting, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "$firmTitle · $monthLabel${if (!isOnline) " · Offline" else ""}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = if (cockpit.isTrader) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        if (cockpit.isTrader) "TRADER" else "SERVICE",
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (cockpit.isTrader) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onPrimaryContainer
+                    )
+                }
+            }
+
+            // 4 Core Cockpit KPIs
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CockpitTile(
+                    label = "Billed (FY)",
+                    value = PayrollFormatters.formatInr(cockpit.billedFy),
+                    sub = "Due ${PayrollFormatters.formatInr(cockpit.outstanding)}",
+                    accent = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).clickable(onClick = onOpenBilling).testTag("cockpit_billed_tile")
+                )
+                CockpitTile(
+                    label = "Cashflow",
+                    value = PayrollFormatters.formatInr(cockpit.collectedFy - payrollTotal),
+                    sub = "In ${PayrollFormatters.formatInr(cockpit.collectedFy)}",
+                    accent = if (cockpit.collectedFy >= payrollTotal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f).clickable(onClick = onOpenSalarySheets).testTag("cockpit_cashflow_tile")
+                )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CockpitTile(
+                    label = if (cockpit.isTrader && cockpit.lowStockCount > 0) "Low Stock Alerts" else "Active Crew",
+                    value = if (cockpit.isTrader && cockpit.lowStockCount > 0) "${cockpit.lowStockCount} items" else "$activeCrew",
+                    sub = if (cockpit.isTrader && cockpit.lowStockCount > 0) "Tap to reorder" else "$pendingSlipsCount pending slips",
+                    accent = if (cockpit.isTrader && cockpit.lowStockCount > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f).clickable { if (cockpit.isTrader && cockpit.lowStockCount > 0) onOpenBilling() else onOpenCrew() }.testTag("cockpit_crew_tile")
+                )
+                CockpitTile(
+                    label = "Overdue Bills",
+                    value = "${cockpit.overdueInvoices.size}",
+                    sub = PayrollFormatters.formatInr(cockpit.overdueInvoices.sumOf { it.balanceDue }),
+                    accent = if (cockpit.overdueInvoices.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f).clickable(onClick = onOpenBilling).testTag("cockpit_overdue_tile")
+                )
+            }
+
+            // 4 Quick Action Chips
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.Button(
+                    onClick = onNewInvoice,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("cockpit_new_invoice_btn")
+                ) {
+                    Text("+ Invoice", maxLines = 1, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onOpenSalarySheets,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("cockpit_payroll_btn")
+                ) {
+                    Text("Payroll", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+                androidx.compose.material3.OutlinedButton(
+                    onClick = onAddEmployee,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.weight(1f).height(48.dp).testTag("cockpit_add_crew_btn")
+                ) {
+                    Text("+ Crew", maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Priority Overdue Reminders (1-tap WhatsApp + UPI)
+            if (cockpit.overdueInvoices.isNotEmpty()) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Text(
+                    "Overdue Follow-Up",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.error
+                )
+                cockpit.overdueInvoices.take(3).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "${row.doc.partyName} · ${row.doc.docNumber.ifBlank { row.doc.docType.shortLabel }}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${row.overdueDays}d overdue · ${PayrollFormatters.formatInr(row.balanceDue)}",
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono),
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        TextButton(
+                            onClick = { onSendReminder(row.doc) },
+                            modifier = Modifier.testTag("cockpit_remind_${row.doc.id}")
+                        ) {
+                            Text("WhatsApp", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CockpitTile(
+    label: String,
+    value: String,
+    sub: String,
+    accent: androidx.compose.ui.graphics.Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 11.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(value, style = MaterialTheme.typography.titleSmall.copy(fontFamily = JetBrainsMono), fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
+            Text(sub, style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

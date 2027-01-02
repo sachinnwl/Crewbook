@@ -30,6 +30,7 @@ import {
   isDialogOpen, closeTopDialog, renderErrorCard, installGlobalErrorBoundary
 } from "./ui-primitives.js";
 import { renderHubShell, resolveHubRoute } from "./hubs.js";
+import { shouldShowOptionalModule } from "./v54-bridges.js";
 
 const hubTabs = {
   billing_hub: "documents",
@@ -42,6 +43,9 @@ const hubTabs = {
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
 let gstStateCache = { settings: { defaultFirmId: "utility", byFirm: {}, updatedAtMs: 0 }, parties: [], items: [], documents: [], payments: [], stockMovements: [], maxShardBytes: 0, totalCloudBytes: 0 };
 let aiBriefingCache = null;
+let pendingInvoiceDraft = null;
+let siteOpsShowPpe = false;
+let siteOpsShowSafety = false;
 let user = null;
 let unsubAll = null;
 let route = "home";
@@ -861,6 +865,16 @@ const ctx = {
     return ok;
   },
   printHtml,
+  openInvoiceDraft: (draft) => {
+    pendingInvoiceDraft = draft;
+    hubTabs.billing_hub = "documents";
+    navigate("billing_hub");
+  },
+  consumePendingInvoiceDraft: () => {
+    const d = pendingInvoiceDraft;
+    pendingInvoiceDraft = null;
+    return d;
+  },
   signOut: () => signOutGoogle()
 };
 
@@ -957,16 +971,22 @@ const renderComplianceHubView = (el) => {
 const renderSiteOpsHubView = (el) => {
   const unretPpe = state.ppe_issues.filter((p) => p.status === "ISSUED").length;
   const openInc = state.site_incidents.filter((i) => i.status !== "CLOSED").length;
+  const showPpe = shouldShowOptionalModule(state.ppe_issues.length, siteOpsShowPpe);
+  const showSafety = shouldShowOptionalModule(state.site_incidents.length, siteOpsShowSafety);
+  const tabs = [{ id: "overview", label: "Command Overview" }];
+  if (showPpe) tabs.push({ id: "ppe", label: "PPE & Uniform Log", badge: unretPpe ? String(unretPpe) : "" });
+  if (showSafety) tabs.push({ id: "incidents", label: "HSE Safety", badge: openInc ? String(openInc) : "", badgeCls: openInc ? "danger" : "" });
+  const quickLinks = [];
+  if (!showPpe) quickLinks.push({ label: "+ PPE Log", onClick: () => { siteOpsShowPpe = true; hubTabs.site_ops = "ppe"; renderRoute(); } });
+  if (!showSafety) quickLinks.push({ label: "+ HSE Safety", onClick: () => { siteOpsShowSafety = true; hubTabs.site_ops = "incidents"; renderRoute(); } });
+  if (!tabs.some((t) => t.id === hubTabs.site_ops)) hubTabs.site_ops = "overview";
   renderHubShell(el, {
     title: "Site Ops Hub",
     sub: "Site command overview, PPE & uniform tracking, and HSE safety incidents",
-    tabs: [
-      { id: "overview", label: "Command Overview" },
-      { id: "ppe", label: "PPE & Uniform Log", badge: unretPpe ? String(unretPpe) : "" },
-      { id: "incidents", label: "HSE Safety", badge: openInc ? String(openInc) : "", badgeCls: openInc ? "danger" : "" }
-    ],
+    tabs,
     activeTab: hubTabs.site_ops,
     onSelectTab: (tab) => { hubTabs.site_ops = tab; renderRoute(); },
+    quickLinks,
     renderActive: (host, tab) => {
       if (tab === "ppe") renderPpeLog(host, ctx);
       else if (tab === "incidents") renderIncidents(host, ctx);

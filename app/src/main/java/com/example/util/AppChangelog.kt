@@ -10,6 +10,16 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "5.4",
+            versionCode = 40,
+            date = "02 Jan 2027",
+            changes = listOf(
+                "1-Tap Billing Bridges & Repeat Invoices: Convert any Salary Sheet (Bill Client), Client RA Bill (Tax Invoice), Quotation, or Delivery Challan straight into a pre-filled GST Tax Invoice (SAC 998519), and clone monthly invoices with fresh numbers, preserved credit terms, and automatic month-name bumping.",
+                "4-Bucket Aging & WhatsApp + UPI Reminders: Split receivables into 0–30, 31–60, 61–90, and 90+ day buckets with an Overdue Follow-Up Queue featuring 1-tap WhatsApp reminders embedded with firm UPI ID and clickable pay links.",
+                "Owner Cockpit & Lean Workspace: Unified Home Owner Cockpit (Billed FY, Cashflow, Active Crew or Trader Low-Stock Alerts, Overdue Follow-Up), slimmed More/Settings from 20+ tiles to 7 crisp rows, Trader stock cost/sale/margin insights, and smart empty-module hiding for PPE/Safety tabs."
+            )
+        ),
+        AppReleaseNote(
             versionName = "5.3",
             versionCode = 39,
             date = "02 Jan 2027",

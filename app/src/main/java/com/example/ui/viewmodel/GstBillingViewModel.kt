@@ -56,7 +56,9 @@ data class GstKpiStats(
     val collectionRatio: Float = 0f,
     val aging0To30: Double = 0.0,
     val aging31To60: Double = 0.0,
-    val aging60Plus: Double = 0.0
+    val aging60Plus: Double = 0.0,
+    val aging61To90: Double = 0.0,
+    val aging90Plus: Double = 0.0
 )
 
 class GstBillingViewModel(
@@ -70,6 +72,9 @@ class GstBillingViewModel(
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
+    private val _pendingInvoiceDraft = MutableStateFlow<GstDocument?>(null)
+    val pendingInvoiceDraft: StateFlow<GstDocument?> = _pendingInvoiceDraft.asStateFlow()
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
@@ -78,6 +83,15 @@ class GstBillingViewModel(
 
     fun selectTab(index: Int) {
         _selectedTab.value = index.coerceIn(0, 4)
+    }
+
+    fun queueInvoiceDraft(doc: GstDocument) {
+        _selectedTab.value = 0
+        _pendingInvoiceDraft.value = doc
+    }
+
+    fun consumeInvoiceDraft() {
+        _pendingInvoiceDraft.value = null
     }
 
     fun computeKpis(snap: GstBillingSnapshot, firmId: String = ""): GstKpiStats {
@@ -112,17 +126,7 @@ class GstBillingViewModel(
                 .count { it.type == com.example.data.model.GstItemType.GOODS && it.currentStock <= (if (threshold > 0.0) threshold else it.lowStockThreshold) }
         }
 
-        var a0 = 0.0
-        var a31 = 0.0
-        var a60 = 0.0
-        billedDocs.filter { it.balanceDue > 0.5 }.forEach { d ->
-            val age = GstTaxEngine.exactDaysBetween(d.dueDate.ifBlank { d.issueDate }, today).coerceAtLeast(0L)
-            when {
-                age <= 30L -> a0 += d.balanceDue
-                age <= 60L -> a31 += d.balanceDue
-                else -> a60 += d.balanceDue
-            }
-        }
+        val aging = com.example.util.GstBridgeAndAging.compute4BucketAging(billedDocs, today)
         return GstKpiStats(
             totalBilledFy = totalBilled,
             totalCollectedFy = collected,
@@ -130,9 +134,11 @@ class GstBillingViewModel(
             overdueCount = overdueCount,
             lowStockCount = lowStockCount,
             collectionRatio = if (totalBilled > 0.0) (collected / totalBilled).toFloat().coerceIn(0f, 1f) else 0f,
-            aging0To30 = GstTaxEngine.round2(a0),
-            aging31To60 = GstTaxEngine.round2(a31),
-            aging60Plus = GstTaxEngine.round2(a60)
+            aging0To30 = aging.bucket0To30,
+            aging31To60 = aging.bucket31To60,
+            aging60Plus = GstTaxEngine.round2(aging.bucket61To90 + aging.bucket90Plus),
+            aging61To90 = aging.bucket61To90,
+            aging90Plus = aging.bucket90Plus
         )
     }
 
@@ -491,9 +497,33 @@ class GstBillingViewModel(
     }
 
     fun shareWhatsAppReminder(party: GstParty, balanceDue: Double, firmName: String) {
-        val amt = PayrollFormatters.formatInr(balanceDue, showDecimals = true)
-        val msg = "Hello ${party.name},\n\nFriendly payment reminder from $firmName: your current outstanding balance is $amt.\n\nPlease share payment confirmation once settled. Thank you!"
+        val snap = snapshot.value
+        val upi = if (party.firmId.isNotBlank()) snap.settings.byFirm[party.firmId]?.upiId.orEmpty() else ""
+        val today = PayrollFormatters.todayIso()
+        val oldestDays = snap.documents
+            .filter { (party.firmId.isBlank() || it.firmId == party.firmId) && (it.partyId == party.id || it.partyName.equals(party.name, true)) && it.balanceDue > 0.5 && it.docType.tracksPayment && it.status != GstDocStatus.DRAFT && it.status != GstDocStatus.CANCELLED }
+            .maxOfOrNull { GstTaxEngine.exactDaysBetween(it.dueDate.ifBlank { it.issueDate }, today) }
+            ?.coerceAtLeast(0L) ?: 0L
+        val msg = com.example.util.GstBridgeAndAging.buildPartyWhatsAppReminderMessage(
+            partyName = party.name,
+            balanceDue = balanceDue,
+            firmName = firmName,
+            upiId = upi,
+            overdueDays = oldestDays
+        )
         _events.tryEmit(GstBillingEvent.ShareText(msg, "Payment Reminder"))
+    }
+
+    fun sendOverdueWhatsAppReminder(context: Context, doc: GstDocument, firm: BusinessProfile?) {
+        val fs = snapshot.value.settings.forFirm(doc.firmId, firm?.gstNumber.orEmpty())
+        val firmName = firm?.companyName?.ifBlank { doc.firmName } ?: doc.firmName.ifBlank { "CrewBook" }
+        val msg = com.example.util.GstBridgeAndAging.buildWhatsAppOverdueMessage(
+            doc = doc,
+            firmName = firmName,
+            upiId = fs.upiId,
+            todayIso = PayrollFormatters.todayIso()
+        )
+        com.example.util.GstShareHelper.openWhatsAppText(context, doc.partyPhone, msg, "Overdue Payment Reminder")
     }
 
     fun exportMonthlyCsv(context: Context, monthYear: String, firmId: String = "") {

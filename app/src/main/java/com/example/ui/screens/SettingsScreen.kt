@@ -219,179 +219,86 @@ fun SettingsScreen(
     val totalAttentionCount = pendingLifecycleCount + pendingBankIssuesCount + overdueRaBillsCount +
         expiringComplianceCount + openIncidentsCount + pendingPcCount
 
+    val hrBadgeCount = pendingLifecycleCount + openHeadcountCount
+    val siteBadgeCount = unreturnedPpeCount + openIncidentsCount
+    val complianceBadgeCount = expiringComplianceCount + overdueRaBillsCount
+
     val hubGroups = remember(
-        skillLevelsCount, unreturnedPpeCount, openHeadcountCount, pendingBankIssuesCount,
-        pendingLifecycleCount, overdueRaBillsCount, expiringComplianceCount, openIncidentsCount,
-        pendingPcCount, pcAccessEnabled
+        firms.size, complianceBadgeCount, hrBadgeCount, siteBadgeCount,
+        pendingPcCount, pcAccessEnabled, gstAlertCount
     ) {
         listOf(
             HubToolGroup(
-                title = "People & Lifecycle",
+                title = "CrewBook Workspace",
                 tone = CategoryTone.INDIGO,
                 tools = listOf(
                     HubToolEntry(
-                        icon = Icons.Rounded.SwapHoriz,
-                        title = "Lifecycle & F&F Hub",
-                        subtitle = "Joiners, site transfers, EPFO/ESIC exits & F&F",
-                        tone = CategoryTone.INDIGO,
-                        badgeText = if (pendingLifecycleCount > 0) "$pendingLifecycleCount pending" else null,
-                        badgeIsWarning = pendingLifecycleCount > 0,
-                        testTag = "settings_lifecycle_row",
-                        keywords = "joiner transfer exit fnf settlement epfo esic",
-                        onClick = onOpenLifecycle
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.Description,
-                        title = "HR Letters & Gate Passes",
-                        subtitle = "Offer, Re-appointment, Promotion & Gate Pass PDFs",
-                        tone = CategoryTone.INDIGO,
-                        testTag = "settings_hr_letters_row",
-                        keywords = "offer appointment promotion hike experience letter gate pass pdf",
-                        onClick = onOpenHrLetters
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.WorkOutline,
-                        title = "Hiring Board",
-                        subtitle = "Client manpower needs & candidate pipeline",
-                        tone = CategoryTone.INDIGO,
-                        badgeText = if (openHeadcountCount > 0) "$openHeadcountCount open" else null,
-                        testTag = "settings_hiring_board_row",
-                        keywords = "requisition recruitment candidate hire",
-                        onClick = onOpenHiringBoard
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.HealthAndSafety,
-                        title = "PPE & Uniform Log",
-                        subtitle = "Track helmets, shoes, uniforms & returns",
-                        tone = CategoryTone.INDIGO,
-                        badgeText = if (unreturnedPpeCount > 0) "$unreturnedPpeCount out" else null,
-                        testTag = "settings_ppe_log_row",
-                        keywords = "safety helmet shoe jacket uniform tool return",
-                        onClick = onOpenPpeLog
-                    )
-                )
-            ),
-            HubToolGroup(
-                title = "Payroll & Advances",
-                tone = CategoryTone.EMERALD,
-                tools = listOf(
-                    HubToolEntry(
-                        icon = Icons.Rounded.WorkspacePremium,
-                        title = "Skill Levels & Rates",
-                        subtitle = "Strict per-site rate cards, 7-part breakup & copy Site A → B",
+                        icon = Icons.Rounded.Apartment,
+                        title = "Firms, Banking & UPI",
+                        subtitle = "Manage ${firms.size} firm(s), firm type, bank & UPI ID",
                         tone = CategoryTone.EMERALD,
-                        badgeText = if (skillLevelsCount > 0) "$skillLevelsCount tiers" else null,
-                        testTag = "settings_skill_levels_row",
-                        keywords = "unskilled semi skilled high rate card breakup site copy",
-                        onClick = onOpenSkillLevels
+                        badgeText = "${firms.size} firms",
+                        testTag = "settings_firms_row",
+                        keywords = "firm company trader service bank ifsc upi letterhead",
+                        onClick = { activeTab = MoreTab.SETTINGS }
                     ),
                     HubToolEntry(
-                        icon = Icons.Rounded.TableChart,
-                        title = "All-in-One Data Importer",
-                        subtitle = "Crew, Actual/Comp. Rates, Mandays, OT, Advances & Bank Excel",
-                        tone = CategoryTone.SKY,
-                        testTag = "settings_all_in_one_importer_row",
-                        keywords = "import export bulk template workbook actual compliance rate mandays ot upload",
-                        onClick = onOpenAllInOneImport
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.AccountBalance,
-                        title = "Bank NEFT Payout",
-                        subtitle = "HDFC, ICICI, SBI export & Excel bank import",
-                        tone = CategoryTone.EMERALD,
-                        badgeText = if (pendingBankIssuesCount > 0) "$pendingBankIssuesCount missing" else null,
-                        badgeIsWarning = pendingBankIssuesCount > 0,
-                        testTag = "settings_bank_payout_row",
-                        keywords = "hdfc icici sbi ifsc account payout transfer",
-                        onClick = onOpenBankPayout
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.Calculate,
-                        title = "Bonus & Gratuity",
-                        subtitle = "8.33%–20% FY Bonus & 15/26 Gratuity calc",
-                        tone = CategoryTone.EMERALD,
-                        testTag = "settings_bonus_gratuity_row",
-                        keywords = "statutory annual calculator fy",
-                        onClick = onOpenBonusGratuity
-                    )
-                )
-            ),
-            HubToolGroup(
-                title = "Billing & Compliance",
-                tone = CategoryTone.AMBER,
-                tools = listOf(
-                    HubToolEntry(
-                        icon = Icons.Rounded.Description,
-                        title = "Invoices, Books & Stock",
-                        subtitle = "Clean A4 Invoices, Quotes, Party Ledgers, Cash Book & Stock",
-                        tone = CategoryTone.EMERALD,
-                        badgeText = if (gstAlertCount > 0) "$gstAlertCount alert${if (gstAlertCount == 1) "" else "s"}" else "NEW",
-                        badgeIsWarning = gstAlertCount > 0,
-                        testTag = "settings_gst_billing_row",
-                        keywords = "invoice quotation bill of supply credit note challan ledger cash bank books stock inventory",
-                        onClick = onOpenGstBilling
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.ReceiptLong,
-                        title = "Client RA Bills",
-                        subtitle = "Invoices, GST/TDS, collections & reminders",
+                        icon = Icons.Rounded.Gavel,
+                        title = "Statutory PF / ESI Rules",
+                        subtitle = "Wage component matrix, 50% floor & custom components",
                         tone = CategoryTone.AMBER,
-                        badgeText = if (overdueRaBillsCount > 0) "$overdueRaBillsCount overdue" else null,
-                        badgeIsWarning = overdueRaBillsCount > 0,
-                        testTag = "settings_ra_bills_row",
-                        keywords = "invoice bill receivable collection gst tds",
-                        onClick = onOpenRaBills
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.FolderShared,
-                        title = "CLRA Audit Registers",
-                        subtitle = "Forms XIII, XVII, XXII & XXIII Excel / PDF",
-                        tone = CategoryTone.AMBER,
-                        testTag = "settings_clra_registers_row",
-                        keywords = "audit labour form muster register",
-                        onClick = onOpenClraRegisters
-                    ),
-                    HubToolEntry(
-                        icon = Icons.Rounded.AccountBalance,
-                        title = "Statutory Challans (PF / ESIC / PT)",
-                        subtitle = "Monthly PF, ESIC, PTRC & MLWF challan summary",
-                        tone = CategoryTone.AMBER,
-                        testTag = "settings_challan_row",
-                        keywords = "pf esic ptrc mlwf tax challan",
-                        onClick = onOpenChallan
+                        testTag = "settings_statutory_rules_row",
+                        keywords = "pf esi ptrc mlwf rules basic da hra component matrix",
+                        onClick = onOpenDeductions
                     ),
                     HubToolEntry(
                         icon = Icons.Rounded.CalendarMonth,
-                        title = "Compliance Calendar & Vault",
-                        subtitle = "Statutory dates, licences & WC policy expiry",
+                        title = "Compliance Hub",
+                        subtitle = "Challan, CLRA Registers, Vault & Bonus / Gratuity",
                         tone = CategoryTone.AMBER,
-                        badgeText = if (expiringComplianceCount > 0) "$expiringComplianceCount due" else null,
-                        badgeIsWarning = expiringComplianceCount > 0,
-                        testTag = "settings_compliance_vault_row",
-                        keywords = "deadline expiry licence wc policy calendar",
+                        badgeText = if (complianceBadgeCount > 0) "$complianceBadgeCount due" else null,
+                        badgeIsWarning = complianceBadgeCount > 0,
+                        testTag = "settings_compliance_hub_row",
+                        keywords = "challan clra audit vault licence bonus gratuity pf esic",
                         onClick = onOpenComplianceVault
-                    )
-                )
-            ),
-            HubToolGroup(
-                title = "Safety & Access",
-                tone = CategoryTone.ROSE,
-                tools = listOf(
+                    ),
                     HubToolEntry(
-                        icon = Icons.Rounded.ReportProblem,
-                        title = "Site Safety & HSE Register",
-                        subtitle = "Injuries, near misses, claims & PDF reports",
+                        icon = Icons.Rounded.SwapHoriz,
+                        title = "HR & Lifecycle",
+                        subtitle = "Transfers, exits/F&F, HR letters & hiring (active only)",
+                        tone = CategoryTone.INDIGO,
+                        badgeText = if (hrBadgeCount > 0) "$hrBadgeCount pending" else null,
+                        badgeIsWarning = hrBadgeCount > 0,
+                        testTag = "settings_lifecycle_row",
+                        keywords = "joiner transfer exit fnf offer letter gate pass hiring",
+                        onClick = onOpenLifecycle
+                    ),
+                    HubToolEntry(
+                        icon = Icons.Rounded.HealthAndSafety,
+                        title = "Site Ops Hub",
+                        subtitle = "Site command, PPE & HSE safety register",
                         tone = CategoryTone.ROSE,
-                        badgeText = if (openIncidentsCount > 0) "$openIncidentsCount open" else null,
-                        badgeIsWarning = openIncidentsCount > 0,
-                        testTag = "settings_site_incidents_row",
-                        keywords = "incident injury accident near miss safety",
-                        onClick = onOpenSiteIncidents
+                        badgeText = if (siteBadgeCount > 0) "$siteBadgeCount open" else null,
+                        badgeIsWarning = siteBadgeCount > 0,
+                        testTag = "settings_site_ops_row",
+                        keywords = "site command ppe helmet uniform incident safety hse",
+                        onClick = onOpenPpeLog
+                    ),
+                    HubToolEntry(
+                        icon = Icons.Rounded.TableChart,
+                        title = "Import Center",
+                        subtitle = "Attendance, rates, EPFO ECR, GST backup & All-in-One",
+                        tone = CategoryTone.SKY,
+                        badgeText = if (gstAlertCount > 0) "$gstAlertCount alert" else null,
+                        badgeIsWarning = gstAlertCount > 0,
+                        testTag = "settings_all_in_one_importer_row",
+                        keywords = "import upload excel csv ecr mandays ot backup",
+                        onClick = onOpenAllInOneImport
                     ),
                     HubToolEntry(
                         icon = Icons.Rounded.Computer,
-                        title = "PC & Desktop Access",
-                        subtitle = "Approve laptop logins, 6-digit code & revoke PCs",
+                        title = "PC Sync, Backups & Updates",
+                        subtitle = "Desktop web access, local backup & app updates",
                         tone = CategoryTone.SLATE,
                         badgeText = when {
                             pendingPcCount > 0 -> "$pendingPcCount waiting"
@@ -400,7 +307,7 @@ fun SettingsScreen(
                         },
                         badgeIsWarning = pendingPcCount > 0 || !pcAccessEnabled,
                         testTag = "settings_pc_access_row",
-                        keywords = "web desktop browser pairing code security",
+                        keywords = "web desktop pairing backup restore update theme",
                         onClick = onOpenPcAccess
                     )
                 )
@@ -531,49 +438,6 @@ fun SettingsScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth().testTag("hub_search_input")
                             )
-                        }
-
-                        // Frequent Quick Tiles Strip (shown when search is empty)
-                        if (hubQuery.isBlank()) {
-                            item {
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    HubShortcutTile(
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Rounded.TableChart,
-                                        label = "Rate Excel",
-                                        tone = CategoryTone.EMERALD,
-                                        testTag = "settings_rate_excel_button",
-                                        onClick = onOpenRateSheets
-                                    )
-                                    HubShortcutTile(
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Rounded.Gavel,
-                                        label = "Statutory",
-                                        tone = CategoryTone.AMBER,
-                                        testTag = "settings_statutory_rules_button",
-                                        onClick = onOpenDeductions
-                                    )
-                                    HubShortcutTile(
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Rounded.Payments,
-                                        label = "Advance",
-                                        tone = CategoryTone.INDIGO,
-                                        testTag = "settings_advance_button",
-                                        onClick = onOpenAdvances
-                                    )
-                                    HubShortcutTile(
-                                        modifier = Modifier.weight(1f),
-                                        icon = Icons.Rounded.TrendingUp,
-                                        label = "Site Profit",
-                                        tone = CategoryTone.SKY,
-                                        testTag = "settings_site_profit_button",
-                                        onClick = onOpenProfit
-                                    )
-                                }
-                            }
                         }
 
                         if (filteredGroups.isEmpty()) {
