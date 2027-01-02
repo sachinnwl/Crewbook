@@ -105,7 +105,8 @@ fun GstBillingScreen(
     firms: List<BusinessProfile>,
     salarySlips: List<SalarySlip>,
     currentMonthKey: String,
-    isBusy: Boolean
+    isBusy: Boolean,
+    onAddFirm: (BusinessProfile, com.example.data.model.GstFirmSettings, () -> Unit) -> Unit = { _, _, done -> done() }
 ) {
     val context = LocalContext.current
     val haptics = rememberCrewBookHaptics()
@@ -144,6 +145,8 @@ fun GstBillingScreen(
     var deletingParty by remember { mutableStateOf<GstParty?>(null) }
     var deletingItem by remember { mutableStateOf<GstItem?>(null) }
     var deletingPayment by remember { mutableStateOf<GstPayment?>(null) }
+    var showAddFirmDialog by remember { mutableStateOf(false) }
+    val unassignedCount = remember(snapshot) { viewModel.countUnassigned(snapshot) }
 
     val launchNewDoc: (GstDocType) -> Unit = { type ->
         val today = PayrollFormatters.todayIso()
@@ -170,11 +173,41 @@ fun GstBillingScreen(
                 activeFirm = activeFirm,
                 isTrader = isTrader,
                 onSelectFirm = { activeFirmId = it.id },
+                onAddFirmClick = { showAddFirmDialog = true },
                 onToggleBusinessType = {
                     val next = if (isTrader) GstFirmBusinessType.SERVICE_PROVIDER else GstFirmBusinessType.TRADER
                     viewModel.toggleFirmBusinessType(activeFirmId, activeFirm, next)
                 }
             )
+
+            if (snapshot.isLoaded && unassignedCount > 0 && activeFirm != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            "$unassignedCount legacy record(s) have no firm assigned.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        androidx.compose.material3.TextButton(
+                            enabled = !isBusy,
+                            onClick = { viewModel.assignUnassignedToFirm(activeFirm.id, activeFirm.companyName) },
+                            modifier = Modifier.testTag("gst_assign_unassigned_btn")
+                        ) {
+                            Text("Assign to ${activeFirm.shortCode.ifBlank { activeFirm.companyName.take(10) }}", maxLines = 1)
+                        }
+                    }
+                }
+            }
 
             ScrollableTabRow(
                 selectedTabIndex = selectedTab,
@@ -242,6 +275,7 @@ fun GstBillingScreen(
                     )
                     1 -> GstPartiesTab(
                         snapshot = snapshot,
+                        activeFirmId = activeFirmId,
                         firmName = activeFirm?.companyName ?: "CrewBook",
                         onAddParty = { editingParty = null; showPartyEditor = true },
                         onEditParty = { editingParty = it; showPartyEditor = true },
@@ -271,7 +305,7 @@ fun GstBillingScreen(
                     3 -> GstPaymentsTab(
                         snapshot = snapshot,
                         kpis = kpis,
-                        firms = firms,
+                        activeFirmId = activeFirmId,
                         onRecordPayment = { payingDoc = null; showPaymentDialog = true },
                         onDeletePayment = { deletingPayment = it }
                     )
@@ -280,6 +314,7 @@ fun GstBillingScreen(
                         firms = firms,
                         initialFirmId = activeFirmId,
                         initialMonth = currentMonthKey,
+                        onAddFirmClick = { showAddFirmDialog = true },
                         onSaveFirmSettings = { firmId, fs -> viewModel.saveFirmSettings(firmId, fs) },
                         onExportCsv = { m, fId -> viewModel.exportMonthlyCsv(context, m, fId) },
                         onExportBackup = { viewModel.exportBackupJson(context) },
@@ -340,9 +375,24 @@ fun GstBillingScreen(
     if (showPartyEditor) {
         GstPartyEditorDialog(
             initial = editingParty,
+            firmId = editingParty?.firmId?.ifBlank { activeFirmId } ?: activeFirmId,
             isBusy = isBusy,
             onDismiss = { showPartyEditor = false },
             onSave = { p -> viewModel.saveParty(p) { showPartyEditor = false } }
+        )
+    }
+
+    if (showAddFirmDialog) {
+        AddFirmDialog(
+            existingFirmIds = firms.map { it.id }.toSet(),
+            isBusy = isBusy,
+            onDismiss = { showAddFirmDialog = false },
+            onCreateFirm = { profile, fs ->
+                onAddFirm(profile, fs) {
+                    activeFirmId = profile.id
+                    showAddFirmDialog = false
+                }
+            }
         )
     }
 
@@ -472,6 +522,7 @@ private fun GstHeroCard(
     activeFirm: BusinessProfile?,
     isTrader: Boolean,
     onSelectFirm: (BusinessProfile) -> Unit,
+    onAddFirmClick: () -> Unit = {},
     onToggleBusinessType: () -> Unit
 ) {
     var firmMenu by remember { mutableStateOf(false) }
@@ -523,6 +574,12 @@ private fun GstHeroCard(
                                     onClick = { onSelectFirm(f); firmMenu = false }
                                 )
                             }
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("+ Add New Firm", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary) },
+                                leadingIcon = { Icon(Icons.Rounded.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
+                                onClick = { firmMenu = false; onAddFirmClick() }
+                            )
                         }
                     }
                     Surface(
@@ -623,7 +680,7 @@ private fun GstDocsTab(
 
     val filtered = remember(snapshot.documents, search, typeFilter, activeFirmId) {
         snapshot.documents.filter { d ->
-            val matchFirm = activeFirmId.isBlank() || d.firmId.isBlank() || d.firmId == activeFirmId
+            val matchFirm = activeFirmId.isBlank() || d.firmId == activeFirmId
             val matchType = typeFilter == null || d.docType == typeFilter
             val q = search.trim().lowercase()
             val matchQ = q.isEmpty() ||

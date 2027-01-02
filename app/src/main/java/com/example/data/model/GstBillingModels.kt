@@ -26,6 +26,7 @@ enum class GstFirmBusinessType(val label: String, val shortLabel: String, val su
 }
 
 enum class GstInvoiceLayout(val id: String, val label: String, val hint: String) {
+    EXECUTIVE("executive", "Executive (Exact)", "Dark grouped tax header, rounded Bill To & Total Due cards"),
     CLASSIC("classic", "Classic", "Bordered corporate header & shaded bands"),
     MODERN("modern", "Modern", "Accent top stripe & crisp summary card"),
     MINIMAL("minimal", "Minimal", "Airy warm editorial look, clean rules"),
@@ -34,12 +35,13 @@ enum class GstInvoiceLayout(val id: String, val label: String, val hint: String)
 
     companion object {
         fun fromId(raw: String?): GstInvoiceLayout = when (raw?.trim()?.lowercase()) {
+            "executive", "exact" -> EXECUTIVE
             "classic" -> CLASSIC
             "modern" -> MODERN
             "boxed", "boxed_grid", "grid" -> BOXED
             "tally", "tally_style" -> TALLY
             "minimal", "minimalist" -> MINIMAL
-            else -> MINIMAL
+            else -> EXECUTIVE
         }
     }
 }
@@ -295,7 +297,7 @@ data class GstFirmSettings(
     val padDigits: Int = 4,
     val startNumber: Int = 1,
     val dateFormat: String = "dd-mon-yyyy",
-    val pdfTemplate: String = "minimal",
+    val pdfTemplate: String = "executive",
     val invoiceTheme: String = "warm_stone",
     val roundOffMode: String = "nearest",
     val showBankDetails: Boolean = true,
@@ -316,12 +318,14 @@ data class GstFirmSettings(
     val openingBankBalance: Double = 0.0,
     val openingBalanceDate: String = "",
     val bankName: String = "",
+    val bankAccountName: String = "",
     val bankAccountNumber: String = "",
+    val bankAccountType: String = "CURRENT",
     val bankIfsc: String = "",
     val upiId: String = "",
     val terms: String = "1. Payment due within 30 days of invoice date.\n2. Subject to local jurisdiction.",
     val declaration: String = "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct.",
-    val signatureLabel: String = "Authorised Signatory",
+    val signatureLabel: String = "AUTHORIZED SIGNATORY",
     val countersByFy: Map<String, Map<String, Int>> = emptyMap()
 ) {
     val isTrader: Boolean get() = businessType == GstFirmBusinessType.TRADER

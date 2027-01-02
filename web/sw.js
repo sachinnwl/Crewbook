@@ -1,4 +1,4 @@
-const CACHE_NAME = "crewbook-shell-v5-0a";
+const CACHE_NAME = "crewbook-shell-v5-3a";
 const SHELL_FILES = [
   "./",
   "./index.html",
@@ -8,6 +8,7 @@ const SHELL_FILES = [
   "./icon-192.png",
   "./icon-512.png",
   "./js/ui-primitives.js",
+  "./js/hubs.js",
   "./js/gst-engine.js",
   "./js/gst-templates.js",
   "./js/modules-gst-trader.js",

@@ -69,6 +69,7 @@ import com.example.util.GstTaxEngine
 @Composable
 fun GstPartiesTab(
     snapshot: GstBillingSnapshot,
+    activeFirmId: String = "",
     firmName: String,
     onAddParty: () -> Unit,
     onEditParty: (GstParty) -> Unit,
@@ -79,8 +80,23 @@ fun GstPartiesTab(
     var typeFilter by remember { mutableStateOf<GstPartyType?>(null) }
     var ledgerParty by remember { mutableStateOf<GstParty?>(null) }
 
-    val filtered = remember(snapshot.parties, typeFilter) {
-        snapshot.parties.filter { typeFilter == null || it.type == typeFilter }
+    val firmParties = remember(snapshot.parties, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.parties else snapshot.parties.filter { it.firmId == activeFirmId }
+    }
+    val firmDocs = remember(snapshot.documents, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.documents else snapshot.documents.filter { it.firmId == activeFirmId }
+    }
+    val firmPayments = remember(snapshot.payments, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.payments else snapshot.payments.filter { it.firmId == activeFirmId }
+    }
+    val firmPurchases = remember(snapshot.purchases, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.purchases else snapshot.purchases.filter { it.firmId == activeFirmId }
+    }
+    val firmDebitNotes = remember(snapshot.debitNotes, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.debitNotes else snapshot.debitNotes.filter { it.firmId == activeFirmId }
+    }
+    val filtered = remember(firmParties, typeFilter) {
+        firmParties.filter { typeFilter == null || it.type == typeFilter }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -88,7 +104,7 @@ fun GstPartiesTab(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FilterChip(selected = typeFilter == null, onClick = { typeFilter = null }, label = { Text("All (${snapshot.parties.size})") })
+            FilterChip(selected = typeFilter == null, onClick = { typeFilter = null }, label = { Text("All (${firmParties.size})") })
             FilterChip(
                 selected = typeFilter == GstPartyType.CUSTOMER,
                 onClick = { typeFilter = GstPartyType.CUSTOMER },
@@ -119,8 +135,8 @@ fun GstPartiesTab(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(filtered, key = { it.id }) { party ->
-                    val ledger = remember(party, snapshot.documents, snapshot.payments) {
-                        GstTaxEngine.computePartyLedger(party, snapshot.documents, snapshot.payments)
+                    val ledger = remember(party, firmDocs, firmPayments, firmPurchases, firmDebitNotes) {
+                        GstTaxEngine.computePartyLedger(party, firmDocs, firmPayments, firmPurchases, firmDebitNotes)
                     }
                     Surface(
                         modifier = Modifier
@@ -176,8 +192,8 @@ fun GstPartiesTab(
     }
 
     ledgerParty?.let { party ->
-        val summary = remember(party, snapshot.documents, snapshot.payments) {
-            GstTaxEngine.computePartyLedger(party, snapshot.documents, snapshot.payments)
+        val summary = remember(party, firmDocs, firmPayments, firmPurchases, firmDebitNotes) {
+            GstTaxEngine.computePartyLedger(party, firmDocs, firmPayments, firmPurchases, firmDebitNotes)
         }
         GstPartyLedgerDialog(
             ledger = summary,
@@ -270,6 +286,7 @@ private fun GstPartyLedgerDialog(
 @Composable
 fun GstPartyEditorDialog(
     initial: GstParty?,
+    firmId: String = "",
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (GstParty) -> Unit
@@ -351,6 +368,7 @@ fun GstPartyEditorDialog(
                         onClick = {
                             onSave(
                                 (initial ?: GstParty()).copy(
+                                    firmId = initial?.firmId?.ifBlank { firmId } ?: firmId,
                                     type = type,
                                     name = name.trim(),
                                     gstin = gstin.trim().uppercase(),

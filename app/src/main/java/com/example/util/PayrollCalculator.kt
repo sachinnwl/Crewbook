@@ -23,7 +23,10 @@ data class StatutoryBreakdown(
     val mlwfEmployee: Double = 0.0,
     val mlwfEmployer: Double = 0.0,
     val isMlwfCycle: Boolean = false,
-    val isFebruaryPtrc: Boolean = false
+    val isFebruaryPtrc: Boolean = false,
+    val pfWageBase: Double = 0.0,
+    val esicWageBase: Double = 0.0,
+    val fiftyPctRuleApplied: Boolean = false
 ) {
     val totalEmployeeStatutory: Double
         get() = pfEmployee + esicEmployee + ptrcEmployee + mlwfEmployee
@@ -251,6 +254,67 @@ object PayrollCalculator {
      *   - Female: ≤ ₹25,000 Nil; > ₹25,000 ₹200 (**₹300 in February**).
      * - **Maharashtra MLWF:** Flat **₹25 employee + ₹75 employer** in **June & December** only (₹0 in other 10 months).
      */
+    /**
+     * Computes exact PF and ESIC wage bases from selected standard + custom compliance components.
+     * Supports the Code on Social Security 50% wage floor rule when enabled:
+     * if computed base < 50% of total gross pay, it is raised to 50% of total gross pay.
+     */
+    fun computeStatutoryWageBases(
+        config: DeductionConfig,
+        earnedBreakup: ComplianceWageBreakup?,
+        earnedWagesFallback: Double,
+        otPay: Double,
+        otherEarnings: Double,
+        grossPay: Double
+    ): Triple<Double, Double, Boolean> {
+        val customDefs = config.customComponentsList()
+        val pfSet = config.pfComponentSet()
+        val esiSet = config.esiComponentSet()
+
+        fun sumSelected(selected: Set<String>, includeCustom: (com.example.data.model.CustomWageComponent) -> Boolean): Double {
+            if (earnedBreakup == null || !earnedBreakup.isConfigured) {
+                var s = earnedWagesFallback
+                if (selected.contains("otPay")) s += otPay
+                if (selected.contains("otherEarnings")) s += otherEarnings
+                return s.coerceAtLeast(0.0)
+            }
+            var s = 0.0
+            listOf("basic", "da", "hra", "teaCanteen", "conveyance", "washing", "leaveWithWages").forEach { key ->
+                if (selected.contains(key)) s += earnedBreakup.valueForKey(key)
+            }
+            customDefs.forEach { def ->
+                if (includeCustom(def) || selected.contains(def.id)) {
+                    s += earnedBreakup.valueForKey(def.id)
+                }
+            }
+            // Include any orphan custom amounts present on employee/skill breakup if user ticked it
+            earnedBreakup.customAmounts.forEach { (k, v) ->
+                if (customDefs.none { it.id == k } && selected.contains(k) && v.isFinite() && v > 0.0) {
+                    s += v
+                }
+            }
+            if (selected.contains("otPay")) s += otPay
+            if (selected.contains("otherEarnings")) s += otherEarnings
+            return s.coerceAtLeast(0.0)
+        }
+
+        var pfBase = sumSelected(pfSet) { it.includeInPf }
+        var esiBase = sumSelected(esiSet) { it.includeInEsi }
+        var fiftyApplied = false
+        if (config.applyFiftyPctWageRule && grossPay > 0.0) {
+            val floor = roundRupee(grossPay * 0.5)
+            if (pfBase < floor) {
+                pfBase = floor
+                fiftyApplied = true
+            }
+            if (esiBase < floor) {
+                esiBase = floor
+                fiftyApplied = true
+            }
+        }
+        return Triple(pfBase, esiBase, fiftyApplied)
+    }
+
     fun calculateStatutory(
         employee: Employee,
         config: DeductionConfig,
@@ -258,14 +322,17 @@ object PayrollCalculator {
         monthYear: String,
         earnedBasicWages: Double,
         grossPay: Double,
-        effectiveDailyRate: Double
+        effectiveDailyRate: Double,
+        esicWageOverride: Double? = null,
+        fiftyPctRuleApplied: Boolean = false
     ): StatutoryBreakdown {
         val monthNum = monthNumberOf(monthYear)
         val isFeb = monthNum == 2
         val mlwfCycle = monthNum == 6 || monthNum == 12
         val isFemale = isFemaleEmployee(employee.gender)
 
-        // ---- PF (EPFO 2026 ceiling ₹25,000) ----
+        // ---- PF (strictly on Compliance working when pfStrictComplianceOnly is enabled) ----
+        val pfAllowedOnSheet = !(config.pfStrictComplianceOnly && sheetType == SalarySheetType.ACTUAL)
         val pfPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
             employee.actualPfPctOverride
         } else {
@@ -274,11 +341,12 @@ object PayrollCalculator {
         val pfEmpPct = if (pfPctOverride >= 0.0) pfPctOverride else config.pfPercent
         val pfErPct = config.pfEmployerPercent.coerceIn(0.0, 100.0)
         val pfBase = if (config.pfWageCap > 0.0) minOf(earnedBasicWages, config.pfWageCap) else earnedBasicWages
-        val pfActive = config.pfEnabled && employee.pfApplicable && earnedBasicWages > 0.0
+        val pfActive = pfAllowedOnSheet && config.pfEnabled && employee.pfApplicable && earnedBasicWages > 0.0
         val pfEmployee = if (pfActive && pfEmpPct > 0.0) roundRupee(pfBase * pfEmpPct / 100.0) else 0.0
         val pfEmployer = if (pfActive && pfErPct > 0.0) roundRupee(pfBase * pfErPct / 100.0) else 0.0
 
         // ---- ESIC (0.75% emp / 3.25% employer, ₹21,000 ceiling, ≤ ₹176/day exempt for emp share) ----
+        val esicWageBase = (esicWageOverride ?: grossPay).coerceAtLeast(0.0)
         val esicPctOverride = if (sheetType == SalarySheetType.ACTUAL) {
             employee.actualEsicPctOverride
         } else {
@@ -288,16 +356,16 @@ object PayrollCalculator {
         val esicErPct = config.esicEmployerPercent.coerceIn(0.0, 100.0)
         val esicEligible = config.esicEnabled &&
             employee.esicApplicable &&
-            grossPay > 0.0 &&
+            esicWageBase > 0.0 &&
             (config.esicWageCap <= 0.0 || grossPay <= config.esicWageCap)
         val lowWageExempt = config.esicDailyExemptWage > 0.0 &&
             effectiveDailyRate > 0.0 &&
             effectiveDailyRate <= config.esicDailyExemptWage
         val esicEmployee = if (esicEligible && !lowWageExempt && esicEmpPct > 0.0) {
-            roundRupee(grossPay * esicEmpPct / 100.0)
+            roundRupee(esicWageBase * esicEmpPct / 100.0)
         } else 0.0
         val esicEmployer = if (esicEligible && esicErPct > 0.0) {
-            roundRupee(grossPay * esicErPct / 100.0)
+            roundRupee(esicWageBase * esicErPct / 100.0)
         } else 0.0
 
         // ---- Maharashtra PTRC (Male/Female slabs + February ₹300 adjustment) ----
@@ -369,7 +437,10 @@ object PayrollCalculator {
             mlwfEmployee = mlwfEmployee,
             mlwfEmployer = mlwfEmployer,
             isMlwfCycle = mlwfCycle,
-            isFebruaryPtrc = isFeb
+            isFebruaryPtrc = isFeb,
+            pfWageBase = if (pfActive) pfBase else 0.0,
+            esicWageBase = if (esicEligible) esicWageBase else 0.0,
+            fiftyPctRuleApplied = fiftyPctRuleApplied
         )
     }
 
@@ -465,9 +536,14 @@ object PayrollCalculator {
         }
         val grossPay = (earnedWages + otPay).let { if (it.isFinite()) it else 0.0 }
 
-        val pfWageBase = if (isCompliance && (earnedBreakup.basic + earnedBreakup.da) > 0.0) {
-            earnedBreakup.basic + earnedBreakup.da
-        } else earnedWages
+        val (pfWageBase, esiWageBase, fiftyApplied) = computeStatutoryWageBases(
+            config = config,
+            earnedBreakup = if (isCompliance) earnedBreakup else null,
+            earnedWagesFallback = earnedWages,
+            otPay = otPay,
+            otherEarnings = piecePay,
+            grossPay = grossPay
+        )
 
         val statutory = calculateStatutory(
             employee = employee,
@@ -476,7 +552,9 @@ object PayrollCalculator {
             monthYear = monthYear,
             earnedBasicWages = pfWageBase,
             grossPay = grossPay,
-            effectiveDailyRate = dailyRate
+            effectiveDailyRate = dailyRate,
+            esicWageOverride = esiWageBase,
+            fiftyPctRuleApplied = fiftyApplied
         )
 
         val enteredAdvance = safeNonNeg(

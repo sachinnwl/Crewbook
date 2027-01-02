@@ -1,6 +1,7 @@
 // CrewBook v5.0 — 5 Invoice Layouts × 8 Color Themes (1:1 parity with Android GstPdfLayouts.kt)
 
 export const INVOICE_LAYOUTS = [
+  { id: "executive", label: "Executive (Exact)" },
   { id: "minimal", label: "Minimal" },
   { id: "classic", label: "Classic" },
   { id: "modern", label: "Modern" },
@@ -21,8 +22,9 @@ export const INVOICE_THEMES = [
 
 export function normalizeLayoutId(raw) {
   const s = String(raw || "").trim().toLowerCase();
+  if (s === "exact") return "executive";
   if (s === "minimalist") return "minimal";
-  return INVOICE_LAYOUTS.some((l) => l.id === s) ? s : "minimal";
+  return INVOICE_LAYOUTS.some((l) => l.id === s) ? s : "executive";
 }
 
 export function getThemePalette(id) {
@@ -136,11 +138,248 @@ export const MULTI_LAYOUT_INVOICE_CSS = `
   .fg-sig-for{font-size:9.4px;font-weight:700;margin-bottom:36px}
   .fg-sig-line{border-top:1px solid #a8a29e;padding-top:3px;font-size:9px;color:#57534e}
   .fg-sysnote{text-align:center;font-size:8.2px;color:#78716c;padding:4px 12px 10px}
-  @media print{.fg-sheet{border:none;max-width:none}}
+  /* Executive (Exact match to reference Tax Invoice PDF & Free-GST-Billing-Software) */
+  .ex-sheet{position:relative;overflow:hidden;background:#fff;color:#181311;font-family:"Inter","Helvetica Neue",Arial,sans-serif;font-size:11px;line-height:1.42;max-width:794px;width:100%;margin:0 auto;padding:34px 36px 28px;box-sizing:border-box;border:1px solid #e7e5e4;border-radius:4px;font-variant-numeric:tabular-nums}
+  .ex-hdr{display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding-bottom:16px;border-bottom:1px solid #e5e5e3}
+  .ex-firm{font-size:16px;font-weight:800;letter-spacing:.01em;color:#181311;text-transform:uppercase;margin-bottom:5px}
+  .ex-firm-meta{font-size:9.5px;line-height:1.52;color:#57534e;text-transform:uppercase;white-space:pre-line}
+  .ex-title{font-size:21px;font-weight:800;letter-spacing:.015em;color:#181311;text-transform:uppercase;line-height:1.05;text-align:right}
+  .ex-meta-no{font-size:10.5px;font-weight:600;color:#44403c;margin-top:8px;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ex-meta-dt{font-size:9.8px;color:#57534e;margin-top:2px;text-align:right;letter-spacing:.025em;text-transform:uppercase;white-space:nowrap}
+  .ex-bill-card{margin-top:20px;display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding:16px 20px;background:#f7f7f6;border:1px solid #e5e5e3;border-radius:8px}
+  .ex-kicker{font-size:8.6px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#78716c;margin-bottom:5px}
+  .ex-party{font-size:12.5px;font-weight:800;color:#181311;text-transform:uppercase;margin-bottom:3px;line-height:1.25}
+  .ex-party-sub{font-size:9.6px;line-height:1.48;color:#44403c;text-transform:uppercase;white-space:pre-line}
+  .ex-party-gst{font-size:9.6px;font-weight:700;color:#181311;margin-top:3px;text-transform:uppercase;letter-spacing:.01em}
+  .ex-pos{text-align:right;flex-shrink:0}
+  .ex-pos-val{font-size:12px;font-weight:800;color:#181311;text-transform:uppercase;margin-bottom:8px}
+  .ex-pos-pill{display:inline-block;padding:4px 11px;border-radius:999px;background:#fff;border:1px solid #d6d3d1;font-size:8.4px;font-weight:700;letter-spacing:.025em;color:#44403c;text-transform:uppercase;white-space:nowrap}
+  .ex-tbl{width:100%;border-collapse:collapse;margin-top:20px;table-layout:auto}
+  .ex-tbl thead th{background:var(--ex-hdr,#181311);color:#fff;font-size:8.4px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;padding:8px 6px;text-align:left;vertical-align:middle;border:0.5px solid rgba(255,255,255,.16);white-space:nowrap}
+  .ex-tbl thead th.c{text-align:center}
+  .ex-tbl thead th.r{text-align:right}
+  .ex-tbl tbody td{padding:11px 6px;border-bottom:1px solid #ecebe9;vertical-align:top;font-size:9.3px;color:#181311}
+  .ex-tbl tbody td.c{text-align:center;white-space:nowrap}
+  .ex-tbl tbody td.r{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ex-item-name{font-size:9.6px;font-weight:700;color:#181311;text-transform:uppercase;line-height:1.35;word-break:break-word}
+  .ex-item-desc{font-size:8.5px;color:#78716c;text-transform:uppercase;margin-top:2px;line-height:1.38;white-space:pre-line}
+  .ex-item-disc{font-size:8.2px;color:#b45309;font-weight:600;text-transform:uppercase;margin-top:2px}
+  .ex-mid{margin-top:20px;display:grid;grid-template-columns:1.22fr 1fr;gap:28px;align-items:start}
+  .ex-words{font-style:italic;font-size:10.6px;line-height:1.46;color:#181311;margin-top:4px}
+  .ex-tot-row{display:flex;justify-content:space-between;align-items:center;padding:4px 2px;font-size:10px;color:#44403c}
+  .ex-tot-row .lbl{font-size:9.2px;font-weight:600;letter-spacing:.03em;text-transform:uppercase;color:#78716c}
+  .ex-tot-row .val{font-weight:600;color:#181311;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ex-due-box{margin-top:10px;padding:12px 15px;background:#f3f2f0;border:1px solid #e5e5e3;border-radius:7px;display:flex;justify-content:space-between;align-items:center;gap:12px}
+  .ex-due-lbl{font-size:10.5px;font-weight:800;line-height:1.2;color:#181311;text-transform:uppercase;letter-spacing:.03em}
+  .ex-due-val{font-size:18px;font-weight:800;color:#181311;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .ex-bank{margin-top:28px;padding-top:15px;border-top:1px solid #ecebe9}
+  .ex-bank-title{font-size:9.4px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#44403c;margin-bottom:8px}
+  .ex-bank-grid{display:grid;grid-template-columns:86px 1fr;gap:4px 12px;font-size:9.6px;align-items:baseline}
+  .ex-bank-lbl{color:#9ca3af;text-transform:uppercase;font-size:8.6px;font-weight:600;letter-spacing:.03em;white-space:nowrap}
+  .ex-bank-val{color:#181311;font-weight:700;text-transform:uppercase;word-break:break-word}
+  .ex-foot{margin-top:26px;display:grid;grid-template-columns:1.38fr 1fr;gap:24px;align-items:end}
+  .ex-terms-txt{font-size:8.5px;line-height:1.48;color:#57534e;text-transform:uppercase;white-space:pre-line}
+  .ex-sig{text-align:right}
+  .ex-sig-for{font-size:9.4px;font-weight:800;color:#181311;text-transform:uppercase;margin-bottom:46px}
+  .ex-sig-line{border-top:1px solid #181311;width:190px;margin-left:auto;padding-top:5px;font-size:8.6px;font-weight:700;color:#181311;text-transform:uppercase;letter-spacing:.035em;text-align:center}
+  @media print{.fg-sheet,.ex-sheet{border:none;border-radius:0;box-shadow:none;max-width:none}.ex-sheet{padding:12px 14px}}
 `;
 
+function fmtExecDate(iso) {
+  const clean = String(iso || "").trim().slice(0, 10);
+  const p = clean.split("-");
+  if (p.length !== 3) return clean.toUpperCase();
+  const m = parseInt(p[1], 10);
+  const d = parseInt(p[2], 10);
+  if (!m || m < 1 || m > 12 || !d) return clean.toUpperCase();
+  return `${String(d).padStart(2, "0")} ${MONTHS_SHORT[m - 1].toUpperCase()} ${p[0]}`;
+}
+
+function execWordsFallback(amount) {
+  const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+  const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+  const two = (n) => (n < 20 ? ONES[n] : n % 10 === 0 ? TENS[n / 10] : `${TENS[Math.floor(n / 10)]} ${ONES[n % 10]}`);
+  const conv = (num) => {
+    let n = Math.floor(Math.abs(num));
+    const parts = [];
+    const cr = Math.floor(n / 10000000); if (cr > 0) { parts.push(`${conv(cr)} Crore`); n %= 10000000; }
+    const lk = Math.floor(n / 100000); if (lk > 0) { parts.push(`${two(lk)} Lakh`); n %= 100000; }
+    const th = Math.floor(n / 1000); if (th > 0) { parts.push(`${two(th)} Thousand`); n %= 1000; }
+    if (n > 0) {
+      const h = Math.floor(n / 100), rem = n % 100;
+      if (h > 0 && rem > 0) parts.push(`${ONES[h]} Hundred And ${two(rem)}`);
+      else if (h > 0) parts.push(`${ONES[h]} Hundred`);
+      else parts.push(two(rem));
+    }
+    return parts.join(" ").trim();
+  };
+  const n = Math.round((Number(amount) || 0) * 100) / 100;
+  if (n <= 0) return "Zero Rupees Only";
+  const r = Math.floor(n), paise = Math.round((n - r) * 100);
+  const rw = r === 0 ? "Zero" : conv(r);
+  return paise > 0 ? `${rw} Rupees And ${conv(paise)} Paise Only` : `${rw} Rupees Only`;
+}
+
+function renderExecutiveInvoiceHtml(doc, firm, fs, helpers, opts = {}) {
+  const theme = getThemePalette(opts.themeOverride || fs?.invoiceTheme || "warm_stone");
+  const sellerName = firm?.companyName || doc.firmName || "Your Business";
+  const sellerGstin = firm?.gstNumber || doc.firmGstin || "";
+  const sellerPan = (firm?.panNumber || (sellerGstin.length >= 12 ? sellerGstin.slice(2, 12) : "")).toUpperCase();
+  const docMeta = helpers.docTypeMap[doc.docType] || {};
+  const appliesGst = docMeta.appliesGst !== false;
+  const docTitle = doc.docType === "TAX_INVOICE" ? "TAX INVOICE" : String(docMeta.label || doc.docType).toUpperCase();
+  const isCancelled = doc.status === "CANCELLED";
+  const posNameRaw = helpers.stateLabel(doc.placeOfSupplyCode || firm?.stateCode || "27");
+  const posName = String(posNameRaw || "MAHARASHTRA").replace(/^\d+\s*-\s*/, "").toUpperCase();
+  const supplyBadge = doc.isInterState ? "INTERSTATE (IGST)" : (doc.isIntraUt ? "INTRA-UT (CGST + UTGST)" : "INTRASTATE (CGST + SGST)");
+  const sellerLines = [
+    firm?.address ? String(firm.address).trim() : "",
+    sellerGstin ? `GSTIN: ${sellerGstin.toUpperCase()}` : "",
+    firm?.email ? String(firm.email).trim() : "",
+    firm?.phone ? `PH: ${firm.phone}` : ""
+  ].filter(Boolean);
+  const dueVal = Math.max(0, (Number(doc.grandTotal) || 0) - (Number(doc.paidAmount) || 0));
+  const upiUri = (fs?.showUpi && fs?.upiId) ? helpers.buildUpiUri(fs.upiId, sellerName, dueVal > 0 ? dueVal : doc.grandTotal, doc.docNumber) : "";
+  const qrSvg = upiUri ? helpers.buildUpiQrSvg(upiUri) : "";
+  const wordsTxt = (helpers.amountInWordsExecutive ? helpers.amountInWordsExecutive(doc.grandTotal) : execWordsFallback(doc.grandTotal));
+  const effectiveTerms = doc.customTerms || fs?.terms || "";
+  const showCopy = opts.copyLabelOverride ? String(opts.copyLabelOverride).toUpperCase() : "";
+  const acctName = (fs?.bankAccountName || sellerName).toUpperCase();
+  const acctNoDisp = [fs?.bankAccountNumber || "", fs?.bankAccountType ? String(fs.bankAccountType).toUpperCase() : ""].filter(Boolean).join(" · ");
+  const hasHsnOnly = (doc.lines || []).every((l) => /^99/.test(String(l.hsnSac || "").trim()));
+  const codeColLabel = hasHsnOnly ? "SAC" : "HSN/SAC";
+  const taxColHdr = doc.isInterState
+    ? `<th class="c" colspan="2">IGST</th>`
+    : `<th class="c" colspan="2">CGST</th><th class="c" colspan="2">${doc.isIntraUt ? "UTGST" : "SGST"}</th>`;
+  const taxSubHdr = doc.isInterState
+    ? `<th class="c" style="width:42px">%</th><th class="r" style="width:68px">AMT</th>`
+    : `<th class="c" style="width:36px">%</th><th class="r" style="width:62px">AMT</th><th class="c" style="width:36px">%</th><th class="r" style="width:62px">AMT</th>`;
+  const hdrBg = theme.id === "warm_stone" ? "#181311" : theme.primary;
+  return `<div class="ex-sheet" style="--ex-hdr:${hdrBg}">
+    ${isCancelled ? `<div class="fg-wm">CANCELLED</div>` : ""}
+    <div class="ex-hdr">
+      <div>
+        <div class="ex-firm">${esc(sellerName)}</div>
+        <div class="ex-firm-meta">${sellerLines.map((ln) => esc(ln)).join("\n")}</div>
+      </div>
+      <div>
+        ${showCopy ? `<div class="fg-copy" style="text-align:right">${esc(showCopy)}</div>` : ""}
+        <div class="ex-title">${esc(docTitle)}</div>
+        <div class="ex-meta-no">${esc(doc.docNumber || "DRAFT")}</div>
+        <div class="ex-meta-dt">${esc(fmtExecDate(doc.issueDate))}</div>
+        ${fs?.showDueDate !== false && doc.dueDate ? `<div class="ex-meta-dt" style="color:#78716c;font-size:9px;margin-top:3px">DUE: ${esc(fmtExecDate(doc.dueDate))}</div>` : ""}
+      </div>
+    </div>
+
+    <div class="ex-bill-card">
+      <div>
+        <div class="ex-kicker">${doc.docType === "QUOTATION" ? "QUOTE FOR" : "BILL TO"}</div>
+        <div class="ex-party">${esc(doc.partyName || "Cash / Walk-in")}</div>
+        ${doc.partyAddress ? `<div class="ex-party-sub">${esc(doc.partyAddress)}</div>` : ""}
+        ${doc.partyPhone ? `<div class="ex-party-sub">PH: ${esc(doc.partyPhone)}</div>` : ""}
+        ${doc.partyGstin ? `<div class="ex-party-gst">GSTIN: ${esc(doc.partyGstin)}</div>` : ""}
+        ${doc.shippingAddress && doc.shippingAddress !== doc.partyAddress ? `<div class="ex-party-sub" style="margin-top:4px"><b>SHIP TO:</b> ${esc(doc.shippingAddress)}</div>` : ""}
+      </div>
+      ${fs?.showPlaceOfSupply !== false ? `<div class="ex-pos">
+        <div class="ex-kicker">PLACE OF SUPPLY</div>
+        <div class="ex-pos-val">${esc(posName || "-")}</div>
+        ${appliesGst ? `<div class="ex-pos-pill">${esc(supplyBadge)}</div>` : ""}
+      </div>` : ""}
+    </div>
+
+    ${doc.workDetails ? `<div style="margin-top:12px;padding:8px 12px;background:#fafaf9;border:1px solid #e5e5e3;border-radius:6px;font-size:9.2px;text-transform:uppercase"><b>WORK DETAILS:</b> ${esc(doc.workDetails)}</div>` : ""}
+
+    <table class="ex-tbl">
+      <thead>
+        <tr>
+          <th class="c" rowspan="${appliesGst ? 2 : 1}" style="width:28px">#</th>
+          <th rowspan="${appliesGst ? 2 : 1}">DESCRIPTION</th>
+          <th class="c" rowspan="${appliesGst ? 2 : 1}" style="width:62px">${codeColLabel}</th>
+          <th class="c" rowspan="${appliesGst ? 2 : 1}" style="width:46px">QTY</th>
+          <th class="r" rowspan="${appliesGst ? 2 : 1}" style="width:86px">RATE</th>
+          ${appliesGst ? taxColHdr : ""}
+          <th class="r" rowspan="${appliesGst ? 2 : 1}" style="width:88px">AMOUNT</th>
+        </tr>
+        ${appliesGst ? `<tr>${taxSubHdr}</tr>` : ""}
+      </thead>
+      <tbody>
+        ${(doc.lines || []).map((l, i) => {
+          const u = String(l.unit || "").trim().toLowerCase();
+          const isServiceDash = l.itemType === "SERVICE" && Number(l.quantity) === 1 && (!u || u === "service" || u === "na" || u === "-");
+          const qtyDisp = isServiceDash ? "-" : (fs?.showItemUnit !== false && l.unit ? `${trimQty(l.quantity)} ${l.unit}` : trimQty(l.quantity));
+          const taxCells = appliesGst
+            ? (doc.isInterState
+              ? `<td class="c">${trimQty(l.igstRate || l.gstRate || 0)}%</td><td class="r">${fmtInr(l.igstAmount || 0)}</td>`
+              : `<td class="c">${trimQty(l.cgstRate || 0)}%</td><td class="r">${fmtInr(l.cgstAmount || 0)}</td><td class="c">${trimQty(doc.isIntraUt ? (l.utgstRate || 0) : (l.sgstRate || 0))}%</td><td class="r">${fmtInr(doc.isIntraUt ? (l.utgstAmount || 0) : (l.sgstAmount || 0))}</td>`)
+            : "";
+          return `<tr>
+            <td class="c">${i + 1}</td>
+            <td>
+              <div class="ex-item-name">${esc(l.name || "-")}</div>
+              ${l.description ? `<div class="ex-item-desc">${esc(l.description)}</div>` : ""}
+              ${Number(l.discountAmount) > 0.009 ? `<div class="ex-item-disc">DISCOUNT: -${fmtInr(l.discountAmount)}${l.discountType === "PERCENT" && Number(l.discountValue) > 0 ? ` (${trimQty(l.discountValue)}%)` : ""}</div>` : ""}
+            </td>
+            <td class="c">${esc(l.hsnSac || "-")}</td>
+            <td class="c">${esc(qtyDisp)}</td>
+            <td class="r">${fmtInr(l.rate)}</td>
+            ${taxCells}
+            <td class="r"><b>${fmtInr(appliesGst ? l.lineTotal : l.taxableValue)}</b></td>
+          </tr>`;
+        }).join("")}
+      </tbody>
+    </table>
+
+    <div class="ex-mid">
+      <div>
+        ${fs?.showAmountWords !== false ? `<div class="ex-kicker">AMOUNT IN WORDS</div><div class="ex-words">${esc(wordsTxt)}</div>` : ""}
+        ${doc.poNumber ? `<div style="margin-top:12px;font-size:9px;color:#57534e;text-transform:uppercase"><b>PO / ORDER NO:</b> ${esc(doc.poNumber)}</div>` : ""}
+      </div>
+      <div>
+        <div class="ex-tot-row"><span class="lbl">SUBTOTAL</span><span class="val">${fmtInr(doc.taxableTotal)}</span></div>
+        ${Number(doc.billDiscountAmount) > 0.009 ? `<div class="ex-tot-row"><span class="lbl">DISCOUNT</span><span class="val">- ${fmtInr(doc.billDiscountAmount)}</span></div>` : ""}
+        ${appliesGst ? (doc.isInterState
+          ? `<div class="ex-tot-row"><span class="lbl">IGST</span><span class="val">${fmtInr(doc.igstTotal || 0)}</span></div>`
+          : `<div class="ex-tot-row"><span class="lbl">CGST</span><span class="val">${fmtInr(doc.cgstTotal || 0)}</span></div><div class="ex-tot-row"><span class="lbl">${doc.isIntraUt ? "UTGST" : "SGST"}</span><span class="val">${fmtInr(doc.isIntraUt ? (doc.utgstTotal || 0) : (doc.sgstTotal || 0))}</span></div>`) : ""}
+        ${fs?.showRoundOff !== false && Math.abs(Number(doc.roundOff) || 0) > 0.001 ? `<div class="ex-tot-row"><span class="lbl">ROUND OFF</span><span class="val">${Number(doc.roundOff) >= 0 ? "+" : ""}${Number(doc.roundOff).toFixed(2)}</span></div>` : ""}
+        <div class="ex-due-box">
+          <div class="ex-due-lbl">TOTAL<br/>DUE</div>
+          <div class="ex-due-val">${fmtInr(doc.grandTotal)}</div>
+        </div>
+        ${docMeta.tracksPayment !== false && Number(doc.paidAmount) > 0.01 ? `<div class="ex-tot-row" style="margin-top:6px"><span class="lbl">PAID</span><span class="val">${fmtInr(doc.paidAmount)}</span></div><div class="ex-tot-row"><span class="lbl">BALANCE DUE</span><span class="val"><b>${fmtInr(dueVal)}</b></span></div>` : ""}
+      </div>
+    </div>
+
+    ${(fs?.showBankDetails !== false && (fs?.bankName || fs?.bankAccountNumber || sellerPan)) ? `<div class="ex-bank">
+      <div class="ex-bank-title">BANK DETAILS</div>
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:16px">
+        <div class="ex-bank-grid">
+          <div class="ex-bank-lbl">A/C NAME</div><div class="ex-bank-val">${esc(acctName)}</div>
+          ${fs?.bankName ? `<div class="ex-bank-lbl">BANK</div><div class="ex-bank-val">${esc(fs.bankName)}</div>` : ""}
+          ${acctNoDisp ? `<div class="ex-bank-lbl">A/C NO</div><div class="ex-bank-val">${esc(acctNoDisp)}</div>` : ""}
+          ${fs?.bankIfsc ? `<div class="ex-bank-lbl">IFSC CODE</div><div class="ex-bank-val">${esc(fs.bankIfsc)}</div>` : ""}
+          ${sellerPan ? `<div class="ex-bank-lbl">PAN</div><div class="ex-bank-val">${esc(sellerPan)}</div>` : ""}
+          ${fs?.showUpi && fs?.upiId ? `<div class="ex-bank-lbl">UPI</div><div class="ex-bank-val">${esc(fs.upiId)}</div>` : ""}
+        </div>
+        ${qrSvg ? `<div style="border:1px solid #e5e5e3;padding:3px;background:#fff">${qrSvg}</div>` : ""}
+      </div>
+    </div>` : ""}
+
+    <div class="ex-foot">
+      <div>
+        ${fs?.showNotes !== false && doc.notes ? `<div class="ex-bank-title" style="margin-bottom:4px">NOTES</div><div class="ex-terms-txt" style="margin-bottom:8px">${esc(doc.notes)}</div>` : ""}
+        ${fs?.showTerms !== false && effectiveTerms ? `<div class="ex-bank-title" style="margin-bottom:4px">TERMS &amp; CONDITIONS</div><div class="ex-terms-txt">${esc(effectiveTerms)}</div>` : ""}
+      </div>
+      <div class="ex-sig">
+        <div class="ex-sig-for">FOR ${esc(sellerName)}</div>
+        <div class="ex-sig-line">${esc(fs?.signatureLabel || "AUTHORIZED SIGNATORY")}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 export function renderInvoiceInnerHtml(doc, firm, fs, helpers, opts = {}) {
-  const layout = normalizeLayoutId(opts.layoutOverride || fs?.pdfTemplate || "minimal");
+  const layout = normalizeLayoutId(opts.layoutOverride || fs?.pdfTemplate || "executive");
+  if (layout === "executive") return renderExecutiveInvoiceHtml(doc, firm, fs, helpers, opts);
   const theme = getThemePalette(opts.themeOverride || fs?.invoiceTheme || "warm_stone");
   const dateFmt = fs?.dateFormat || "dd-mon-yyyy";
   const sellerName = firm?.companyName || doc.firmName || "Your Business";

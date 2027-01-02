@@ -105,6 +105,7 @@ fun EmployeeFormScreen(
     prefillCandidate: Candidate? = null,
     skillLevels: List<SkillLevel> = emptyList(),
     initialComplianceBreakup: ComplianceWageBreakup? = null,
+    customComponents: List<com.example.data.model.CustomWageComponent> = emptyList(),
     suggestedEmpCode: String,
     isSaving: Boolean,
     onBack: () -> Unit,
@@ -896,7 +897,8 @@ fun EmployeeFormScreen(
                         }
                     },
                     previouslyAssignedDailyRate = existingEmployee?.complianceDailyRate?.takeIf { it > 0.0 }
-                        ?: complianceDailyRate.toDoubleOrNull() ?: 0.0
+                        ?: complianceDailyRate.toDoubleOrNull() ?: 0.0,
+                    customComponents = customComponents
                 )
                 Text("Statutory Applicability", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(

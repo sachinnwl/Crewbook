@@ -732,9 +732,82 @@ class GstBillingRepository(
         }
     }
 
+    suspend fun assignUnassignedRecordsToFirm(userId: String, firmId: String): Result<Int> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        require(firmId.isNotBlank()) { "Target firm ID is required." }
+        var updatedCount = 0
+
+        val snap = profileCol(uid).get().await()
+        for (s in snap.documents.filter { it.id.startsWith(GstTaxEngine.DOC_PREFIX_DOCS) }) {
+            val list = GstTaxEngine.parseDocuments(s.getString("defaultSlipFooter").orEmpty())
+            var changed = 0
+            val next = list.map { d ->
+                if (d.firmId.isBlank()) {
+                    changed++
+                    d.copy(firmId = firmId, updatedAtMs = System.currentTimeMillis())
+                } else d
+            }
+            if (changed > 0) {
+                writeShard(uid, s.id, "GST Docs", "DOC", GstTaxEngine.serializeDocuments(next))
+                updatedCount += changed
+            }
+        }
+
+        val parties = GstTaxEngine.parseParties(readRaw(uid, GstTaxEngine.DOC_ID_PARTIES))
+        val pChanged = parties.count { it.firmId.isBlank() }
+        if (pChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_PARTIES, "GST Parties", "PTY", GstTaxEngine.serializeParties(parties.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += pChanged
+        }
+
+        val items = GstTaxEngine.parseItems(readRaw(uid, GstTaxEngine.DOC_ID_ITEMS))
+        val iChanged = items.count { it.firmId.isBlank() }
+        if (iChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(items.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += iChanged
+        }
+
+        val payments = GstTaxEngine.parsePayments(readRaw(uid, GstTaxEngine.DOC_ID_PAYMENTS))
+        val payChanged = payments.count { it.firmId.isBlank() }
+        if (payChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_PAYMENTS, "GST Payments", "PAY", GstTaxEngine.serializePayments(payments.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += payChanged
+        }
+
+        val stockLog = GstTaxEngine.parseStockLog(readRaw(uid, GstTaxEngine.DOC_ID_STOCK_LOG))
+        val sChanged = stockLog.count { it.firmId.isBlank() }
+        if (sChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_STOCK_LOG, "GST Stock Log", "STK", GstTaxEngine.serializeStockLog(stockLog.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += sChanged
+        }
+
+        val pos = GstTaxEngine.parsePurchaseOrders(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS))
+        val poChanged = pos.count { it.firmId.isBlank() }
+        if (poChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", GstTaxEngine.serializePurchaseOrders(pos.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += poChanged
+        }
+
+        val bills = GstTaxEngine.parsePurchases(readRaw(uid, GstTaxEngine.DOC_ID_PURCHASES))
+        val bChanged = bills.count { it.firmId.isBlank() }
+        if (bChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_PURCHASES, "GST Purchases", "PB", GstTaxEngine.serializePurchases(bills.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += bChanged
+        }
+
+        val dns = GstTaxEngine.parseDebitNotes(readRaw(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES))
+        val dnChanged = dns.count { it.firmId.isBlank() }
+        if (dnChanged > 0) {
+            writeShard(uid, GstTaxEngine.DOC_ID_DEBIT_NOTES, "GST Debit Notes", "DN", GstTaxEngine.serializeDebitNotes(dns.map { if (it.firmId.isBlank()) it.copy(firmId = firmId) else it }))
+            updatedCount += dnChanged
+        }
+
+        updatedCount
+    }
+
     fun exportBackupJson(snapshot: GstBillingSnapshot): String = JSONObject().apply {
         put("app", "CrewBook GST Billing")
-        put("version", "5.0")
+        put("version", "5.1")
         put("exportedAt", PayrollFormatters.todayIso())
         put("settings", JSONObject(GstTaxEngine.serializeSettings(snapshot.settings)))
         put("parties", JSONObject(GstTaxEngine.serializeParties(snapshot.parties)))

@@ -387,4 +387,48 @@ class GstTaxEngineTest {
         assertEquals(-12.0, dnEff["cement"] ?: 0.0, 0.001)
         assertFalse(GstTaxEngine.gstinChecksumOk("27ABCDE1234F1Z5") && GstTaxEngine.gstinChecksumOk("27ABCDE1234F1Z6"))
     }
+
+    @Test
+    fun executiveLayout_defaultsFormattingAndBankSettingsRoundTrip() {
+        assertEquals(com.example.data.model.GstInvoiceLayout.EXECUTIVE, com.example.data.model.GstInvoiceLayout.fromId(""))
+        assertEquals(com.example.data.model.GstInvoiceLayout.EXECUTIVE, com.example.data.model.GstInvoiceLayout.fromId("executive"))
+        assertEquals(com.example.data.model.GstInvoiceLayout.EXECUTIVE, com.example.data.model.GstInvoiceLayout.fromId("exact"))
+        assertEquals("14 DEC 2026", GstTaxEngine.formatExecutiveDate("2026-12-14"))
+        assertEquals("BKYPJ9493F", GstTaxEngine.derivePanFromGstin("27BKYPJ9493F1Z7"))
+        assertEquals(
+            "Eight Lakh Fifty Four Thousand Seven Hundred And Forty Three Rupees Only",
+            GstTaxEngine.amountInWordsExecutive(854743.0)
+        )
+        val fs = GstFirmSettings(firmId = "vedant")
+        assertEquals("executive", fs.pdfTemplate)
+        assertEquals("CURRENT", fs.bankAccountType)
+        assertEquals("AUTHORIZED SIGNATORY", fs.signatureLabel)
+    }
+
+    @Test
+    fun strictPerFirmIsolation_neverLeaksBlankOrOtherFirmRecords() {
+        val docs = listOf(
+            GstTaxEngine.computeDocumentTotals(
+                GstDocument(id = "d_u", firmId = "utility", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-10",
+                    lines = listOf(GstLineItem(name = "Manpower U", quantity = 1.0, rate = 1000.0, gstRate = 18.0)))
+            ),
+            GstTaxEngine.computeDocumentTotals(
+                GstDocument(id = "d_v", firmId = "vedant", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-11",
+                    lines = listOf(GstLineItem(name = "Manpower V", quantity = 1.0, rate = 2000.0, gstRate = 18.0)))
+            ),
+            GstTaxEngine.computeDocumentTotals(
+                GstDocument(id = "d_t", firmId = "apex_traders", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-12",
+                    lines = listOf(GstLineItem(name = "Cement", quantity = 5.0, rate = 400.0, gstRate = 28.0)))
+            ),
+            GstTaxEngine.computeDocumentTotals(
+                GstDocument(id = "d_blank", firmId = "", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT, issueDate = "2026-12-12",
+                    lines = listOf(GstLineItem(name = "Legacy", quantity = 1.0, rate = 5000.0, gstRate = 18.0)))
+            )
+        )
+        assertEquals(1000.0, GstTaxEngine.buildMonthlySummary(docs, "2026-12", "utility").taxableTotal, 0.01)
+        assertEquals(2000.0, GstTaxEngine.buildMonthlySummary(docs, "2026-12", "vedant").taxableTotal, 0.01)
+        assertEquals(2000.0, GstTaxEngine.buildMonthlySummary(docs, "2026-12", "apex_traders").taxableTotal, 0.01)
+        assertEquals(1, docs.count { it.firmId == "apex_traders" })
+        assertEquals(1, docs.count { it.firmId.isBlank() })
+    }
 }

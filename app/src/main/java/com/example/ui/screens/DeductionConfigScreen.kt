@@ -16,8 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Tune
@@ -49,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BusinessProfile
+import com.example.data.model.CustomWageComponent
 import com.example.data.model.DeductionConfig
 import com.example.data.model.DefaultFirms
 import com.example.data.model.PayrollFormatters
@@ -83,12 +88,20 @@ fun DeductionConfigScreen(
     var pfPercent by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.pfPercent)) }
     var pfEmployerPercent by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.pfEmployerPercent)) }
     var pfWageCap by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.pfWageCap)) }
+    var pfStrictComplianceOnly by remember(baseConfig) { mutableStateOf(baseConfig.pfStrictComplianceOnly) }
+    var pfSelectedSet by remember(baseConfig) { mutableStateOf(baseConfig.pfComponentSet()) }
 
     var esicEnabled by remember(baseConfig) { mutableStateOf(baseConfig.esicEnabled) }
     var esicPercent by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.esicPercent)) }
     var esicEmployerPercent by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.esicEmployerPercent)) }
     var esicWageCap by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.esicWageCap)) }
     var esicDailyExemptWage by remember(baseConfig) { mutableStateOf(PayrollFormatters.formatNumber(baseConfig.esicDailyExemptWage)) }
+    var esiSelectedSet by remember(baseConfig) { mutableStateOf(baseConfig.esiComponentSet()) }
+    var applyFiftyPctWageRule by remember(baseConfig) { mutableStateOf(baseConfig.applyFiftyPctWageRule) }
+    var customComponents by remember(baseConfig) { mutableStateOf(baseConfig.customComponentsList()) }
+    var newCompLabel by remember { mutableStateOf("") }
+    var newCompInPf by remember { mutableStateOf(false) }
+    var newCompInEsi by remember { mutableStateOf(true) }
 
     var ptrcEnabled by remember(baseConfig) { mutableStateOf(baseConfig.ptrcEnabled) }
     var ptrcMode by remember(baseConfig) { mutableStateOf(baseConfig.ptrcMode.ifBlank { "SLAB" }) }
@@ -114,11 +127,15 @@ fun DeductionConfigScreen(
         pfPercent = PayrollFormatters.formatNumber(def.pfPercent)
         pfEmployerPercent = PayrollFormatters.formatNumber(def.pfEmployerPercent)
         pfWageCap = PayrollFormatters.formatNumber(def.pfWageCap)
+        pfStrictComplianceOnly = def.pfStrictComplianceOnly
+        pfSelectedSet = def.pfComponentSet()
         esicEnabled = def.esicEnabled
         esicPercent = PayrollFormatters.formatNumber(def.esicPercent)
         esicEmployerPercent = PayrollFormatters.formatNumber(def.esicEmployerPercent)
         esicWageCap = PayrollFormatters.formatNumber(def.esicWageCap)
         esicDailyExemptWage = PayrollFormatters.formatNumber(def.esicDailyExemptWage)
+        esiSelectedSet = def.esiComponentSet()
+        applyFiftyPctWageRule = def.applyFiftyPctWageRule
         ptrcEnabled = def.ptrcEnabled
         ptrcMode = def.ptrcMode
         ptrcFixedAmount = PayrollFormatters.formatNumber(def.ptrcFixedAmount)
@@ -164,13 +181,15 @@ fun DeductionConfigScreen(
                 RuleCard(title = "Firm & Sheet Type", icon = {
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 }) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
+                    ) {
                         firms.forEach { firm ->
                             FilterChip(
                                 selected = selectedFirmId == firm.id,
                                 onClick = { selectedFirmId = firm.id },
-                                label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
-                                modifier = Modifier.weight(1f)
+                                label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) }
                             )
                         }
                     }
@@ -230,6 +249,140 @@ fun DeductionConfigScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         RuleNumberField("Gross Cap (₹)", esicWageCap, { esicWageCap = it }, Modifier.weight(1f))
                         RuleNumberField("Exempt ≤/Day (₹)", esicDailyExemptWage, { esicDailyExemptWage = it }, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            // PF & ESI Wage Component Matrix + 50% Rule + Custom Components
+            item {
+                RuleCard(title = "PF & ESIC Wage Components") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("PF strictly on Compliance working", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("Keeps Actual payout sheet free of PF deductions", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = pfStrictComplianceOnly, onCheckedChange = { pfStrictComplianceOnly = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("50% Wage Floor Rule (Social Security Code)", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                            Text("If selected components < 50% of gross, raises base to 50%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = applyFiftyPctWageRule, onCheckedChange = { applyFiftyPctWageRule = it })
+                    }
+
+                    Text("Include in PF Calculation:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    DeductionConfig.STANDARD_WAGE_COMPONENTS.chunked(3).forEach { chunk ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            chunk.forEach { (key, label) ->
+                                val on = pfSelectedSet.contains(key)
+                                FilterChip(
+                                    selected = on,
+                                    onClick = {
+                                        pfSelectedSet = if (on && pfSelectedSet.size > 1) pfSelectedSet - key else pfSelectedSet + key
+                                    },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+
+                    Text("Include in ESIC Calculation:", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                    DeductionConfig.STANDARD_WAGE_COMPONENTS.chunked(3).forEach { chunk ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                            chunk.forEach { (key, label) ->
+                                val on = esiSelectedSet.contains(key)
+                                FilterChip(
+                                    selected = on,
+                                    onClick = {
+                                        esiSelectedSet = if (on && esiSelectedSet.size > 1) esiSelectedSet - key else esiSelectedSet + key
+                                    },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+
+                    Text("Custom Compliance Components (${customComponents.size})", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.secondary)
+                    customComponents.forEach { comp ->
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(comp.label, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                FilterChip(
+                                    selected = comp.includeInPf,
+                                    onClick = {
+                                        val next = !comp.includeInPf
+                                        customComponents = customComponents.map { if (it.id == comp.id) it.copy(includeInPf = next) else it }
+                                        pfSelectedSet = if (next) pfSelectedSet + comp.id else pfSelectedSet - comp.id
+                                    },
+                                    label = { Text("PF", maxLines = 1) }
+                                )
+                                FilterChip(
+                                    selected = comp.includeInEsi,
+                                    onClick = {
+                                        val next = !comp.includeInEsi
+                                        customComponents = customComponents.map { if (it.id == comp.id) it.copy(includeInEsi = next) else it }
+                                        esiSelectedSet = if (next) esiSelectedSet + comp.id else esiSelectedSet - comp.id
+                                    },
+                                    label = { Text("ESI", maxLines = 1) }
+                                )
+                                IconButton(
+                                    onClick = {
+                                        customComponents = customComponents.filterNot { it.id == comp.id }
+                                        pfSelectedSet = pfSelectedSet - comp.id
+                                        esiSelectedSet = esiSelectedSet - comp.id
+                                    }
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete ${comp.label}", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedTextField(
+                            value = newCompLabel,
+                            onValueChange = { newCompLabel = it.take(36) },
+                            label = { Text("New Component (e.g. Special Allow.)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).testTag("custom_comp_name_input")
+                        )
+                        Button(
+                            onClick = {
+                                val lbl = newCompLabel.trim()
+                                if (lbl.isNotEmpty()) {
+                                    val id = CustomWageComponent.slugify(lbl, customComponents.map { it.id }.toSet())
+                                    customComponents = customComponents + CustomWageComponent(id, lbl, newCompInPf, newCompInEsi)
+                                    if (newCompInPf) pfSelectedSet = pfSelectedSet + id
+                                    if (newCompInEsi) esiSelectedSet = esiSelectedSet + id
+                                    newCompLabel = ""
+                                }
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.height(52.dp).testTag("add_custom_comp_btn")
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = "Add component", modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = newCompInPf, onClick = { newCompInPf = !newCompInPf }, label = { Text("New in PF") })
+                        FilterChip(selected = newCompInEsi, onClick = { newCompInEsi = !newCompInEsi }, label = { Text("New in ESI") })
                     }
                 }
             }
@@ -309,11 +462,16 @@ fun DeductionConfigScreen(
                             pfPercent = (pfPercent.toDoubleOrNull() ?: 12.0).coerceIn(0.0, 100.0),
                             pfEmployerPercent = (pfEmployerPercent.toDoubleOrNull() ?: 12.0).coerceIn(0.0, 100.0),
                             pfWageCap = (pfWageCap.toDoubleOrNull() ?: DeductionConfig.DEFAULT_PF_WAGE_CAP_2026).coerceAtLeast(0.0),
+                            pfStrictComplianceOnly = pfStrictComplianceOnly,
+                            pfComponentsCsv = pfSelectedSet.joinToString(",").ifBlank { DeductionConfig.DEFAULT_PF_COMPONENTS },
                             esicEnabled = esicEnabled,
                             esicPercent = (esicPercent.toDoubleOrNull() ?: 0.75).coerceIn(0.0, 100.0),
                             esicEmployerPercent = (esicEmployerPercent.toDoubleOrNull() ?: 3.25).coerceIn(0.0, 100.0),
                             esicWageCap = (esicWageCap.toDoubleOrNull() ?: DeductionConfig.DEFAULT_ESIC_WAGE_CAP).coerceAtLeast(0.0),
                             esicDailyExemptWage = (esicDailyExemptWage.toDoubleOrNull() ?: DeductionConfig.DEFAULT_ESIC_DAILY_EXEMPT).coerceAtLeast(0.0),
+                            esiComponentsCsv = esiSelectedSet.joinToString(",").ifBlank { DeductionConfig.DEFAULT_ESI_COMPONENTS },
+                            applyFiftyPctWageRule = applyFiftyPctWageRule,
+                            customComponentsJson = CustomWageComponent.serializeList(customComponents),
                             ptrcEnabled = ptrcEnabled,
                             ptrcMode = ptrcMode,
                             ptrcFixedAmount = (ptrcFixedAmount.toDoubleOrNull() ?: 200.0).coerceAtLeast(0.0),

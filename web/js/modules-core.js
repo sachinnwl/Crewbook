@@ -7,7 +7,8 @@ import {
   firmShort, sitesForFirm, matchesEmployeeQuery, dailyRateFor, otHourlyRateFor,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, computeCloseSteps,
   detectAllAlerts, buildSiteHubRows, exportXlsx, compressImageToBase64, progressRingSvg, lastSixMonthKeys, maskAadhaar,
-  buildHrLetterHtml, computeRateDelta, resolveEffectiveDesignation, formatRevisionLogEntry
+  buildHrLetterHtml, computeRateDelta, resolveEffectiveDesignation, formatRevisionLogEntry,
+  parseCustomComponents
 } from "./engines.js";
 import { runLocalOcrScan, openOcrReviewModal } from "./ocr.js";
 
@@ -783,6 +784,19 @@ export function openEmployeeModal(ctx, existing, prefill = null) {
   const initialSkillId = e.skillLevelId || (e.skillLevelName ? (findSkillLevel(allSkills, e.skillLevelName, e.firmId, initialSite)?.id || "") : "");
   const initialBk = isEdit ? normalizeBreakup(ctx.resolveComplianceBreakup?.(e) || emptyBreakup()) : emptyBreakup();
   const prevAssignedCompDaily = isEdit ? Math.max(0, num(e.complianceDailyRate)) : 0;
+  const customDefsForEmpFirm = (fid) => {
+    const cfgDoc = ctx.state.deduction_configs?.find((c) => c.firmId === fid && c.sheetType === "COMPLIANCE") || defaultDeductionConfig(fid, "COMPLIANCE");
+    return parseCustomComponents(cfgDoc?.customComponentsJson);
+  };
+  const renderEmpCustomBkInputs = (fid, currentCustom = {}) => {
+    const defs = customDefsForEmpFirm(fid);
+    if (!defs.length) return "";
+    return defs.map((d) => {
+      const flags = [d.includeInPf ? "PF" : "", d.includeInEsi !== false ? "ESI" : ""].filter(Boolean).join("/");
+      const v = num(currentCustom?.[d.id]);
+      return `<div class="field"><label>${esc(d.label)} (₹/d)${flags ? ` <span class="small muted">[${flags}]</span>` : ""}</label><input name="cb_custom_${esc(d.id)}" data-custom-id="${esc(d.id)}" type="number" step="0.01" min="0" class="input mono emp-bk-in emp-bk-custom" value="${v > 0 ? v : ""}" placeholder="0" /></div>`;
+    }).join("");
+  };
   const existingDocs = isEdit ? Object.fromEntries(ctx.state.employee_docs.filter((d) => d.employeeId === e.id).map((d) => [d.docType, d.imageBase64])) : {};
   const pendingDocs = {};
 
@@ -832,6 +846,7 @@ export function openEmployeeModal(ctx, existing, prefill = null) {
           <div class="field"><label>CONVEYANCE (₹/d)</label><input name="cb_conveyance" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.conveyance > 0 ? initialBk.conveyance : ""}" placeholder="0" /></div>
           <div class="field"><label>WASHING (₹/d)</label><input name="cb_washing" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.washing > 0 ? initialBk.washing : ""}" placeholder="0" /></div>
           <div class="field"><label>LEAVE W/ WAGES (₹/d)</label><input name="cb_leaveWithWages" type="number" step="0.01" min="0" class="input mono emp-bk-in" value="${initialBk.leaveWithWages > 0 ? initialBk.leaveWithWages : ""}" placeholder="0" /></div>
+          <div id="emp-bk-custom-host" style="display:contents">${renderEmpCustomBkInputs(e.firmId, initialBk.customAmounts || {})}</div>
         </div>
         <div id="emp-bk-warn" class="small" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.4);color:#b45309"></div>
       </div>
@@ -947,23 +962,44 @@ export function openEmployeeModal(ctx, existing, prefill = null) {
       siteSel.innerHTML = buildSiteOptionsHtml(f, finalSite);
       siteSel.value = finalSite;
       lastValidSite = finalSite;
+      const host = document.querySelector("#emp-bk-custom-host");
+      if (host) {
+        host.innerHTML = renderEmpCustomBkInputs(f?.id || "", readEmpBreakup().customAmounts || {});
+        host.querySelectorAll(".emp-bk-in").forEach((inp) => inp.addEventListener("input", updateEmpBkSummary));
+      }
       refreshSkillDropdown();
     };
   }
-  const readEmpBreakup = () => normalizeBreakup({
-    basic: formEl.elements.cb_basic?.value,
-    da: formEl.elements.cb_da?.value,
-    hra: formEl.elements.cb_hra?.value,
-    teaCanteen: formEl.elements.cb_teaCanteen?.value,
-    conveyance: formEl.elements.cb_conveyance?.value,
-    washing: formEl.elements.cb_washing?.value,
-    leaveWithWages: formEl.elements.cb_leaveWithWages?.value
-  });
+  const readEmpBreakup = () => {
+    const customAmounts = { ...(initialBk.customAmounts || {}) };
+    formEl.querySelectorAll(".emp-bk-custom").forEach((inp) => {
+      const cid = inp.dataset.customId;
+      if (!cid) return;
+      const val = Math.max(0, num(inp.value));
+      if (val > 0) customAmounts[cid] = val;
+      else delete customAmounts[cid];
+    });
+    return normalizeBreakup({
+      basic: formEl.elements.cb_basic?.value,
+      da: formEl.elements.cb_da?.value,
+      hra: formEl.elements.cb_hra?.value,
+      teaCanteen: formEl.elements.cb_teaCanteen?.value,
+      conveyance: formEl.elements.cb_conveyance?.value,
+      washing: formEl.elements.cb_washing?.value,
+      leaveWithWages: formEl.elements.cb_leaveWithWages?.value,
+      customAmounts
+    });
+  };
   const writeEmpBreakupInputs = (bk) => {
     const b = normalizeBreakup(bk);
     const set = (k, v) => { if (formEl.elements[`cb_${k}`]) formEl.elements[`cb_${k}`].value = v > 0 ? v : ""; };
     set("basic", b.basic); set("da", b.da); set("hra", b.hra); set("teaCanteen", b.teaCanteen);
     set("conveyance", b.conveyance); set("washing", b.washing); set("leaveWithWages", b.leaveWithWages);
+    formEl.querySelectorAll(".emp-bk-custom").forEach((inp) => {
+      const cid = inp.dataset.customId;
+      const val = num(b.customAmounts?.[cid]);
+      inp.value = val > 0 ? val : "";
+    });
   };
   const updateEmpBkSummary = () => {
     const bk = readEmpBreakup();

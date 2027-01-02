@@ -273,7 +273,7 @@ export function defaultFirmSettings(firmId, gstNumber = "") {
     padDigits: 4,
     startNumber: 1,
     dateFormat: "dd-mon-yyyy",
-    pdfTemplate: "minimal",
+    pdfTemplate: "executive",
     invoiceTheme: "warm_stone",
     roundOffMode: "nearest",
     lowStockThreshold: 5,
@@ -294,12 +294,14 @@ export function defaultFirmSettings(firmId, gstNumber = "") {
     openingBankBalance: 0,
     openingBalanceDate: "",
     bankName: "",
+    bankAccountName: "",
     bankAccountNumber: "",
+    bankAccountType: "CURRENT",
     bankIfsc: "",
     upiId: "",
     terms: "1. Payment due within 30 days of invoice date.\n2. Subject to local jurisdiction.",
     declaration: "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct.",
-    signatureLabel: "Authorised Signatory",
+    signatureLabel: "AUTHORIZED SIGNATORY",
     countersByFy: {}
   };
 }
@@ -647,6 +649,44 @@ export function amountInWordsInr(amount) {
     : `${sign}Rupees ${rw} Only`;
 }
 
+function numToIndianWordsExec(num) {
+  let n = Math.floor(Math.abs(num));
+  if (n === 0) return "";
+  const parts = [];
+  const crores = Math.floor(n / 10000000);
+  if (crores > 0) { parts.push(`${numToIndianWordsExec(crores)} Crore`); n %= 10000000; }
+  const lakhs = Math.floor(n / 100000);
+  if (lakhs > 0) { parts.push(`${twoDigitWords(lakhs)} Lakh`); n %= 100000; }
+  const thousands = Math.floor(n / 1000);
+  if (thousands > 0) { parts.push(`${twoDigitWords(thousands)} Thousand`); n %= 1000; }
+  if (n > 0) {
+    const h = Math.floor(n / 100);
+    const rem = n % 100;
+    if (h > 0 && rem > 0) parts.push(`${ONES[h]} Hundred And ${twoDigitWords(rem)}`);
+    else if (h > 0) parts.push(`${ONES[h]} Hundred`);
+    else parts.push(twoDigitWords(rem));
+  }
+  return parts.join(" ").trim();
+}
+
+export function amountInWordsExecutive(amount) {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return "Zero Rupees Only";
+  const rounded = round2(Math.abs(n));
+  const rupees = Math.floor(rounded);
+  const paise = Math.round((rounded - rupees) * 100);
+  const sign = n < 0 ? "Minus " : "";
+  const rw = rupees === 0 ? "Zero" : numToIndianWordsExec(rupees);
+  return paise > 0
+    ? `${sign}${rw} Rupees And ${numToIndianWordsExec(paise)} Paise Only`
+    : `${sign}${rw} Rupees Only`;
+}
+
+export function derivePanFromGstin(gstin) {
+  const g = String(gstin || "").trim().toUpperCase();
+  return g.length >= 12 ? g.slice(2, 12) : "";
+}
+
 export function buildHsnSummary(docs) {
   const active = (docs || []).filter(
     (d) => d.status !== "DRAFT" && d.status !== "CANCELLED" &&
@@ -811,7 +851,7 @@ export function computeGstKpis(gstState, firmId = "") {
   const overdueCount = billed.filter((d) => resolveDocStatus(d, today) === "OVERDUE" && (d.grandTotal - d.paidAmount) > 0.5).length;
   const trader = isFirmTrader(gstState.settings, firmId);
   const lowStockCount = trader
-    ? (gstState.items || []).filter((i) => i.type === "GOODS" && Number(i.currentStock) <= Number(i.lowStockThreshold || 5)).length
+    ? (gstState.items || []).filter((i) => (!firmId || i.firmId === firmId) && i.type === "GOODS" && Number(i.currentStock) <= Number(i.lowStockThreshold || 5)).length
     : 0;
   return {
     fyKey: fy,
@@ -993,6 +1033,7 @@ const TEMPLATE_HELPERS = {
   buildHsnSummary,
   stateLabel: stateLabelForCode,
   amountInWords: amountInWordsInr,
+  amountInWordsExecutive,
   buildUpiUri: buildUpiPaymentUri,
   buildUpiQrSvg
 };

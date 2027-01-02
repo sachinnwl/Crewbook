@@ -108,7 +108,7 @@ class GstBillingViewModel(
         }
         val lowStockCount = if (!showInventory) 0 else {
             val threshold = if (firmId.isNotBlank()) snap.settings.forFirm(firmId).lowStockThreshold else 0.0
-            snap.items.filter { firmId.isBlank() || it.firmId.isBlank() || it.firmId == firmId }
+            snap.items.filter { firmId.isBlank() || it.firmId == firmId }
                 .count { it.type == com.example.data.model.GstItemType.GOODS && it.currentStock <= (if (threshold > 0.0) threshold else it.lowStockThreshold) }
         }
 
@@ -142,6 +142,30 @@ class GstBillingViewModel(
         val label = if (target == GstFirmBusinessType.TRADER) "Trader / Material Supply (Inventory enabled)" else "Service Provider (Inventory hidden)"
         runOp("Switched to $label") {
             repo.saveFirmSettings(userId, firmId, current.copy(businessType = target)).getOrThrow()
+        }
+    }
+
+    fun countUnassigned(snap: GstBillingSnapshot): Int =
+        snap.documents.count { it.firmId.isBlank() } +
+            snap.parties.count { it.firmId.isBlank() } +
+            snap.items.count { it.firmId.isBlank() } +
+            snap.payments.count { it.firmId.isBlank() } +
+            snap.stockMovements.count { it.firmId.isBlank() } +
+            snap.purchaseOrders.count { it.firmId.isBlank() } +
+            snap.purchases.count { it.firmId.isBlank() } +
+            snap.debitNotes.count { it.firmId.isBlank() }
+
+    fun assignUnassignedToFirm(firmId: String, firmName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repo.assignUnassignedRecordsToFirm(userId, firmId)
+                .onSuccess { count ->
+                    _events.tryEmit(GstBillingEvent.ShowMessage("Assigned $count legacy record(s) to $firmName."))
+                }
+                .onFailure { err ->
+                    _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Could not assign records."))
+                }
+            _isBusy.value = false
         }
     }
 
@@ -447,14 +471,16 @@ class GstBillingViewModel(
         viewModelScope.launch {
             runCatching {
                 val snap = snapshot.value
+                val targetFirm = party.firmId
                 val ledger = GstTaxEngine.computePartyLedger(
                     party = party,
-                    allDocs = snap.documents,
-                    allPayments = snap.payments,
-                    allPurchases = snap.purchases,
-                    allDebitNotes = snap.debitNotes
+                    allDocs = if (targetFirm.isBlank()) snap.documents else snap.documents.filter { it.firmId == targetFirm },
+                    allPayments = if (targetFirm.isBlank()) snap.payments else snap.payments.filter { it.firmId == targetFirm },
+                    allPurchases = if (targetFirm.isBlank()) snap.purchases else snap.purchases.filter { it.firmId == targetFirm },
+                    allDebitNotes = if (targetFirm.isBlank()) snap.debitNotes else snap.debitNotes.filter { it.firmId == targetFirm }
                 )
-                val fmt = snap.settings.byFirm.values.firstOrNull()?.dateFormat?.ifBlank { "dd-mon-yyyy" } ?: "dd-mon-yyyy"
+                val fmt = (if (targetFirm.isNotBlank()) snap.settings.byFirm[targetFirm]?.dateFormat else snap.settings.byFirm.values.firstOrNull()?.dateFormat)
+                    ?.ifBlank { "dd-mon-yyyy" } ?: "dd-mon-yyyy"
                 GstPdfGenerator.generatePartyStatementPdf(context, ledger, firmName, fmt)
             }.onSuccess { file ->
                 _events.tryEmit(GstBillingEvent.ShareFile(file, "application/pdf", "Statement — ${party.name}"))

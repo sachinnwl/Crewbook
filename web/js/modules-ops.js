@@ -6,6 +6,7 @@ import {
   matchesEmployeeQuery, advanceBalancesByEmployee, dailyRateFor, otHourlyRateFor,
   validateBankForPayout, validateLetterReadiness, buildHrLetterHtml, buildHrLetterRef,
   computeRateDelta, formatRevisionLogEntry, resolveEffectiveDesignation,
+  parseCustomComponents, defaultDeductionConfig,
   exportXlsx, exportCsv, readSpreadsheetFile, firmShort, matchEmployeeFuzzy
 } from "./engines.js";
 
@@ -330,6 +331,19 @@ export function renderSkillLevels(el, ctx) {
     const existingBk = normalizeBreakup(existing?.complianceBreakup || existing || emptyBreakup());
     const prevCompDaily = isEdit ? Math.max(0, num(existing?.complianceDailyRate)) : 0;
     const assignedCount = isEdit ? ctx.state.employees.filter((e) => e.skillLevelId === existing.id).length : 0;
+    const customDefsForFirm = (fid) => {
+      const cfgDoc = ctx.state.deduction_configs?.find((c) => c.firmId === fid && c.sheetType === "COMPLIANCE") || defaultDeductionConfig(fid, "COMPLIANCE");
+      return parseCustomComponents(cfgDoc?.customComponentsJson);
+    };
+    const renderCustomBkInputs = (fid, currentCustom = {}) => {
+      const defs = customDefsForFirm(fid);
+      if (!defs.length) return "";
+      return defs.map((d) => {
+        const flags = [d.includeInPf ? "PF" : "", d.includeInEsi !== false ? "ESI" : ""].filter(Boolean).join("/");
+        const v = num(currentCustom?.[d.id]);
+        return `<div class="field"><label>${esc(d.label)} (₹/d)${flags ? ` <span class="small muted">[${flags}]</span>` : ""}</label><input name="cb_custom_${esc(d.id)}" data-custom-id="${esc(d.id)}" type="number" step="0.01" min="0" class="input mono sk-bk-in sk-bk-custom" value="${v > 0 ? v : ""}" placeholder="0" /></div>`;
+      }).join("");
+    };
 
     ctx.openModal(`
       <div class="row-between" style="margin-bottom:12px">
@@ -371,6 +385,7 @@ export function renderSkillLevels(el, ctx) {
             <div class="field"><label>CONVEYANCE (₹/d)</label><input name="cb_conveyance" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.conveyance > 0 ? existingBk.conveyance : ""}" placeholder="0" /></div>
             <div class="field"><label>WASHING (₹/d)</label><input name="cb_washing" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.washing > 0 ? existingBk.washing : ""}" placeholder="0" /></div>
             <div class="field"><label>LEAVE W/ WAGES (₹/d)</label><input name="cb_leaveWithWages" type="number" step="0.01" min="0" class="input mono sk-bk-in" value="${existingBk.leaveWithWages > 0 ? existingBk.leaveWithWages : ""}" placeholder="0" /></div>
+            <div id="sk-bk-custom-host" style="display:contents">${renderCustomBkInputs(defaultFid, existingBk.customAmounts || {})}</div>
           </div>
           <div id="sk-bk-warn" class="small" style="display:none;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(217,119,6,0.12);border:1px solid rgba(217,119,6,0.4);color:#b45309"></div>
         </div>
@@ -395,6 +410,13 @@ export function renderSkillLevels(el, ctx) {
       firmSel.onchange = () => {
         siteSel.innerHTML = buildSiteOptionsForSkill(firmSel.value, "");
         lastSite = "";
+        const host = document.querySelector("#sk-bk-custom-host");
+        if (host) {
+          const cur = readSkBk().customAmounts || {};
+          host.innerHTML = renderCustomBkInputs(firmSel.value, cur);
+          host.querySelectorAll(".sk-bk-in").forEach((inp) => inp.addEventListener("input", updateSkBkUi));
+          updateSkBkUi();
+        }
       };
       siteSel.onchange = async () => {
         if (siteSel.value !== "__ADD_NEW__") {
@@ -430,15 +452,26 @@ export function renderSkillLevels(el, ctx) {
       };
     }
 
-    const readSkBk = () => normalizeBreakup({
-      basic: form.elements.cb_basic?.value,
-      da: form.elements.cb_da?.value,
-      hra: form.elements.cb_hra?.value,
-      teaCanteen: form.elements.cb_teaCanteen?.value,
-      conveyance: form.elements.cb_conveyance?.value,
-      washing: form.elements.cb_washing?.value,
-      leaveWithWages: form.elements.cb_leaveWithWages?.value
-    });
+    const readSkBk = () => {
+      const customAmounts = { ...(existingBk.customAmounts || {}) };
+      form.querySelectorAll(".sk-bk-custom").forEach((inp) => {
+        const cid = inp.dataset.customId;
+        if (!cid) return;
+        const val = Math.max(0, num(inp.value));
+        if (val > 0) customAmounts[cid] = val;
+        else delete customAmounts[cid];
+      });
+      return normalizeBreakup({
+        basic: form.elements.cb_basic?.value,
+        da: form.elements.cb_da?.value,
+        hra: form.elements.cb_hra?.value,
+        teaCanteen: form.elements.cb_teaCanteen?.value,
+        conveyance: form.elements.cb_conveyance?.value,
+        washing: form.elements.cb_washing?.value,
+        leaveWithWages: form.elements.cb_leaveWithWages?.value,
+        customAmounts
+      });
+    };
     const updateSkBkUi = () => {
       const bk = readSkBk();
       const tot = breakupTotal(bk);
@@ -503,6 +536,7 @@ export function renderSkillLevels(el, ctx) {
           compConveyance: bk.conveyance,
           compWashing: bk.washing,
           compLeaveWithWages: bk.leaveWithWages,
+          compCustomAmounts: bk.customAmounts || {},
           complianceBreakup: bk,
           sortOrder: existing?.sortOrder || (getAllSkills().length + 1),
           notes: String(fd.get("notes") || "").trim()

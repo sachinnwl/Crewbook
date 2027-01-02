@@ -319,14 +319,23 @@ fun SalarySlipGeneratorScreen(
         earnedBasic + otPayVal + bonusVal + otherEarnVal
     }
 
-    val pfWageBase = if (isComplianceSlip && (earnedCompBreakup.basic + earnedCompBreakup.da) > 0.0) {
-        earnedCompBreakup.basic + earnedCompBreakup.da
-    } else earnedBasic
+    val (pfWageBase, esiWageBase, fiftyApplied) = remember(
+        activeConfig, isComplianceSlip, earnedCompBreakup, earnedBasic, otPayVal, otherEarnVal, grossEarnings
+    ) {
+        PayrollCalculator.computeStatutoryWageBases(
+            config = activeConfig,
+            earnedBreakup = if (isComplianceSlip && earnedCompBreakup.isConfigured) earnedCompBreakup else null,
+            earnedWagesFallback = earnedBasic,
+            otPay = otPayVal,
+            otherEarnings = otherEarnVal,
+            grossPay = grossEarnings
+        )
+    }
 
-    // Live 2026 Indian & Maharashtra statutory auto-calculation (BOTH Actual & Compliance sheets)
+    // Live 2026 Indian & Maharashtra statutory auto-calculation (PF strictly on Compliance when enabled)
     val autoStatutory = remember(
         selectedEmployee, activeConfig, sheetType, selectedMonthPair.first,
-        pfWageBase, grossEarnings, dailyRateVal
+        pfWageBase, esiWageBase, fiftyApplied, grossEarnings, dailyRateVal
     ) {
         val emp = selectedEmployee
         if (emp == null) com.example.util.StatutoryBreakdown()
@@ -337,7 +346,9 @@ fun SalarySlipGeneratorScreen(
             monthYear = selectedMonthPair.first,
             earnedBasicWages = pfWageBase,
             grossPay = grossEarnings,
-            effectiveDailyRate = dailyRateVal
+            effectiveDailyRate = dailyRateVal,
+            esicWageOverride = esiWageBase,
+            fiftyPctRuleApplied = fiftyApplied
         )
     }
 

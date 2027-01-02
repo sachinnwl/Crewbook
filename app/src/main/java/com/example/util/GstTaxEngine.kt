@@ -92,6 +92,24 @@ object GstTaxEngine {
         }
     }
 
+    /** Formats ISO date as uppercase `14 DEC 2026` matching the Executive invoice style. */
+    fun formatExecutiveDate(isoDate: String): String {
+        val clean = isoDate.trim().take(10)
+        val p = clean.split("-")
+        if (p.size != 3) return clean.uppercase(Locale.US)
+        val y = p[0]
+        val m = p[1].toIntOrNull() ?: return clean.uppercase(Locale.US)
+        val d = p[2].toIntOrNull() ?: return clean.uppercase(Locale.US)
+        if (m !in 1..12) return clean.uppercase(Locale.US)
+        return String.format(Locale.US, "%02d %s %s", d, MONTHS_SHORT[m - 1].uppercase(Locale.US), y)
+    }
+
+    /** Extracts 10-character PAN from a 15-character GSTIN if explicit PAN is blank. */
+    fun derivePanFromGstin(gstin: String): String {
+        val g = gstin.trim().uppercase(Locale.US)
+        return if (g.length >= 12) g.substring(2, 12) else ""
+    }
+
     fun shardDocIdForFy(fyKey: String): String {
         val clean = fyKey.trim().replace("-", "_").replace(Regex("[^0-9_]"), "")
         return "$DOC_PREFIX_DOCS${clean.ifBlank { "2026_27" }}"
@@ -1033,6 +1051,57 @@ object GstTaxEngine {
         }
     }
 
+    /**
+     * Executive invoice wording: e.g.
+     * `Eight Lakh Fifty Four Thousand Seven Hundred And Forty Three Rupees Only`.
+     */
+    fun amountInWordsExecutive(amount: Double): String {
+        if (!amount.isFinite() || amount <= 0.0) return "Zero Rupees Only"
+        val rounded = round2(abs(amount))
+        val rupees = floor(rounded).toLong()
+        val paise = ((rounded - rupees) * 100.0).roundToLong()
+        val prefix = if (amount < 0.0) "Minus " else ""
+        val rupeeWords = if (rupees == 0L) "Zero" else numberToIndianWordsExecutive(rupees)
+        return if (paise > 0L) {
+            "$prefix$rupeeWords Rupees And ${numberToIndianWordsExecutive(paise)} Paise Only"
+        } else {
+            "$prefix$rupeeWords Rupees Only"
+        }
+    }
+
+    private fun numberToIndianWordsExecutive(num: Long): String {
+        var n = num
+        val parts = mutableListOf<String>()
+        val crores = n / 10_000_000L
+        if (crores > 0) {
+            parts.add("${numberToIndianWordsExecutive(crores)} Crore")
+            n %= 10_000_000L
+        }
+        val lakhs = (n / 100_000L).toInt()
+        if (lakhs > 0) {
+            parts.add("${twoDigitWords(lakhs)} Lakh")
+            n %= 100_000L
+        }
+        val thousands = (n / 1_000L).toInt()
+        if (thousands > 0) {
+            parts.add("${twoDigitWords(thousands)} Thousand")
+            n %= 1_000L
+        }
+        val tail = n.toInt()
+        if (tail > 0) {
+            val h = tail / 100
+            val rem = tail % 100
+            if (h > 0 && rem > 0) {
+                parts.add("${ONES[h]} Hundred And ${twoDigitWords(rem)}")
+            } else if (h > 0) {
+                parts.add("${ONES[h]} Hundred")
+            } else {
+                parts.add(twoDigitWords(rem))
+            }
+        }
+        return parts.joinToString(" ").trim()
+    }
+
     private val ONES = arrayOf(
         "", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
         "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen",
@@ -1166,7 +1235,9 @@ object GstTaxEngine {
             o.put("openingBankBalance", fs.openingBankBalance)
             o.put("openingBalanceDate", fs.openingBalanceDate)
             o.put("bankName", fs.bankName)
+            o.put("bankAccountName", fs.bankAccountName)
             o.put("bankAccountNumber", fs.bankAccountNumber)
+            o.put("bankAccountType", fs.bankAccountType)
             o.put("bankIfsc", fs.bankIfsc)
             o.put("upiId", fs.upiId)
             o.put("terms", fs.terms)
@@ -1221,7 +1292,7 @@ object GstTaxEngine {
                     padDigits = o.optInt("padDigits", 4).coerceIn(1, 6),
                     startNumber = o.optInt("startNumber", 1).coerceAtLeast(1),
                     dateFormat = o.optString("dateFormat", "dd-mon-yyyy"),
-                    pdfTemplate = o.optString("pdfTemplate", "minimal"),
+                    pdfTemplate = o.optString("pdfTemplate", "executive"),
                     invoiceTheme = o.optString("invoiceTheme", "warm_stone"),
                     roundOffMode = o.optString("roundOffMode", "nearest"),
                     showBankDetails = o.optBoolean("showBankDetails", true),
@@ -1242,12 +1313,14 @@ object GstTaxEngine {
                     openingBankBalance = o.optDouble("openingBankBalance", 0.0).takeIf { it.isFinite() } ?: 0.0,
                     openingBalanceDate = o.optString("openingBalanceDate", ""),
                     bankName = o.optString("bankName", ""),
+                    bankAccountName = o.optString("bankAccountName", ""),
                     bankAccountNumber = o.optString("bankAccountNumber", ""),
+                    bankAccountType = o.optString("bankAccountType", "CURRENT"),
                     bankIfsc = o.optString("bankIfsc", ""),
                     upiId = o.optString("upiId", ""),
                     terms = o.optString("terms", ""),
                     declaration = o.optString("declaration", "We declare that this invoice shows the actual price of the goods/services described and that all particulars are true and correct."),
-                    signatureLabel = o.optString("signatureLabel", "Authorised Signatory"),
+                    signatureLabel = o.optString("signatureLabel", "AUTHORIZED SIGNATORY"),
                     countersByFy = counters
                 )
             }

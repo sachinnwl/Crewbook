@@ -80,6 +80,7 @@ fun GstSummarySettingsTab(
     firms: List<BusinessProfile>,
     initialFirmId: String = "",
     initialMonth: String,
+    onAddFirmClick: () -> Unit = {},
     onSaveFirmSettings: (String, GstFirmSettings) -> Unit,
     onExportCsv: (String, String) -> Unit,
     onExportBackup: () -> Unit,
@@ -125,13 +126,15 @@ fun GstSummarySettingsTab(
     var openingCashText by remember(selectedFirmId, loadedSettings) { mutableStateOf(if (loadedSettings.openingCashBalance == 0.0) "" else loadedSettings.openingCashBalance.toString()) }
     var openingDate by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.openingBalanceDate) }
 
+    var bankAccountName by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankAccountName) }
     var bankName by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankName) }
     var bankAc by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankAccountNumber) }
+    var bankAccountType by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankAccountType.ifBlank { "CURRENT" }) }
     var bankIfsc by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.bankIfsc) }
     var upiId by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.upiId) }
     var terms by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.terms) }
     var declaration by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.declaration) }
-    var signatureLabel by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.signatureLabel.ifBlank { "Authorised Signatory" }) }
+    var signatureLabel by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.signatureLabel.ifBlank { "AUTHORIZED SIGNATORY" }) }
 
     var showBankDetails by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.showBankDetails) }
     var showAmountWords by remember(selectedFirmId, loadedSettings) { mutableStateOf(loadedSettings.showAmountWords) }
@@ -204,18 +207,27 @@ fun GstSummarySettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box {
-                        OutlinedTextField(
-                            value = selectedFirm?.companyName ?: "Select Firm",
-                            onValueChange = {}, readOnly = true, enabled = false,
-                            label = { Text("Active Firm") },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        Box(modifier = Modifier.matchParentSize().clickable { firmMenu = true })
-                        DropdownMenu(expanded = firmMenu, onDismissRequest = { firmMenu = false }) {
-                            firms.forEach { f ->
-                                DropdownMenuItem(text = { Text(f.companyName) }, onClick = { selectedFirmId = f.id; firmMenu = false })
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            OutlinedTextField(
+                                value = selectedFirm?.companyName ?: "Select Firm",
+                                onValueChange = {}, readOnly = true, enabled = false,
+                                label = { Text("Active Firm") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Box(modifier = Modifier.matchParentSize().clickable { firmMenu = true })
+                            DropdownMenu(expanded = firmMenu, onDismissRequest = { firmMenu = false }) {
+                                firms.forEach { f ->
+                                    DropdownMenuItem(text = { Text(f.companyName) }, onClick = { selectedFirmId = f.id; firmMenu = false })
+                                }
                             }
+                        }
+                        OutlinedButton(
+                            onClick = onAddFirmClick,
+                            modifier = Modifier.height(54.dp).testTag("gst_settings_add_firm_btn")
+                        ) {
+                            Text("+ Firm", maxLines = 1)
                         }
                     }
                     Text("Firm Business Type", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
@@ -242,7 +254,7 @@ fun GstSummarySettingsTab(
             }
         }
 
-        // Invoice Design Studio: 5 Layouts × 8 Color Themes
+        // Invoice Design Studio: 6 Layouts × 8 Color Themes
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -251,7 +263,7 @@ fun GstSummarySettingsTab(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Invoice Design Studio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    Text("Invoice Design Studio (6 Layouts × 8 Themes)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         GstInvoiceLayout.entries.forEach { layout ->
                             FilterChip(
@@ -381,10 +393,21 @@ fun GstSummarySettingsTab(
             ) {
                 Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Bank, UPI & PDF Print Options", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = bankAccountName, onValueChange = { bankAccountName = it }, label = { Text("A/C Name (defaults to Firm Name)") }, singleLine = true, modifier = Modifier.fillMaxWidth().testTag("gst_bank_ac_name_input"))
                     OutlinedTextField(value = bankName, onValueChange = { bankName = it }, label = { Text("Bank Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = bankAc, onValueChange = { bankAc = it }, label = { Text("Account Number") }, singleLine = true, modifier = Modifier.weight(1.2f))
                         OutlinedTextField(value = bankIfsc, onValueChange = { bankIfsc = it.uppercase() }, label = { Text("IFSC") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf("CURRENT", "SAVINGS").forEach { kind ->
+                            FilterChip(
+                                selected = bankAccountType == kind,
+                                onClick = { bankAccountType = kind },
+                                label = { Text(kind) },
+                                modifier = Modifier.testTag("gst_bank_type_${kind.lowercase()}")
+                            )
+                        }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(value = upiId, onValueChange = { upiId = it }, label = { Text("UPI ID") }, singleLine = true, modifier = Modifier.weight(1f))
@@ -437,11 +460,13 @@ fun GstSummarySettingsTab(
                                     openingBankBalance = GstTaxEngine.round2(openingBankText.toDoubleOrNull() ?: 0.0),
                                     openingCashBalance = GstTaxEngine.round2(openingCashText.toDoubleOrNull() ?: 0.0),
                                     openingBalanceDate = openingDate.trim(),
+                                    bankAccountName = bankAccountName.trim(),
                                     bankName = bankName.trim(),
                                     bankAccountNumber = bankAc.trim(),
+                                    bankAccountType = bankAccountType.ifBlank { "CURRENT" },
                                     bankIfsc = bankIfsc.trim().uppercase(),
                                     upiId = upiId.trim(),
-                                    signatureLabel = signatureLabel.trim().ifBlank { "Authorised Signatory" },
+                                    signatureLabel = signatureLabel.trim().ifBlank { "AUTHORIZED SIGNATORY" },
                                     showBankDetails = showBankDetails,
                                     showAmountWords = showAmountWords,
                                     showTaxInWords = showTaxInWords,

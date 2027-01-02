@@ -88,8 +88,8 @@ export function openItemHistoryModal(item, gst, dFmt, openModalShell) {
 
 export function renderPurchasesPanel(host, rootEl, ctx, gst, firms, activeFirm, fs, helpers) {
   const { saveGstShard, openModalShell, rerenderAll, dFmt } = helpers;
-  const pos = (gst.purchaseOrders || []).filter((p) => !activeFirm || !p.firmId || p.firmId === activeFirm.id);
-  const bills = (gst.purchases || []).filter((b) => !activeFirm || !b.firmId || b.firmId === activeFirm.id);
+  const pos = (gst.purchaseOrders || []).filter((p) => !activeFirm || p.firmId === activeFirm.id);
+  const bills = (gst.purchases || []).filter((b) => !activeFirm || b.firmId === activeFirm.id);
 
   host.innerHTML = `
     <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
@@ -205,7 +205,7 @@ export function renderPurchasesPanel(host, rootEl, ctx, gst, firms, activeFirm, 
 
 export function renderDebitNotesPanel(host, rootEl, ctx, gst, firms, activeFirm, fs, helpers) {
   const { saveGstShard, openModalShell, rerenderAll, dFmt } = helpers;
-  const list = (gst.debitNotes || []).filter((d) => !activeFirm || !d.firmId || d.firmId === activeFirm.id);
+  const list = (gst.debitNotes || []).filter((d) => !activeFirm || d.firmId === activeFirm.id);
 
   host.innerHTML = `
     <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
@@ -297,7 +297,9 @@ export function openTraderEntryModal(mode, rootEl, ctx, gst, firms, activeFirm, 
     const calc = mode === "DN"
       ? computeDebitNoteTotals({ ...working, firmStateCode: firmState })
       : computePurchaseTotals({ ...working, firmStateCode: firmState });
-    const vendors = (gst.parties || []).filter((p) => p.type === "VENDOR");
+    const firmParties = (gst.parties || []).filter((p) => !activeFirm || p.firmId === activeFirm.id);
+    const firmItems = (gst.items || []).filter((i) => !activeFirm || i.firmId === activeFirm.id);
+    const vendors = firmParties.filter((p) => p.type === "VENDOR");
     const host = modal.querySelector("#trd-modal-body");
     host.innerHTML = `
       <div class="grid-3" style="gap:8px;margin-bottom:8px">
@@ -315,7 +317,7 @@ export function openTraderEntryModal(mode, rootEl, ctx, gst, firms, activeFirm, 
         <label class="field">Saved Supplier
           <select class="input" id="tm-vpick">
             <option value="">— Pick Supplier —</option>
-            ${(vendors.length ? vendors : gst.parties).map((p) => `<option value="${p.id}" ${working.vendorId === p.id ? "selected" : ""}>${escHtml(p.name)}</option>`).join("")}
+            ${(vendors.length ? vendors : firmParties).map((p) => `<option value="${p.id}" ${working.vendorId === p.id ? "selected" : ""}>${escHtml(p.name)}</option>`).join("")}
           </select>
         </label>
         <label class="field">Supplier Name *<input class="input" id="tm-vname" value="${escHtml(working.vendorName)}" /></label>
@@ -329,7 +331,7 @@ export function openTraderEntryModal(mode, rootEl, ctx, gst, firms, activeFirm, 
           <input class="input" id="tm-barcode" placeholder="Scan Barcode / SKU…" style="width:170px;padding:4px 8px;font-size:12px" />
           <select class="input" id="tm-cat" style="width:auto;padding:4px 8px;font-size:12px">
             <option value="">+ From Catalog…</option>
-            ${(gst.items || []).map((i) => `<option value="${i.id}">${escHtml(i.name)} (${fmtInr(i.purchasePrice || i.salePrice)})</option>`).join("")}
+            ${firmItems.map((i) => `<option value="${i.id}">${escHtml(i.name)} (${fmtInr(i.purchasePrice || i.salePrice)})</option>`).join("")}
           </select>
         </div>
         <div style="display:flex;gap:6px">
@@ -378,7 +380,7 @@ export function openTraderEntryModal(mode, rootEl, ctx, gst, firms, activeFirm, 
     host.querySelector("#tm-vname").oninput = (e) => { working.vendorName = e.target.value; };
     host.querySelector("#tm-vstate").onchange = (e) => { working.vendorStateCode = e.target.value; renderForm(); };
     host.querySelector("#tm-vpick").onchange = (e) => {
-      const p = gst.parties.find((x) => x.id === e.target.value);
+      const p = firmParties.find((x) => x.id === e.target.value);
       if (!p) return;
       working.vendorId = p.id; working.vendorName = p.name; working.vendorGstin = p.gstin || "";
       working.vendorStateCode = inferStateCode(p.gstin, p.stateCode || firmState);
@@ -388,13 +390,13 @@ export function openTraderEntryModal(mode, rootEl, ctx, gst, firms, activeFirm, 
       if (e.key !== "Enter") return;
       e.preventDefault();
       const q = e.target.value.trim().toLowerCase();
-      const it = (gst.items || []).find((x) => String(x.barcode || "").toLowerCase() === q || String(x.sku || "").toLowerCase() === q);
+      const it = firmItems.find((x) => String(x.barcode || "").toLowerCase() === q || String(x.sku || "").toLowerCase() === q);
       if (!it) { ctx.toast(`No item matches "${q}".`, "warn"); return; }
       working.lines.push({ itemId: it.id, name: it.name, itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "Nos", unitFactor: 1, rate: it.purchasePrice || it.salePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, isDeliveryCharge: false });
       renderForm();
     };
     host.querySelector("#tm-cat").onchange = (e) => {
-      const it = (gst.items || []).find((x) => x.id === e.target.value);
+      const it = firmItems.find((x) => x.id === e.target.value);
       if (!it) return;
       working.lines.push({ itemId: it.id, name: it.name, itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "Nos", unitFactor: 1, rate: it.purchasePrice || it.salePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, isDeliveryCharge: false });
       renderForm();

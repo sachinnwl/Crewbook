@@ -29,6 +29,15 @@ import {
   showConfirmDialog, showPromptDialog, showToast,
   isDialogOpen, closeTopDialog, renderErrorCard, installGlobalErrorBoundary
 } from "./ui-primitives.js";
+import { renderHubShell, resolveHubRoute } from "./hubs.js";
+
+const hubTabs = {
+  billing_hub: "documents",
+  payroll_hub: "sheets",
+  compliance_hub: "challan",
+  site_ops: "overview",
+  hr_hub: "lifecycle"
+};
 
 const state = Object.fromEntries(COLLECTIONS.map((c) => [c, []]));
 let gstStateCache = { settings: { defaultFirmId: "utility", byFirm: {}, updatedAtMs: 0 }, parties: [], items: [], documents: [], payments: [], stockMovements: [], maxShardBytes: 0, totalCloudBytes: 0 };
@@ -77,7 +86,8 @@ const parseSkillRegistry = (rawJson) => {
             compTeaCanteen: s.compTeaCanteen,
             compConveyance: s.compConveyance,
             compWashing: s.compWashing,
-            compLeaveWithWages: s.compLeaveWithWages
+            compLeaveWithWages: s.compLeaveWithWages,
+            customAmounts: s.compCustomAmounts || s.customAmounts || {}
           });
           return {
             id: String(s.id),
@@ -99,6 +109,7 @@ const parseSkillRegistry = (rawJson) => {
             compConveyance: bk.conveyance,
             compWashing: bk.washing,
             compLeaveWithWages: bk.leaveWithWages,
+            compCustomAmounts: bk.customAmounts || {},
             complianceBreakup: bk,
             sortOrder: Number(s.sortOrder) || 0,
             notes: String(s.notes || "")
@@ -153,7 +164,8 @@ const writeSkillRegistry = async (nextPayload) => {
       compTeaCanteen: s.compTeaCanteen,
       compConveyance: s.compConveyance,
       compWashing: s.compWashing,
-      compLeaveWithWages: s.compLeaveWithWages
+      compLeaveWithWages: s.compLeaveWithWages,
+      customAmounts: s.compCustomAmounts || s.customAmounts || {}
     });
     return {
       id: String(s.id),
@@ -172,6 +184,7 @@ const writeSkillRegistry = async (nextPayload) => {
       compConveyance: bk.conveyance,
       compWashing: bk.washing,
       compLeaveWithWages: bk.leaveWithWages,
+      compCustomAmounts: bk.customAmounts || {},
       sortOrder: Number(s.sortOrder) || 0,
       notes: String(s.notes || "")
     };
@@ -532,7 +545,8 @@ const saveDoc = (col, id, data) => trackWrite(async () => {
       compTeaCanteen: normalized.compTeaCanteen,
       compConveyance: normalized.compConveyance,
       compWashing: normalized.compWashing,
-      compLeaveWithWages: normalized.compLeaveWithWages
+      compLeaveWithWages: normalized.compLeaveWithWages,
+      customAmounts: normalized.compCustomAmounts || normalized.customAmounts || {}
     });
     const derivedCompRate = isBreakupConfigured(bk) ? breakupTotal(bk) : Math.max(0, Number(normalized.complianceDailyRate) || 0);
     const skillObj = {
@@ -548,6 +562,7 @@ const saveDoc = (col, id, data) => trackWrite(async () => {
       compConveyance: bk.conveyance,
       compWashing: bk.washing,
       compLeaveWithWages: bk.leaveWithWages,
+      compCustomAmounts: bk.customAmounts || {},
       complianceBreakup: bk
     };
     // Persist firm/site-scoped skills cleanly in cb_skill_registry so zero permission errors occur
@@ -849,41 +864,187 @@ const ctx = {
   signOut: () => signOutGoogle()
 };
 
+const activeFirmBadge = () => {
+  if (firmId === ALL_FIRMS_ID) return { label: "ALL FIRMS", cls: "" };
+  const f = getFirms().find((x) => x.id === firmId);
+  const fs = gstStateCache?.settings?.byFirm?.[firmId] || {};
+  const isTrader = String(fs.firmType || f?.firmType || "SERVICE_PROVIDER").toUpperCase() === "TRADER";
+  return { label: isTrader ? "TRADER" : "SERVICE PROVIDER", cls: isTrader ? "trader" : "service" };
+};
+
+const renderBillingHubView = (el) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const gk = computeGstKpis(gstStateCache);
+  const docBadge = gk.overdueCount + gk.lowStockCount;
+  const overdueRa = state.client_ra_bills.filter((b) => b.status !== "PAID" && b.dueDate && b.dueDate < today).length;
+  const fb = activeFirmBadge();
+  renderHubShell(el, {
+    title: "Billing Hub",
+    sub: "GST invoices, books, client RA bills, and site profitability — strictly scoped per firm",
+    firmPill: fb.label,
+    firmPillCls: fb.cls,
+    tabs: [
+      { id: "documents", label: "Invoices & Books", badge: docBadge ? String(docBadge) : "", badgeCls: docBadge ? "danger" : "" },
+      { id: "ra_bills", label: "RA Bills", badge: overdueRa ? String(overdueRa) : "", badgeCls: overdueRa ? "danger" : "" },
+      { id: "profit", label: "Site Profit" }
+    ],
+    activeTab: hubTabs.billing_hub,
+    onSelectTab: (tab) => { hubTabs.billing_hub = tab; renderRoute(); },
+    renderActive: (host, tab) => {
+      if (tab === "ra_bills") renderRaBills(host, ctx);
+      else if (tab === "profit") renderSiteProfit(host, ctx);
+      else renderGstBilling(host, ctx);
+    }
+  });
+};
+
+const renderPayrollHubView = (el) => {
+  const unpaidSlips = state.salary_slips.filter((s) => s.monthYear === month && s.paymentStatus === "PENDING").length;
+  const fb = activeFirmBadge();
+  renderHubShell(el, {
+    title: "Payroll Hub",
+    sub: "Monthly Actual & Compliance sheets, salary slips, advances, and bank NEFT payout",
+    firmPill: fb.label,
+    firmPillCls: fb.cls,
+    tabs: [
+      { id: "sheets", label: "Salary Sheets" },
+      { id: "slips", label: "Salary Slips", badge: unpaidSlips ? String(unpaidSlips) : "", badgeCls: unpaidSlips ? "warn" : "" },
+      { id: "advances", label: "Advances" },
+      { id: "bank", label: "Bank Payout" }
+    ],
+    activeTab: hubTabs.payroll_hub,
+    onSelectTab: (tab) => { hubTabs.payroll_hub = tab; renderRoute(); },
+    quickLinks: [{ label: "PF / ESI Rules", onClick: () => navigate("rules") }],
+    renderActive: (host, tab) => {
+      if (tab === "slips") renderSlips(host, ctx);
+      else if (tab === "advances") renderAdvances(host, ctx);
+      else if (tab === "bank") renderBankPayout(host, ctx);
+      else renderSalarySheets(host, ctx, "ACTUAL");
+    }
+  });
+};
+
+const renderComplianceHubView = (el) => {
+  const limit30 = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+  const expDocs = state.compliance_records.filter((r) => r.status !== "FILED" && r.expiryDate && r.expiryDate <= limit30).length;
+  const fb = activeFirmBadge();
+  renderHubShell(el, {
+    title: "Compliance Hub",
+    sub: "EPFO/ESIC/PTRC/MLWF challans, CLRA registers, license vault, and bonus/gratuity",
+    firmPill: fb.label,
+    firmPillCls: fb.cls,
+    tabs: [
+      { id: "challan", label: "Challan" },
+      { id: "clra", label: "CLRA Registers" },
+      { id: "vault", label: "Vault & Calendar", badge: expDocs ? String(expDocs) : "", badgeCls: expDocs ? "warn" : "" },
+      { id: "bonus", label: "Bonus & Gratuity" }
+    ],
+    activeTab: hubTabs.compliance_hub,
+    onSelectTab: (tab) => { hubTabs.compliance_hub = tab; renderRoute(); },
+    quickLinks: [
+      { label: "PF / ESI Rules", onClick: () => navigate("rules") },
+      { label: "Import ECR", onClick: () => navigate("importer") }
+    ],
+    renderActive: (host, tab) => {
+      if (tab === "clra") renderClraRegisters(host, ctx);
+      else if (tab === "vault") renderComplianceVault(host, ctx);
+      else if (tab === "bonus") renderBonusGratuity(host, ctx);
+      else renderChallan(host, ctx);
+    }
+  });
+};
+
+const renderSiteOpsHubView = (el) => {
+  const unretPpe = state.ppe_issues.filter((p) => p.status === "ISSUED").length;
+  const openInc = state.site_incidents.filter((i) => i.status !== "CLOSED").length;
+  renderHubShell(el, {
+    title: "Site Ops Hub",
+    sub: "Site command overview, PPE & uniform tracking, and HSE safety incidents",
+    tabs: [
+      { id: "overview", label: "Command Overview" },
+      { id: "ppe", label: "PPE & Uniform Log", badge: unretPpe ? String(unretPpe) : "" },
+      { id: "incidents", label: "HSE Safety", badge: openInc ? String(openInc) : "", badgeCls: openInc ? "danger" : "" }
+    ],
+    activeTab: hubTabs.site_ops,
+    onSelectTab: (tab) => { hubTabs.site_ops = tab; renderRoute(); },
+    renderActive: (host, tab) => {
+      if (tab === "ppe") renderPpeLog(host, ctx);
+      else if (tab === "incidents") renderIncidents(host, ctx);
+      else renderSiteCommand(host, ctx);
+    }
+  });
+};
+
+const renderHrHubView = (el) => {
+  const openFnf = state.exit_settlements.filter((f) => f.settlementStatus === "PENDING").length;
+  const portalPend = state.employees.filter((e) => (e.employmentStatus === "INACTIVE" || e.dateOfExit) && ((e.uanNumber && !e.epfoExitMarked) || (e.esiNumber && !e.esicExitMarked))).length;
+  const openReqs = state.job_requisitions.filter((r) => r.status !== "FILLED" && r.status !== "CLOSED").length;
+  renderHubShell(el, {
+    title: "HR & Lifecycle Hub",
+    sub: "Transfers, exits & F&F settlements, HR letters, gate passes, and client hiring",
+    tabs: [
+      { id: "lifecycle", label: "Lifecycle & F&F", badge: (openFnf + portalPend) ? String(openFnf + portalPend) : "", badgeCls: (openFnf + portalPend) ? "warn" : "" },
+      { id: "hr_letters", label: "HR Letters & Gate Pass" },
+      { id: "hiring", label: "Hiring Board", badge: openReqs ? String(openReqs) : "" }
+    ],
+    activeTab: hubTabs.hr_hub,
+    onSelectTab: (tab) => { hubTabs.hr_hub = tab; renderRoute(); },
+    renderActive: (host, tab) => {
+      if (tab === "hr_letters") renderHrLetters(host, ctx);
+      else if (tab === "hiring") renderHiringBoard(host, ctx);
+      else renderLifecycle(host, ctx);
+    }
+  });
+};
+
 const ROUTE_META = {
   home: { title: "Executive Home", render: (el) => renderHome(el, ctx) },
-  site_command: { title: "Site Command Center", render: (el) => renderSiteCommand(el, ctx) },
+  // Unified Hubs (v5.3)
+  billing_hub: { title: "Billing Hub", render: renderBillingHubView },
+  payroll_hub: { title: "Payroll Hub", render: renderPayrollHubView },
+  compliance_hub: { title: "Compliance Hub", render: renderComplianceHubView },
+  site_ops: { title: "Site Ops Hub", render: renderSiteOpsHubView },
+  hr_hub: { title: "HR & Lifecycle Hub", render: renderHrHubView },
+  // Core single-focus routes
   crew: { title: "Crew Directory", render: (el) => renderCrew(el, ctx) },
-  skills: { title: "Skill Levels & Rates", render: (el) => renderSkillLevels(el, ctx) },
-  sheets: { title: "Salary Sheets", render: (el) => renderSalarySheets(el, ctx, "ACTUAL") },
-  sheets_actual: { title: "Actual Salary Sheet (Direct Payout)", render: (el) => renderSalarySheets(el, ctx, "ACTUAL") },
-  sheets_compliance: { title: "Compliance Salary Sheet (PF / ESIC)", render: (el) => renderSalarySheets(el, ctx, "COMPLIANCE") },
-  slips: { title: "Salary Slips", render: (el) => renderSlips(el, ctx) },
-  lifecycle: { title: "Worker Lifecycle & F&F", render: (el) => renderLifecycle(el, ctx) },
-  hr_letters: { title: "HR Letters & Gate Passes", render: (el) => renderHrLetters(el, ctx) },
-  hiring: { title: "Client Hiring Board", render: (el) => renderHiringBoard(el, ctx) },
-  ppe: { title: "PPE & Uniform Log", render: (el) => renderPpeLog(el, ctx) },
-  advances: { title: "Advance & Bulk Payout", render: (el) => renderAdvances(el, ctx) },
-  bank: { title: "Bank NEFT Payout", render: (el) => renderBankPayout(el, ctx) },
-  rates: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
-  rates_actual: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
-  rates_compliance: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "COMPLIANCE_RATES") },
-  uploads: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx, "MANDAYS") },
-  importer: { title: "All-in-One Data Importer", render: (el) => renderAllInOneImporter(el, ctx) },
-  gst_billing: { title: "Invoices, Books & Stock", render: (el) => renderGstBilling(el, ctx) },
-  ra_bills: { title: "Client RA Bills", render: (el) => renderRaBills(el, ctx) },
-  profit: { title: "Site Expenses & Profit", render: (el) => renderSiteProfit(el, ctx) },
-  rules: { title: "Statutory Rules (2026)", render: (el) => renderDeductionRules(el, ctx) },
-  challan: { title: "Statutory Challan", render: (el) => renderChallan(el, ctx) },
-  clra: { title: "CLRA Audit Registers", render: (el) => renderClraRegisters(el, ctx) },
-  compliance: { title: "Compliance & Calendar", render: (el) => renderComplianceVault(el, ctx) },
-  incidents: { title: "HSE Safety Register", render: (el) => renderIncidents(el, ctx) },
-  bonus: { title: "Bonus & Gratuity", render: (el) => renderBonusGratuity(el, ctx) },
-  settings: { title: "Firms & Settings", render: (el) => renderSettings(el, ctx) }
+  skills: { title: "Skills & Rate Matrix", render: (el) => renderSkillLevels(el, ctx) },
+  importer: { title: "Import Center", render: (el) => renderAllInOneImporter(el, ctx) },
+  rules: { title: "Statutory PF / ESI Rules", render: (el) => renderDeductionRules(el, ctx) },
+  settings: { title: "Firms & Settings", render: (el) => renderSettings(el, ctx) },
+  // Legacy route aliases (transparently routed inside hubs so zero deep-links break)
+  site_command: { title: "Site Ops Hub", render: renderSiteOpsHubView },
+  sheets: { title: "Payroll Hub", render: renderPayrollHubView },
+  sheets_actual: { title: "Payroll Hub", render: renderPayrollHubView },
+  sheets_compliance: { title: "Payroll Hub", render: renderPayrollHubView },
+  slips: { title: "Payroll Hub", render: renderPayrollHubView },
+  lifecycle: { title: "HR & Lifecycle Hub", render: renderHrHubView },
+  hr_letters: { title: "HR & Lifecycle Hub", render: renderHrHubView },
+  hiring: { title: "HR & Lifecycle Hub", render: renderHrHubView },
+  ppe: { title: "Site Ops Hub", render: renderSiteOpsHubView },
+  advances: { title: "Payroll Hub", render: renderPayrollHubView },
+  bank: { title: "Payroll Hub", render: renderPayrollHubView },
+  rates: { title: "Import Center", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
+  rates_actual: { title: "Import Center", render: (el) => renderAllInOneImporter(el, ctx, "ACTUAL_RATES") },
+  rates_compliance: { title: "Import Center", render: (el) => renderAllInOneImporter(el, ctx, "COMPLIANCE_RATES") },
+  uploads: { title: "Import Center", render: (el) => renderAllInOneImporter(el, ctx, "MANDAYS") },
+  gst_billing: { title: "Billing Hub", render: renderBillingHubView },
+  ra_bills: { title: "Billing Hub", render: renderBillingHubView },
+  profit: { title: "Billing Hub", render: renderBillingHubView },
+  challan: { title: "Compliance Hub", render: renderComplianceHubView },
+  clra: { title: "Compliance Hub", render: renderComplianceHubView },
+  compliance: { title: "Compliance Hub", render: renderComplianceHubView },
+  incidents: { title: "Site Ops Hub", render: renderSiteOpsHubView },
+  bonus: { title: "Compliance Hub", render: renderComplianceHubView }
 };
 
 const NAV_ICONS = {
   home: `<path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20h14V9.5"/>`,
+  site_ops: `<circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z"/>`,
   site_command: `<circle cx="12" cy="12" r="9"/><path d="M16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z"/>`,
+  billing_hub: `<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>`,
+  payroll_hub: `<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/><path d="M6 15h4"/>`,
+  compliance_hub: `<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/>`,
+  hr_hub: `<path d="M16 3h5v5"/><path d="M4 20L21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/>`,
   crew: `<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>`,
   skills: `<path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>`,
   sheets: `<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>`,
@@ -928,62 +1089,50 @@ function renderSidebar() {
   const openInc = state.site_incidents.filter((i) => i.status !== "CLOSED").length;
   const critAlerts = detectAllAlerts(state, firmId, site, month, "ACTUAL").filter((a) => a.severity === "CRITICAL").length;
 
+  const gk = computeGstKpis(gstStateCache);
+  const billingAlerts = gk.overdueCount + gk.lowStockCount + overdueRa;
+  const siteAlerts = openInc + unretPpe;
+  const hrAlerts = openFnf + portalPend + openReqs;
+
   const groups = [
     {
-      label: "Core Operations",
+      label: "Workspace",
       items: [
         ["home", "Home", critAlerts ? `${critAlerts}` : "", critAlerts ? "danger" : ""],
-        ["site_command", "Site Command", "", ""],
-        ["crew", "Crew", `${activeCrew}`, ""],
-        ["skills", "Skill Levels & Rates", `${(state.skill_levels || []).length || ""}`, ""],
-        ["sheets", "Salary Sheets", "", ""],
-        ["slips", "Salary Slips", unpaidSlips ? `${unpaidSlips}` : "", unpaidSlips ? "warn" : ""]
+        ["site_ops", "Site Ops Hub", siteAlerts ? `${siteAlerts}` : "", openInc ? "danger" : ""]
       ]
     },
     {
-      label: "People & Lifecycle",
+      label: "Billing & Books",
       items: [
-        ["lifecycle", "Lifecycle & F&F", (openFnf + portalPend) ? `${openFnf + portalPend}` : "", (openFnf + portalPend) ? "warn" : ""],
-        ["hr_letters", "HR Letters & Gate Pass", "", ""],
-        ["hiring", "Hiring Board", openReqs ? `${openReqs}` : "", ""],
-        ["ppe", "PPE & Uniform Log", unretPpe ? `${unretPpe}` : "", ""]
+        ["billing_hub", "Billing Hub", billingAlerts ? `${billingAlerts}` : "", billingAlerts ? "danger" : ""]
       ]
     },
     {
-      label: "Advances & Payouts",
+      label: "Crew & Payroll",
       items: [
-        ["advances", "Advances & Bulk Pay", "", ""],
-        ["bank", "Bank NEFT Payout", "", ""],
-        ["importer", "All-in-One Importer", "", ""]
+        ["crew", "Crew Directory", `${activeCrew}`, ""],
+        ["payroll_hub", "Payroll Hub", unpaidSlips ? `${unpaidSlips}` : "", unpaidSlips ? "warn" : ""],
+        ["skills", "Skills & Rates", `${(state.skill_levels || []).length || ""}`, ""]
       ]
     },
     {
-      label: "Client & Billing",
+      label: "Compliance & Admin",
       items: [
-        ["gst_billing", "Invoices, Books & Stock", (() => { const gk = computeGstKpis(gstStateCache); const n = gk.overdueCount + gk.lowStockCount; return n ? `${n}` : ""; })(), (() => { const gk = computeGstKpis(gstStateCache); return (gk.overdueCount + gk.lowStockCount) ? "danger" : ""; })()],
-        ["ra_bills", "Client RA Bills", overdueRa ? `${overdueRa}` : "", overdueRa ? "danger" : ""],
-        ["profit", "Expenses & Profit", "", ""]
-      ]
-    },
-    {
-      label: "Statutory & Safety",
-      items: [
-        ["rules", "Statutory Rules", "", ""],
-        ["challan", "Statutory Challan", "", ""],
-        ["clra", "CLRA Registers", "", ""],
-        ["compliance", "Compliance Vault", expDocs ? `${expDocs}` : "", expDocs ? "warn" : ""],
-        ["incidents", "HSE Safety Register", openInc ? `${openInc}` : "", openInc ? "danger" : ""],
-        ["bonus", "Bonus & Gratuity", "", ""],
+        ["compliance_hub", "Compliance Hub", expDocs ? `${expDocs}` : "", expDocs ? "warn" : ""],
+        ["hr_hub", "HR & Lifecycle", hrAlerts ? `${hrAlerts}` : "", (openFnf + portalPend) ? "warn" : ""],
+        ["importer", "Import Center", "", ""],
         ["settings", "Firms & Settings", "", ""]
       ]
     }
   ];
 
+  const activeHub = resolveHubRoute(route).hub;
   const nav = document.querySelector("#sidebar-nav");
   nav.innerHTML = groups.map((g) => `
     <div class="nav-group-label">${esc(g.label)}</div>
     ${g.items.map(([id, label, badge, bcls]) => `
-      <button class="nav-item ${route === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">
+      <button class="nav-item ${activeHub === id || route === id ? "active" : ""}" data-nav="${id}" title="${esc(label)}">
         <span class="nav-item-main">${navIconSvg(id)}<span class="nav-label">${esc(label)}</span></span>
         ${badge ? `<span class="nav-badge ${bcls}">${esc(badge)}</span>` : ""}
       </button>
@@ -1017,9 +1166,14 @@ function populateTopbar() {
 }
 
 function navigate(next) {
-  if (!ROUTE_META[next]) next = "home";
-  route = next;
-  window.location.hash = next;
+  const resolved = resolveHubRoute(next);
+  if (resolved.tab && Object.prototype.hasOwnProperty.call(hubTabs, resolved.hub)) {
+    hubTabs[resolved.hub] = resolved.tab;
+    route = resolved.hub;
+  } else {
+    route = ROUTE_META[next] ? next : "home";
+  }
+  window.location.hash = route;
   renderSidebar();
   renderRoute();
 }

@@ -10,6 +10,36 @@ data class AppReleaseNote(
 object AppChangelog {
     val history: List<AppReleaseNote> = listOf(
         AppReleaseNote(
+            versionName = "5.3",
+            versionCode = 39,
+            date = "02 Jan 2027",
+            changes = listOf(
+                "Unified Flagship Hubs (Android & Desktop): Merged overlapping modules into Billing Hub (Invoices & Books, RA Bills, Site Profit), Payroll Hub (Sheets, Slips, Advances, Bank Payout), Compliance Hub (Challan, CLRA, Vault & Calendar, Bonus & Gratuity), Site Ops Hub (Overview, PPE Log, HSE Safety), Skills & Rates Hub, and Import Center.",
+                "One-Tap Navigation Upgrade: Promoted Billing & Payroll to the Android bottom bar (Home | Billing | Crew | Payroll | More) and streamlined the Desktop sidebar from 23 flat links down to 10 crisp destinations across 4 clean sections.",
+                "Crisp Fintech Light Visual System: Harmonized both Android Material 3 and Desktop CSS around Swipe & Zoho Books aesthetics — electric royal blue accents (#2563EB), pure white cards on cool alabaster (#F6F8FB), hairline borders (#E5EAF2), segmented pill hub tabs, and synced dark mode parity."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "5.2",
+            versionCode = 38,
+            date = "02 Jan 2027",
+            changes = listOf(
+                "Refined GST Invoice Studio (Android & Desktop): Clean 4-card editor with Document type (Goods / Services / Mixed), Billed To phone auto-lookup, Prices include tax, inline description & discount chips, dashed + Add Item, Received now with Full button, 7/15/30-day due date presets, live XX/16 GST number counter, Print toggles, Customise layout/theme popover, and floating Live Preview zoom bar.",
+                "Executive Invoice Layout Polish: Refined column alignment, hairline border on Total Due card, Due Date line, Place of Supply toggle, line discount sub-labels, and crisp tabular numerals across both HTML preview and Android A4 PDF.",
+                "PF/ESI Wage Component Matrix & Custom Components: PF strictly on Compliance working by default, selectable PF/ESI components (Basic, DA, HRA, Tea/Canteen, Conveyance, Washing, Leave with Wages, OT, Other), optional 50% Wage Floor Rule (Code on Social Security), and freely addable/editable custom compliance components synced across Crew, Skill Levels, Salary Sheets & Slips."
+            )
+        ),
+        AppReleaseNote(
+            versionName = "5.1",
+            versionCode = 37,
+            date = "02 Jan 2027",
+            changes = listOf(
+                "Executive (Exact) Invoice Layout: Added as the new default across Android PDF and Desktop live preview/print to match your previous tax invoice format — dark grouped CGST/SGST header (shows 0% / ₹0.00), rounded Bill To & Place of Supply card, italic Rupees Only words, Total Due card, Bank Details with A/C Type & auto-derived PAN, Terms, and Authorized Signatory.",
+                "Add Multiple Firms Manager: Create and manage 3+ firms directly from Firms & Settings or GST Billing (Trader vs. Service Provider, GSTIN→PAN auto-fill, bank A/C name/type, IFSC, UPI) with safe removal for custom firms.",
+                "Strict Per-Firm Data Isolation: Every document, party, item/catalog, payment, stock movement, PO, purchase bill, and debit note is strictly scoped to its active firm with zero cross-firm leakage, plus a 1-tap Assign banner for any legacy unassigned records."
+            )
+        ),
+        AppReleaseNote(
             versionName = "5.0",
             versionCode = 36,
             date = "01 Jan 2027",

@@ -119,6 +119,14 @@ export const normalizeBreakup = (raw) => {
     const n = Number(v);
     return Number.isFinite(n) && n >= 0 ? Math.min(n, 500000) : 0;
   };
+  const customAmounts = {};
+  const rawCust = raw.customAmounts || raw.compCustomAmounts || {};
+  if (rawCust && typeof rawCust === "object") {
+    for (const [k, v] of Object.entries(rawCust)) {
+      const n = c(v);
+      if (k && n > 0) customAmounts[k] = n;
+    }
+  }
   return {
     basic: c(raw.basic ?? raw.compBasic),
     da: c(raw.da ?? raw.compDa),
@@ -126,13 +134,15 @@ export const normalizeBreakup = (raw) => {
     teaCanteen: c(raw.teaCanteen ?? raw.compTeaCanteen),
     conveyance: c(raw.conveyance ?? raw.compConveyance),
     washing: c(raw.washing ?? raw.compWashing),
-    leaveWithWages: c(raw.leaveWithWages ?? raw.compLeaveWithWages)
+    leaveWithWages: c(raw.leaveWithWages ?? raw.compLeaveWithWages),
+    customAmounts
   };
 };
 
 export const breakupTotal = (bk) => {
   const b = normalizeBreakup(bk);
-  return Math.round((b.basic + b.da + b.hra + b.teaCanteen + b.conveyance + b.washing + b.leaveWithWages) * 100) / 100;
+  const custSum = Object.values(b.customAmounts || {}).reduce((s, v) => s + (Number(v) || 0), 0);
+  return Math.round((b.basic + b.da + b.hra + b.teaCanteen + b.conveyance + b.washing + b.leaveWithWages + custSum) * 100) / 100;
 };
 
 export const isBreakupConfigured = (bk) => breakupTotal(bk) > 0;
@@ -157,6 +167,10 @@ export const isWorkerOutOfSyncWithSkill = (emp, sk, empBreakup = null) => {
     ) {
       return true;
     }
+    const allCustKeys = new Set([...Object.keys(skBk.customAmounts || {}), ...Object.keys(eBk.customAmounts || {})]);
+    for (const k of allCustKeys) {
+      if (Math.abs((eBk.customAmounts?.[k] || 0) - (skBk.customAmounts?.[k] || 0)) > 0.01) return true;
+    }
   }
   return false;
 };
@@ -165,6 +179,11 @@ export const proRateBreakup = (bk, days) => {
   const b = normalizeBreakup(bk);
   const d = Math.max(0, Number(days) || 0);
   const r = (v) => Math.round(v * d * 100) / 100;
+  const customAmounts = {};
+  for (const [k, v] of Object.entries(b.customAmounts || {})) {
+    const rv = r(v);
+    if (rv > 0) customAmounts[k] = rv;
+  }
   return {
     basic: r(b.basic),
     da: r(b.da),
@@ -172,7 +191,8 @@ export const proRateBreakup = (bk, days) => {
     teaCanteen: r(b.teaCanteen),
     conveyance: r(b.conveyance),
     washing: r(b.washing),
-    leaveWithWages: r(b.leaveWithWages)
+    leaveWithWages: r(b.leaveWithWages),
+    customAmounts
   };
 };
 
@@ -242,6 +262,31 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 };
 
 export const CHANGELOG = [
+  {
+    versionName: "5.3", versionCode: 39, date: "02 Jan 2027",
+    changes: [
+      "Unified Flagship Hubs (Android & Desktop): Merged overlapping modules into Billing Hub (Invoices & Books, RA Bills, Site Profit), Payroll Hub (Sheets, Slips, Advances, Bank Payout), Compliance Hub (Challan, CLRA, Vault & Calendar, Bonus & Gratuity), Site Ops Hub (Overview, PPE Log, HSE Safety), Skills & Rates Hub, and Import Center — zero clutter, zero broken links.",
+      "One-Tap Navigation Upgrade: Streamlined the Desktop sidebar from 23 flat links to 10 crisp destinations across 4 sections and promoted Billing & Payroll to the Android bottom bar (Home | Billing | Crew | Payroll | More).",
+      "Crisp Fintech Light Visual System: Harmonized Android Material 3 and Desktop CSS around Swipe & Zoho Books aesthetics — electric royal blue accents (#2563EB), pure white cards on cool alabaster (#F6F8FB), hairline borders (#E5EAF2), segmented pill hub tabs, and full dark mode parity."
+    ]
+  },
+  {
+    versionName: "5.2", versionCode: 38, date: "02 Jan 2027",
+    changes: [
+      "Refined Invoice Studio (Desktop & Android): Redesigned card-based split-view editor modeled after Free-GST-Billing-Software — Draft/Ready toggle, Goods/Services/Mixed pill, phone auto-lookup, Prices Include Tax, inline +Desc / +Disc, bill discount, Received now with Full button, XX/16 GST number counter, 7/15/30 day due presets, Print toggles, live zoom bar, and Customise popover (6 layouts × 8 palettes).",
+      "Executive Invoice Preview Polish: Hairline grouped headers, rounded Total Due box, tabular numerals, optional DUE date & line discounts, and aligned bank details across both Desktop print/preview and Android PDF.",
+      "PF Strictly on Compliance & Custom Wage Components: PF is now calculated strictly on Compliance Working by default (Actual sheets keep PF at ₹0), with per-firm PF & ESI component checklists across Basic, DA, HRA, Tea/Canteen, Conveyance, Washing, Leave with Wages, OT Pay, Other Pay, optional 50% Wage Floor Rule, and freely editable custom compliance components synced across Employee rates, Skill Levels, Salary Sheets & Slips.",
+      "Multi-Firm UX & Strict Type Separation: Horizontally scrollable firm selectors across all Android modules for 3+ firms, Trader vs. Service Provider module filtering, and strict per-firm data isolation."
+    ]
+  },
+  {
+    versionName: "5.1", versionCode: 37, date: "02 Jan 2027",
+    changes: [
+      "Executive (Exact) Invoice Layout: Added as the new default across Android PDF and Desktop live preview/print to match your previous tax invoice format — dark grouped CGST/SGST header (shows 0% / ₹0.00), rounded Bill To & Place of Supply card, italic Rupees Only words, Total Due card, Bank Details with A/C Type & auto-derived PAN, Terms, and Authorized Signatory.",
+      "Add Multiple Firms Manager: Create and manage 3+ firms directly from Firms & Settings or GST Billing (Trader vs. Service Provider, GSTIN→PAN auto-fill, bank A/C name/type, IFSC, UPI) with safe removal for custom firms.",
+      "Strict Per-Firm Data Isolation: Every document, party, item/catalog, payment, stock movement, PO, purchase bill, and debit note is strictly scoped to its active firm with zero cross-firm leakage, plus a 1-tap Assign banner for any legacy unassigned records."
+    ]
+  },
   {
     versionName: "5.0", versionCode: 36, date: "01 Jan 2027",
     changes: [
@@ -657,6 +702,101 @@ export const dailyRateFor = (emp, sheetType) =>
 export const otHourlyRateFor = (emp, sheetType) =>
   sheetType === "COMPLIANCE" ? num(emp.complianceOtHourlyRate) : num(emp.actualOtHourlyRate);
 
+export const STANDARD_WAGE_COMPONENTS = [
+  ["basic", "Basic"],
+  ["da", "DA"],
+  ["hra", "HRA"],
+  ["teaCanteen", "Tea / Canteen"],
+  ["conveyance", "Conveyance"],
+  ["washing", "Washing Allowance"],
+  ["leaveWithWages", "Leave with Wages"],
+  ["otPay", "OT Pay"],
+  ["otherEarnings", "Other / Piece Pay"]
+];
+export const DEFAULT_PF_COMPONENTS = "basic,da";
+export const DEFAULT_ESI_COMPONENTS = "basic,da,hra,teaCanteen,conveyance,washing,leaveWithWages,otPay,otherEarnings";
+
+export function parseCustomComponents(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  if (s.startsWith("[")) {
+    try {
+      const arr = JSON.parse(s);
+      return Array.isArray(arr) ? arr.filter((c) => c && c.id && c.label).map((c) => ({
+        id: String(c.id).trim(),
+        label: String(c.label).trim(),
+        includeInPf: Boolean(c.includeInPf),
+        includeInEsi: c.includeInEsi !== false
+      })) : [];
+    } catch { return []; }
+  }
+  return s.split(";;").map((row) => {
+    const p = row.split("||");
+    if (p.length < 2 || !p[0].trim() || !p[1].trim()) return null;
+    return {
+      id: p[0].trim(),
+      label: p[1].trim(),
+      includeInPf: p[2] === "1" || p[2] === "true",
+      includeInEsi: p[3] !== "0" && p[3] !== "false"
+    };
+  }).filter(Boolean);
+}
+
+export function serializeCustomComponents(list) {
+  const clean = (list || []).filter((c) => c && String(c.id || "").trim() && String(c.label || "").trim());
+  if (!clean.length) return "";
+  return clean.map((c) => `${String(c.id).trim()}||${String(c.label).trim().replace(/\|\||;;/g, " ")}||${c.includeInPf ? "1" : "0"}||${c.includeInEsi !== false ? "1" : "0"}`).join(";;");
+}
+
+export function slugifyComponentId(label, existingIds = new Set()) {
+  const base = String(label || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "custom";
+  let id = base.startsWith("c_") ? base : `c_${base}`;
+  let n = 2;
+  while (existingIds.has(id)) { id = `${base.slice(0, 18)}_${n}`; n++; }
+  return id;
+}
+
+export function computeStatutoryWageBases(cfg, earnedBreakup, earnedWagesFallback, otPay, otherEarnings, grossPay) {
+  const customDefs = parseCustomComponents(cfg?.customComponentsJson);
+  const pfSet = new Set(String(cfg?.pfComponentsCsv || DEFAULT_PF_COMPONENTS).split(",").map((x) => x.trim()).filter(Boolean));
+  const esiSet = new Set(String(cfg?.esiComponentsCsv || DEFAULT_ESI_COMPONENTS).split(",").map((x) => x.trim()).filter(Boolean));
+  if (!pfSet.size) { pfSet.add("basic"); pfSet.add("da"); }
+  if (!esiSet.size) STANDARD_WAGE_COMPONENTS.forEach(([k]) => esiSet.add(k));
+
+  const sumSelected = (sel, incFn) => {
+    if (!earnedBreakup || !isBreakupConfigured(earnedBreakup)) {
+      let s = Math.max(0, Number(earnedWagesFallback) || 0);
+      if (sel.has("otPay")) s += Math.max(0, Number(otPay) || 0);
+      if (sel.has("otherEarnings")) s += Math.max(0, Number(otherEarnings) || 0);
+      return s;
+    }
+    let s = 0;
+    ["basic", "da", "hra", "teaCanteen", "conveyance", "washing", "leaveWithWages"].forEach((k) => {
+      if (sel.has(k)) s += Math.max(0, Number(earnedBreakup[k]) || 0);
+    });
+    const custAmt = earnedBreakup.customAmounts || {};
+    customDefs.forEach((def) => {
+      if (incFn(def) || sel.has(def.id)) s += Math.max(0, Number(custAmt[def.id]) || 0);
+    });
+    Object.entries(custAmt).forEach(([k, v]) => {
+      if (!customDefs.some((d) => d.id === k) && sel.has(k)) s += Math.max(0, Number(v) || 0);
+    });
+    if (sel.has("otPay")) s += Math.max(0, Number(otPay) || 0);
+    if (sel.has("otherEarnings")) s += Math.max(0, Number(otherEarnings) || 0);
+    return Math.max(0, s);
+  };
+
+  let pfBase = sumSelected(pfSet, (d) => d.includeInPf);
+  let esiBase = sumSelected(esiSet, (d) => d.includeInEsi);
+  let fiftyApplied = false;
+  if (cfg?.applyFiftyPctWageRule && grossPay > 0) {
+    const floor = Math.round(grossPay * 0.5);
+    if (pfBase < floor) { pfBase = floor; fiftyApplied = true; }
+    if (esiBase < floor) { esiBase = floor; fiftyApplied = true; }
+  }
+  return { pfBase, esiBase, fiftyApplied };
+}
+
 export const defaultDeductionConfig = (firmId, sheetType) => ({
   id: `${firmId}_${sheetType}`,
   firmId,
@@ -665,11 +805,16 @@ export const defaultDeductionConfig = (firmId, sheetType) => ({
   pfPercent: 12,
   pfEmployerPercent: 12,
   pfWageCap: 25000,
+  pfStrictComplianceOnly: true,
+  pfComponentsCsv: DEFAULT_PF_COMPONENTS,
   esicEnabled: sheetType === "COMPLIANCE",
   esicPercent: 0.75,
   esicEmployerPercent: 3.25,
   esicWageCap: 21000,
   esicDailyExemptWage: 176,
+  esiComponentsCsv: DEFAULT_ESI_COMPONENTS,
+  applyFiftyPctWageRule: false,
+  customComponentsJson: "",
   ptrcEnabled: sheetType === "COMPLIANCE",
   ptrcMode: "SLAB_MH",
   ptrcFixedAmount: 200,
@@ -739,23 +884,24 @@ export function calculateRow(emp, att, cfg, sheetType, monthYear, pendingAdvance
   const basicWages = hasBk ? breakupTotal(complianceBreakupEarned) : presentDays * dailyRate;
   const grossEarnings = Math.max(0, basicWages + otPay + pieceEarnings);
 
-  // PF (with 2026 wage cap ₹25,000; on Compliance with breakup configured, EPFO base = earned Basic + DA)
+  // Configurable PF & ESIC wage bases (strictly on Compliance for PF when pfStrictComplianceOnly !== false)
+  const bases = computeStatutoryWageBases(cfg, isComp ? complianceBreakupEarned : null, basicWages, otPay, pieceEarnings, grossEarnings);
+  const pfAllowedOnSheet = !(cfg.pfStrictComplianceOnly !== false && !isComp);
   const pfPct = isComp
     ? (emp.compPfPctOverride !== undefined && emp.compPfPctOverride !== "" && num(emp.compPfPctOverride) >= 0 ? num(emp.compPfPctOverride) : num(cfg.pfPercent, 12))
     : (emp.actualPfPctOverride !== undefined && emp.actualPfPctOverride !== "" && num(emp.actualPfPctOverride) >= 0 ? num(emp.actualPfPctOverride) : num(cfg.pfPercent, 12));
-  const pfWageSource = hasBk && (complianceBreakupEarned.basic + complianceBreakupEarned.da) > 0
-    ? (complianceBreakupEarned.basic + complianceBreakupEarned.da)
-    : basicWages;
-  const pfApplicable = cfg.pfEnabled && emp.pfApplicable !== false && pfWageSource > 0;
+  const pfWageSource = bases.pfBase;
+  const pfApplicable = pfAllowedOnSheet && cfg.pfEnabled && emp.pfApplicable !== false && pfWageSource > 0;
   const pfBase = pfApplicable ? Math.min(pfWageSource, num(cfg.pfWageCap, 25000)) : 0;
   const pfEmp = Math.round(pfBase * (pfPct / 100));
   const pfEr = pfApplicable ? Math.round(pfBase * (num(cfg.pfEmployerPercent, 12) / 100)) : 0;
 
   // ESIC (≤₹21k cap, ≤₹176/day employee exempt)
-  const esicEligible = cfg.esicEnabled && emp.esicApplicable !== false && grossEarnings > 0 && grossEarnings <= num(cfg.esicWageCap, 21000);
+  const esicWageSource = bases.esiBase;
+  const esicEligible = cfg.esicEnabled && emp.esicApplicable !== false && esicWageSource > 0 && grossEarnings <= num(cfg.esicWageCap, 21000);
   const empEsicExempt = dailyRate > 0 && dailyRate <= num(cfg.esicDailyExemptWage, 176);
-  const esicEmp = esicEligible && !empEsicExempt ? Math.ceil(grossEarnings * (num(cfg.esicPercent, 0.75) / 100)) : 0;
-  const esicEr = esicEligible ? Math.ceil(grossEarnings * (num(cfg.esicEmployerPercent, 3.25) / 100)) : 0;
+  const esicEmp = esicEligible && !empEsicExempt ? Math.ceil(esicWageSource * (num(cfg.esicPercent, 0.75) / 100)) : 0;
+  const esicEr = esicEligible ? Math.ceil(esicWageSource * (num(cfg.esicEmployerPercent, 3.25) / 100)) : 0;
 
   // Maharashtra PTRC
   let ptrc = 0;

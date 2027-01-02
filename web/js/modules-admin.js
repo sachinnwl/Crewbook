@@ -2,8 +2,145 @@ import {
   ALL_FIRMS_ID, ALL_SITES, CHANGELOG, esc, num, fmtNum, formatInr, shortInr,
   todayIso, monthLabel, normalizeIsoDate, formatDisplayDate, firmShort, sitesForFirm, canonicalSiteName, matchesEmployeeQuery,
   defaultDeductionConfig, advanceBalancesByEmployee, calculateRow, isMlwfMonth, lastDayOfMonthIso,
+  STANDARD_WAGE_COMPONENTS, DEFAULT_PF_COMPONENTS, DEFAULT_ESI_COMPONENTS,
+  parseCustomComponents, serializeCustomComponents, slugifyComponentId,
   exportXlsx, exportCsv, progressRingSvg, maskAadhaar
 } from "./engines.js";
+import { GST_DOC_ID_SETTINGS, defaultFirmSettings, derivePanFromGstin } from "./gst-engine.js";
+
+function suggestFirmShortCode(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "";
+  return words.length === 1 ? words[0].slice(0, 4).toUpperCase() : words.slice(0, 4).map((w) => w[0].toUpperCase()).join("");
+}
+
+function generateFirmId(name, existingIds) {
+  const slug = String(name || "").trim().toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 18) || "company";
+  const rand = Math.random().toString(36).slice(2, 6);
+  let candidate = `firm_${slug}_${rand}`;
+  let idx = 2;
+  while (existingIds.has(candidate) || candidate === "utility_eng" || candidate === "vedant_eng" || candidate === "utility_engineering" || candidate === "vedant_engineering") {
+    candidate = `firm_${slug}_${rand}_${idx++}`;
+  }
+  return candidate;
+}
+
+export function openAddFirmModal(ctx, onCreated) {
+  const existingIds = new Set((ctx.getFirms?.() || []).map((f) => f.id));
+  let shortTouched = false;
+  let panTouched = false;
+  ctx.openModal({
+    title: "Add New Firm",
+    size: "lg",
+    body: `
+      <p class="small muted" style="margin:0 0 12px">Each firm keeps completely isolated invoices, parties, items, stock, payments, and books of account.</p>
+      <div class="grid-2" style="gap:10px">
+        <div class="field"><label>Firm Name *</label><input class="input" id="af-name" placeholder="e.g. Apex Trading Co." /></div>
+        <div class="field"><label>Short Code</label><input class="input mono" id="af-code" maxlength="8" placeholder="ATC" /></div>
+        <div class="field"><label>Business Type</label>
+          <select class="input" id="af-type">
+            <option value="TRADER">Trader / Material Supply (Stock ON)</option>
+            <option value="SERVICE_PROVIDER">Service Provider (Clean — No Stock)</option>
+          </select>
+        </div>
+        <div class="field"><label>Initial Site(s) (comma separated)</label><input class="input" id="af-sites" placeholder="Main Warehouse, Nashik" /></div>
+        <div class="field"><label>GSTIN (Optional)</label><input class="input mono" id="af-gstin" maxlength="15" placeholder="27ABCDE1234F1Z5" /></div>
+        <div class="field"><label>PAN (auto-derived from GSTIN)</label><input class="input mono" id="af-pan" maxlength="10" placeholder="ABCDE1234F" /></div>
+        <div class="field"><label>Phone</label><input class="input" id="af-phone" /></div>
+        <div class="field"><label>Email</label><input class="input" id="af-email" type="email" /></div>
+      </div>
+      <div class="field" style="margin-top:8px"><label>Registered / Office Address</label><input class="input" id="af-addr" /></div>
+      <div style="font-weight:700;font-size:12.5px;margin:12px 0 6px">Bank Details for Invoice PDF (Optional)</div>
+      <div class="grid-2" style="gap:10px">
+        <div class="field"><label>A/C Name (defaults to Firm Name)</label><input class="input" id="af-acname" /></div>
+        <div class="field"><label>Bank Name</label><input class="input" id="af-bank" /></div>
+        <div class="field"><label>A/C Number</label><input class="input mono" id="af-acno" /></div>
+        <div class="field"><label>A/C Type</label>
+          <select class="input" id="af-actype"><option value="CURRENT">CURRENT</option><option value="SAVINGS">SAVINGS</option></select>
+        </div>
+        <div class="field"><label>IFSC Code</label><input class="input mono" id="af-ifsc" maxlength="15" /></div>
+        <div class="field"><label>UPI ID</label><input class="input mono" id="af-upi" placeholder="business@upi" /></div>
+      </div>
+      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
+        <button type="button" class="btn" id="af-cancel">Cancel</button>
+        <button type="button" class="btn btn-primary" id="af-create">Create Firm</button>
+      </div>
+    `
+  });
+  const m = document.querySelector("#modal-body") || document;
+  const nameEl = m.querySelector("#af-name");
+  const codeEl = m.querySelector("#af-code");
+  const gstEl = m.querySelector("#af-gstin");
+  const panEl = m.querySelector("#af-pan");
+  nameEl.oninput = () => { if (!shortTouched) codeEl.value = suggestFirmShortCode(nameEl.value); };
+  codeEl.oninput = () => { shortTouched = true; codeEl.value = codeEl.value.toUpperCase(); };
+  gstEl.oninput = () => {
+    gstEl.value = gstEl.value.toUpperCase();
+    if (!panTouched) panEl.value = derivePanFromGstin(gstEl.value);
+  };
+  panEl.oninput = () => { panTouched = true; panEl.value = panEl.value.toUpperCase(); };
+  m.querySelector("#af-cancel").onclick = () => ctx.closeModal();
+  m.querySelector("#af-create").onclick = async () => {
+    const companyName = nameEl.value.trim();
+    if (!companyName) { ctx.toast("Please enter the firm name.", "err"); return; }
+    const newId = generateFirmId(companyName, existingIds);
+    const gstNumber = gstEl.value.trim().toUpperCase();
+    const panNumber = panEl.value.trim().toUpperCase() || derivePanFromGstin(gstNumber);
+    const cleanSites = [...new Set(String(m.querySelector("#af-sites").value || "").split(",").map(canonicalSiteName).filter(Boolean))].sort((a, b) => a.localeCompare(b)).join(", ");
+    const shortCode = codeEl.value.trim().toUpperCase() || suggestFirmShortCode(companyName);
+    const bizType = m.querySelector("#af-type").value;
+    const baseFs = defaultFirmSettings(newId, gstNumber);
+    const newFs = {
+      ...baseFs,
+      firmId: newId,
+      businessType: bizType,
+      pdfTemplate: "executive",
+      invoiceTheme: "warm_stone",
+      bankAccountName: m.querySelector("#af-acname").value.trim() || companyName,
+      bankName: m.querySelector("#af-bank").value.trim(),
+      bankAccountNumber: m.querySelector("#af-acno").value.trim(),
+      bankAccountType: m.querySelector("#af-actype").value || "CURRENT",
+      bankIfsc: m.querySelector("#af-ifsc").value.trim().toUpperCase(),
+      upiId: m.querySelector("#af-upi").value.trim(),
+      signatureLabel: "AUTHORIZED SIGNATORY"
+    };
+    const btn = m.querySelector("#af-create");
+    btn.disabled = true; btn.textContent = "Creating…";
+    try {
+      await ctx.saveDoc("profile", newId, {
+        companyName,
+        shortCode,
+        ownerName: "",
+        phone: m.querySelector("#af-phone").value.trim(),
+        email: m.querySelector("#af-email").value.trim(),
+        address: m.querySelector("#af-addr").value.trim(),
+        gstNumber,
+        panNumber,
+        sitesCsv: cleanSites,
+        defaultSlipFooter: ""
+      });
+      const gst = ctx.getGstState?.() || { settings: { byFirm: {} } };
+      const nextSettings = {
+        ...(gst.settings || {}),
+        byFirm: { ...((gst.settings && gst.settings.byFirm) || {}), [newId]: newFs },
+        updatedAtMs: Date.now()
+      };
+      await ctx.saveDoc("profile", GST_DOC_ID_SETTINGS, {
+        companyName: "GST Settings",
+        shortCode: "GST",
+        sitesCsv: "",
+        defaultSlipFooter: JSON.stringify({ v: 1, ...nextSettings })
+      });
+      ctx.toast(`${companyName} created with isolated books!`, "ok");
+      ctx.closeModal();
+      ctx.setScope?.(newId, ALL_SITES);
+      onCreated?.({ id: newId, companyName, shortCode, gstNumber, panNumber, sitesCsv: cleanSites }, newFs);
+    } catch (err) {
+      btn.disabled = false; btn.textContent = "Create Firm";
+      ctx.toast(`Could not create firm: ${err.message}`, "err");
+    }
+  };
+}
 
 function siteOptionsHtml(sites, selected) {
   const canonSel = canonicalSiteName(selected || "");
@@ -292,7 +429,7 @@ function openRaBillModal(ctx, existing, onDone) {
     for (const e of crew) {
       const att = ctx.state.attendance_entries.find((a) => a.employeeId === e.id && a.monthYear === my);
       if (!att || num(att.presentDays) <= 0) continue;
-      const r = calculateRow(e, att, cfg, "COMPLIANCE", my, advBal[e.id] || 0);
+      const r = calculateRow(e, att, cfg, "COMPLIANCE", my, advBal[e.id] || 0, ctx.resolveComplianceBreakup?.(e) || null);
       total += r.grossEarnings + r.pfEr + r.esicEr + r.mlwfEr;
     }
     const sc = Math.round(total * (num(cfg.serviceChargePercent, 8) / 100));
@@ -511,15 +648,53 @@ export function renderDeductionRules(el, ctx) {
   const firms = ctx.firms();
   const fid = ctx.firmId === ALL_FIRMS_ID ? firms[0].id : ctx.firmId;
   const cfg = cfgFor(ctx, fid, ruleSheet);
+  const pfSelected = new Set(String(cfg.pfComponentsCsv || DEFAULT_PF_COMPONENTS).split(",").map((x) => x.trim()).filter(Boolean));
+  const esiSelected = new Set(String(cfg.esiComponentsCsv || DEFAULT_ESI_COMPONENTS).split(",").map((x) => x.trim()).filter(Boolean));
+  let customList = parseCustomComponents(cfg.customComponentsJson).map((c) => ({ ...c }));
+
+  const renderCustomRowsHtml = () => {
+    if (!customList.length) {
+      return `<div class="small muted" style="padding:10px 0">No custom components added yet. Add allowances such as Night Shift, Attendance Bonus, or Special Allowance below.</div>`;
+    }
+    return customList.map((c, idx) => `
+      <div class="row" style="gap:8px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-2,rgba(15,23,42,0.02));flex-wrap:wrap" data-crow="${idx}">
+        <input type="text" class="input" data-clabel="${idx}" value="${esc(c.label)}" style="flex:1;min-width:160px" placeholder="Component label" />
+        <label class="row small" style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-cpf="${idx}" ${c.includeInPf ? "checked" : ""} /> PF</label>
+        <label class="row small" style="cursor:pointer;white-space:nowrap"><input type="checkbox" data-cesi="${idx}" ${c.includeInEsi !== false ? "checked" : ""} /> ESI</label>
+        <button type="button" class="btn btn-sm" style="color:var(--danger,#dc2626)" data-cdel="${idx}">Delete</button>
+      </div>`).join("");
+  };
+
+  const wireCustomHandlers = () => {
+    const box = el.querySelector("#custom-comp-list");
+    if (!box) return;
+    box.querySelectorAll("[data-clabel]").forEach((inp) => {
+      inp.oninput = () => { const i = Number(inp.dataset.clabel); if (customList[i]) customList[i].label = inp.value; };
+    });
+    box.querySelectorAll("[data-cpf]").forEach((chk) => {
+      chk.onchange = () => { const i = Number(chk.dataset.cpf); if (customList[i]) customList[i].includeInPf = chk.checked; };
+    });
+    box.querySelectorAll("[data-cesi]").forEach((chk) => {
+      chk.onchange = () => { const i = Number(chk.dataset.cesi); if (customList[i]) customList[i].includeInEsi = chk.checked; };
+    });
+    box.querySelectorAll("[data-cdel]").forEach((btn) => {
+      btn.onclick = () => {
+        const i = Number(btn.dataset.cdel);
+        customList.splice(i, 1);
+        box.innerHTML = renderCustomRowsHtml();
+        wireCustomHandlers();
+      };
+    });
+  };
 
   el.innerHTML = `
     <div class="card">
       <div class="card-header">
         <div>
           <h3 class="card-title">Statutory Rules — ${esc(firms.find((f) => f.id === fid)?.companyName || "")}</h3>
-          <div class="small muted">2026 PF (₹25k cap), ESIC (≤₹21k &amp; ≤₹176/d exempt), Maharashtra PTRC &amp; MLWF (Jun/Dec).</div>
+          <div class="small muted">PF strictly on Compliance working, configurable PF/ESI wage components, custom compliance components, PTRC &amp; MLWF.</div>
         </div>
-        <div class="row">
+        <div class="row" style="flex-wrap:wrap;gap:6px">
           <button class="chip ${ruleSheet === "COMPLIANCE" ? "active" : ""}" data-rs="COMPLIANCE">Compliance Sheet</button>
           <button class="chip ${ruleSheet === "ACTUAL" ? "active" : ""}" data-rs="ACTUAL">Actual Sheet</button>
           <button class="btn" id="rule-reset">Reset to 2026 Defaults</button>
@@ -528,17 +703,62 @@ export function renderDeductionRules(el, ctx) {
 
       <form id="rule-form" class="form-grid">
         <div class="field full"><div class="card-title">Provident Fund (EPFO)</div></div>
-        <div class="field"><label class="row"><input type="checkbox" name="pfEnabled" ${cfg.pfEnabled ? "checked" : ""} /> Enable PF Deduction</label></div>
+        <div class="field"><label class="row" style="cursor:pointer"><input type="checkbox" name="pfEnabled" ${cfg.pfEnabled ? "checked" : ""} /> Enable PF Deduction</label></div>
+        <div class="field"><label class="row" style="cursor:pointer"><input type="checkbox" name="pfStrictComplianceOnly" ${cfg.pfStrictComplianceOnly !== false ? "checked" : ""} /> <strong>PF strictly on Compliance working only</strong></label><div class="small muted">When enabled, Actual salary sheets always keep PF at ₹0.</div></div>
         <div class="field"><label>PF Wage Ceiling (₹)</label><input class="input mono" type="number" name="pfWageCap" value="${num(cfg.pfWageCap, 25000)}" /></div>
         <div class="field"><label>Employee PF %</label><input class="input mono" type="number" step="0.01" name="pfPercent" value="${num(cfg.pfPercent, 12)}" /></div>
         <div class="field"><label>Employer PF %</label><input class="input mono" type="number" step="0.01" name="pfEmployerPercent" value="${num(cfg.pfEmployerPercent, 12)}" /></div>
 
         <div class="field full"><div class="card-title" style="margin-top:8px">ESIC</div></div>
-        <div class="field"><label class="row"><input type="checkbox" name="esicEnabled" ${cfg.esicEnabled ? "checked" : ""} /> Enable ESIC Deduction</label></div>
+        <div class="field"><label class="row" style="cursor:pointer"><input type="checkbox" name="esicEnabled" ${cfg.esicEnabled ? "checked" : ""} /> Enable ESIC Deduction</label></div>
         <div class="field"><label>ESIC Monthly Wage Ceiling (₹)</label><input class="input mono" type="number" name="esicWageCap" value="${num(cfg.esicWageCap, 21000)}" /></div>
         <div class="field"><label>Employee ESIC %</label><input class="input mono" type="number" step="0.01" name="esicPercent" value="${num(cfg.esicPercent, 0.75)}" /></div>
         <div class="field"><label>Employer ESIC %</label><input class="input mono" type="number" step="0.01" name="esicEmployerPercent" value="${num(cfg.esicEmployerPercent, 3.25)}" /></div>
         <div class="field"><label>Daily Wage Exemption (≤ ₹/day)</label><input class="input mono" type="number" name="esicDailyExemptWage" value="${num(cfg.esicDailyExemptWage, 176)}" /></div>
+
+        <div class="field full" style="margin-top:10px;padding:14px;border:1px solid var(--border);border-radius:12px;background:var(--surface-2,rgba(37,99,235,0.03))">
+          <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+            <div>
+              <div class="card-title" style="font-size:15px">PF &amp; ESI Wage Component Matrix</div>
+              <div class="small muted">Choose which salary components are counted when computing PF and ESIC wage bases.</div>
+            </div>
+            <label class="row small" style="cursor:pointer;padding:6px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface,#fff)">
+              <input type="checkbox" name="applyFiftyPctWageRule" ${cfg.applyFiftyPctWageRule ? "checked" : ""} /> Apply 50% Wage Floor Rule (Code on Social Security)
+            </label>
+          </div>
+          <div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">
+            <div>
+              <div class="small bold" style="margin-bottom:6px;color:var(--primary,#1d4ed8)">Include in PF Calculation</div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                ${STANDARD_WAGE_COMPONENTS.map(([k, lbl]) => `
+                  <label class="row small" style="cursor:pointer"><input type="checkbox" name="pf_comp_${k}" ${pfSelected.has(k) ? "checked" : ""} /> ${esc(lbl)}</label>`).join("")}
+              </div>
+            </div>
+            <div>
+              <div class="small bold" style="margin-bottom:6px;color:#047857">Include in ESIC Calculation</div>
+              <div style="display:flex;flex-direction:column;gap:6px">
+                ${STANDARD_WAGE_COMPONENTS.map(([k, lbl]) => `
+                  <label class="row small" style="cursor:pointer"><input type="checkbox" name="esi_comp_${k}" ${esiSelected.has(k) ? "checked" : ""} /> ${esc(lbl)}</label>`).join("")}
+              </div>
+            </div>
+          </div>
+
+          <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border)">
+            <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+              <div>
+                <div class="small bold">Custom Compliance Components</div>
+                <div class="small muted">Added components immediately appear in Employee Rates, Skill Levels, Salary Sheets &amp; Slips for this firm.</div>
+              </div>
+              <div class="row" style="gap:6px">
+                <input type="text" id="new-custom-comp-label" class="input" style="width:200px" placeholder="e.g. Night Shift Allowance" />
+                <button type="button" class="btn btn-sm" id="add-custom-comp-btn">+ Add Component</button>
+              </div>
+            </div>
+            <div id="custom-comp-list" style="display:flex;flex-direction:column;gap:6px">
+              ${renderCustomRowsHtml()}
+            </div>
+          </div>
+        </div>
 
         <div class="field full"><div class="card-title" style="margin-top:8px">Professional Tax (Maharashtra PTRC)</div></div>
         <div class="field"><label class="row"><input type="checkbox" name="ptrcEnabled" ${cfg.ptrcEnabled ? "checked" : ""} /> Enable PTRC</label></div>
@@ -564,6 +784,18 @@ export function renderDeductionRules(el, ctx) {
     </div>
   `;
 
+  wireCustomHandlers();
+  el.querySelector("#add-custom-comp-btn").onclick = () => {
+    const inp = el.querySelector("#new-custom-comp-label");
+    const label = String(inp?.value || "").trim();
+    if (!label) { ctx.toast("Enter a component label first", "err"); return; }
+    const id = slugifyComponentId(label, new Set(customList.map((c) => c.id)));
+    customList.push({ id, label, includeInPf: false, includeInEsi: true });
+    inp.value = "";
+    el.querySelector("#custom-comp-list").innerHTML = renderCustomRowsHtml();
+    wireCustomHandlers();
+  };
+
   el.querySelectorAll("[data-rs]").forEach((btn) => { btn.onclick = () => { ruleSheet = btn.dataset.rs; renderDeductionRules(el, ctx); }; });
   el.querySelector("#rule-reset").onclick = async () => {
     const def = defaultDeductionConfig(fid, ruleSheet);
@@ -574,17 +806,26 @@ export function renderDeductionRules(el, ctx) {
   el.querySelector("#rule-form").onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
+    const pfKeys = STANDARD_WAGE_COMPONENTS.map(([k]) => k).filter((k) => f.elements[`pf_comp_${k}`]?.checked);
+    const esiKeys = STANDARD_WAGE_COMPONENTS.map(([k]) => k).filter((k) => f.elements[`esi_comp_${k}`]?.checked);
+    const cleanedCustom = customList.map((c) => ({ ...c, label: String(c.label || "").trim() })).filter((c) => c.label);
     await ctx.saveDoc("deduction_configs", `${fid}_${ruleSheet}`, {
       firmId: fid, sheetType: ruleSheet,
-      pfEnabled: f.pfEnabled.checked, pfPercent: num(f.pfPercent.value), pfEmployerPercent: num(f.pfEmployerPercent.value), pfWageCap: num(f.pfWageCap.value),
-      esicEnabled: f.esicEnabled.checked, esicPercent: num(f.esicPercent.value), esicEmployerPercent: num(f.esicEmployerPercent.value), esicWageCap: num(f.esicWageCap.value), esicDailyExemptWage: num(f.esicDailyExemptWage.value),
+      pfEnabled: f.pfEnabled.checked, pfStrictComplianceOnly: f.pfStrictComplianceOnly.checked,
+      pfComponentsCsv: pfKeys.length ? pfKeys.join(",") : DEFAULT_PF_COMPONENTS,
+      pfPercent: num(f.pfPercent.value), pfEmployerPercent: num(f.pfEmployerPercent.value), pfWageCap: num(f.pfWageCap.value),
+      esicEnabled: f.esicEnabled.checked,
+      esiComponentsCsv: esiKeys.length ? esiKeys.join(",") : DEFAULT_ESI_COMPONENTS,
+      esicPercent: num(f.esicPercent.value), esicEmployerPercent: num(f.esicEmployerPercent.value), esicWageCap: num(f.esicWageCap.value), esicDailyExemptWage: num(f.esicDailyExemptWage.value),
+      applyFiftyPctWageRule: f.applyFiftyPctWageRule.checked,
+      customComponentsJson: serializeCustomComponents(cleanedCustom),
       ptrcEnabled: f.ptrcEnabled.checked, ptrcMode: f.ptrcMode.value, ptrcFixedAmount: num(f.ptrcFixedAmount.value),
       ptrcSlabLow: num(cfg.ptrcSlabLow, 7500), ptrcSlabMid: num(cfg.ptrcSlabMid, 10000), ptrcSlabMidAmt: num(cfg.ptrcSlabMidAmt, 175),
       ptrcSlabHighAmt: num(f.ptrcSlabHighAmt.value), ptrcFebAmount: num(f.ptrcFebAmount.value), ptrcFemaleExemption: num(f.ptrcFemaleExemption.value),
       mlwfEnabled: f.mlwfEnabled.checked, mlwfEmployeeAmount: num(f.mlwfEmployeeAmount.value), mlwfEmployerAmount: num(f.mlwfEmployerAmount.value),
       hoursPerDay: num(f.hoursPerDay.value, 8), otMultiplier: num(f.otMultiplier.value, 1), serviceChargePercent: num(f.serviceChargePercent.value, 8)
     });
-    ctx.toast("Statutory rules saved & synced to mobile", "ok");
+    ctx.toast("Statutory rules & component matrix saved", "ok");
   };
 }
 
@@ -597,7 +838,7 @@ export function renderChallan(el, ctx) {
   const crew = ctx.state.employees.filter((e) => e.employmentStatus !== "INACTIVE" && e.firmId === fid && (ctx.site === ALL_SITES || String(e.siteLocation || "").toLowerCase() === ctx.site.toLowerCase()));
   const rows = crew.map((e) => {
     const att = ctx.state.attendance_entries.find((a) => a.employeeId === e.id && a.monthYear === ctx.month);
-    return att && num(att.presentDays) > 0 ? calculateRow(e, att, cfg, "COMPLIANCE", ctx.month, advBal[e.id] || 0) : null;
+    return att && num(att.presentDays) > 0 ? calculateRow(e, att, cfg, "COMPLIANCE", ctx.month, advBal[e.id] || 0, ctx.resolveComplianceBreakup?.(e) || null) : null;
   }).filter(Boolean);
 
   const sum = (fn) => rows.reduce((s, r) => s + fn(r), 0);
@@ -684,7 +925,7 @@ export function renderClraRegisters(el, ctx) {
       title: "Form XVII — Register of Wages / Muster Roll",
       headers: ["Sl", "Code", "Name", "Designation", "Days", "OT Hrs", "Rate", "Basic", "OT Pay", "Gross", "PF", "ESIC", "PTRC", "Adv", "Net Pay"],
       rows: crew.filter((e) => num(attMap[e.id]?.presentDays) > 0).map((e, i) => {
-        const r = calculateRow(e, attMap[e.id], cfg, "COMPLIANCE", ctx.month, advBal[e.id] || 0);
+        const r = calculateRow(e, attMap[e.id], cfg, "COMPLIANCE", ctx.month, advBal[e.id] || 0, ctx.resolveComplianceBreakup?.(e) || null);
         return [i + 1, e.empCode || "", e.fullName, e.designation || "", fmtNum(r.presentDays), fmtNum(r.otHours), Math.round(r.dailyRate), Math.round(r.basicWages), Math.round(r.otPay), Math.round(r.grossEarnings), r.pfEmp, r.esicEmp, r.ptrc, Math.round(r.advanceDeduction), Math.round(r.netPay)];
       })
     };
@@ -697,7 +938,7 @@ export function renderClraRegisters(el, ctx) {
       title: "Form XXIII — Register of Overtime",
       headers: ["Sl", "Code", "Name", "Designation", "OT Hours", "OT Days", "OT Rate/hr", "OT Earnings (₹)"],
       rows: crew.filter((e) => num(attMap[e.id]?.otHours) > 0 || num(attMap[e.id]?.otDays) > 0).map((e, i) => {
-        const r = calculateRow(e, attMap[e.id], cfg, "COMPLIANCE", ctx.month, 0);
+        const r = calculateRow(e, attMap[e.id], cfg, "COMPLIANCE", ctx.month, 0, ctx.resolveComplianceBreakup?.(e) || null);
         return [i + 1, e.empCode || "", e.fullName, e.designation || "", fmtNum(r.otHours), fmtNum(r.otDays), fmtNum(r.otRate), Math.round(r.otPay)];
       })
     };
@@ -1128,12 +1369,15 @@ export function renderSettings(el, ctx) {
     </div>
 
     <div class="card">
-      <div class="card-header">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px">
         <div>
-          <h3 class="card-title">Firm Profiles &amp; Contract Sites</h3>
-          <div class="small muted">Sites auto-format to Title Case so EVEREST, Everest &amp; everest stay unified.</div>
+          <h3 class="card-title">Firm Profiles &amp; Contract Sites (${firms.length})</h3>
+          <div class="small muted">Add multiple independent firms — each has isolated invoices, parties, items, stock &amp; books.</div>
         </div>
-        <button class="btn btn-sm" id="btn-clean-sites">Clean Site Typos &amp; Verify</button>
+        <div class="row" style="gap:8px">
+          <button class="btn btn-primary btn-sm" id="btn-add-firm">+ Add New Firm</button>
+          <button class="btn btn-sm" id="btn-clean-sites">Clean Site Typos &amp; Verify</button>
+        </div>
       </div>
       <div class="grid-2">
         ${firms.map((f) => `<form class="stat-tile col" data-firmform="${esc(f.id)}" style="gap:8px">
@@ -1144,7 +1388,12 @@ export function renderSettings(el, ctx) {
           <div class="field"><label>GST Number</label><input class="input mono" name="gstNumber" value="${esc(f.gstNumber || "")}" /></div>
           <div class="field"><label>PAN Number</label><input class="input mono" name="panNumber" value="${esc(f.panNumber || "")}" /></div>
           <div class="field"><label>Address</label><input class="input" name="address" value="${esc(f.address || "")}" /></div>
-          <div class="row" style="justify-content:flex-end"><button class="btn btn-primary btn-sm" type="submit">Save ${esc(firmShort(f))}</button></div>
+          <div class="row" style="justify-content:space-between;gap:8px">
+            ${firms.length > 1 && f.id !== "utility_eng" && f.id !== "vedant_eng"
+              ? `<button class="btn btn-danger btn-sm" type="button" data-firmdel="${esc(f.id)}" data-firmname="${esc(f.companyName)}">Remove</button>`
+              : `<span></span>`}
+            <button class="btn btn-primary btn-sm" type="submit">Save ${esc(firmShort(f))}</button>
+          </div>
         </form>`).join("")}
       </div>
     </div>
@@ -1156,6 +1405,30 @@ export function renderSettings(el, ctx) {
   el.querySelector("#btn-signout").onclick = () => ctx.signOut();
   el.querySelector("#btn-settings-copy-url")?.addEventListener("click", () => ctx.copyText("https://sachinnwl.github.io/Crewbook/", "Copied CrewBook Desktop URL!"));
   el.querySelector("#btn-settings-install-bookmark")?.addEventListener("click", () => ctx.openInstallBookmark?.());
+  el.querySelector("#btn-add-firm")?.addEventListener("click", () => {
+    openAddFirmModal(ctx, () => renderSettings(el, ctx));
+  });
+  el.querySelectorAll("[data-firmdel]").forEach((btn) => {
+    btn.onclick = async () => {
+      const fid = btn.dataset.firmdel;
+      const fname = btn.dataset.firmname || fid;
+      const ok = await ctx.confirm({
+        title: `Remove "${fname}"?`,
+        message: "Removes this firm from the firm switcher. Existing invoices or employees linked to its ID are not erased.",
+        confirmLabel: "Remove Firm",
+        danger: true
+      });
+      if (!ok) return;
+      try {
+        await ctx.deleteDoc("profile", fid);
+        if (ctx.firmId === fid) ctx.setScope(ALL_FIRMS_ID, ALL_SITES);
+        ctx.toast(`${fname} removed.`, "ok");
+        renderSettings(el, ctx);
+      } catch (err) {
+        ctx.toast(`Could not remove firm: ${err.message}`, "err");
+      }
+    };
+  });
   el.querySelector("#btn-clean-sites").onclick = async () => {
     const btn = el.querySelector("#btn-clean-sites");
     btn.disabled = true; btn.textContent = "Cleaning…";

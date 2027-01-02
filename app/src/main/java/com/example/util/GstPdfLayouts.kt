@@ -97,6 +97,10 @@ internal object GstPdfLayouts {
         copyLabelOverride: String?
     ) {
         val layout = fs.layout
+        if (layout == GstInvoiceLayout.EXECUTIVE) {
+            renderExecutive(pdf, doc, firm, fs, copyLabelOverride)
+            return
+        }
         val c = PdfThemeColors.from(fs.themePalette)
         val pager = Pager(pdf, c, layout, doc)
         pager.startNewPage()
@@ -123,7 +127,7 @@ internal object GstPdfLayouts {
             GstInvoiceLayout.TALLY -> drawTallyHeader(pager.canvas, c, doc, firm, firmName, sellerGstin, sellerPan, docTitle, copyLabel, showCopyStamp, dateFmt, fs)
             GstInvoiceLayout.CLASSIC -> drawClassicHeader(pager.canvas, c, doc, firm, firmName, sellerGstin, sellerPan, docTitle, copyLabel, showCopyStamp, dateFmt, fs)
             GstInvoiceLayout.BOXED -> drawBoxedHeader(pager.canvas, c, doc, firm, firmName, sellerGstin, sellerPan, docTitle, copyLabel, showCopyStamp, dateFmt, fs)
-            GstInvoiceLayout.MINIMAL -> drawMinimalHeader(pager.canvas, c, doc, firm, firmName, sellerGstin, sellerPan, docTitle, copyLabel, showCopyStamp, dateFmt, fs)
+            GstInvoiceLayout.MINIMAL, GstInvoiceLayout.EXECUTIVE -> drawMinimalHeader(pager.canvas, c, doc, firm, firmName, sellerGstin, sellerPan, docTitle, copyLabel, showCopyStamp, dateFmt, fs)
         }
 
         // 2. Party / Shipping / Order & Dispatch block
@@ -204,6 +208,395 @@ internal object GstPdfLayouts {
         }
 
         pager.finish()
+    }
+
+    // ─── Executive Layout (Exact Match to Reference Tax Invoice PDF) ───────────
+
+    private fun renderExecutive(
+        pdf: PdfDocument,
+        doc: GstDocument,
+        firm: BusinessProfile?,
+        fs: GstFirmSettings,
+        copyLabelOverride: String?
+    ) {
+        val c = PdfThemeColors.from(fs.themePalette)
+        val hdrBg = if (fs.themePalette.id == "warm_stone") Color.parseColor("#181311") else c.primary
+        val inkDark = Color.parseColor("#181311")
+        val cardBg = Color.parseColor("#F7F7F6")
+        val dueBg = Color.parseColor("#F3F2F0")
+        val ruleColor = Color.parseColor("#E5E5E3")
+        val mutedLbl = Color.parseColor("#78716C")
+        val lightLbl = Color.parseColor("#9CA3AF")
+        val subText = Color.parseColor("#57534E")
+        val pillBorder = Color.parseColor("#D6D3D1")
+        val hdrDivider = Color.parseColor("#332D2A")
+        val rowRule = Color.parseColor("#ECEBE9")
+
+        val margin = 34f
+        val contentW = PAGE_W - margin * 2f
+        val pager = Pager(pdf, c, GstInvoiceLayout.EXECUTIVE, doc)
+        pager.startNewPage()
+        pager.y = margin
+
+        val firmName = (firm?.companyName?.ifBlank { doc.firmName } ?: doc.firmName.ifBlank { "Your Business" }).uppercase(Locale.US)
+        val sellerGstin = (firm?.gstNumber?.ifBlank { doc.firmGstin } ?: doc.firmGstin).uppercase(Locale.US)
+        val sellerPan = firm?.panNumber?.ifBlank { GstTaxEngine.derivePanFromGstin(sellerGstin) }?.uppercase(Locale.US)
+            ?: GstTaxEngine.derivePanFromGstin(sellerGstin)
+        val appliesGst = doc.docType.appliesGst
+        val docTitle = if (doc.docType == GstDocType.TAX_INVOICE) "TAX INVOICE" else doc.docType.label.uppercase(Locale.US)
+        val execDate = GstTaxEngine.formatExecutiveDate(doc.issueDate)
+        val posStateName = IndianStates.nameForCode(doc.placeOfSupplyCode.ifBlank { doc.firmStateCode }).uppercase(Locale.US)
+        val supplyBadge = when {
+            doc.isInterState -> "INTERSTATE (IGST)"
+            doc.isIntraUt -> "INTRA-UT (CGST + UTGST)"
+            else -> "INTRASTATE (CGST + SGST)"
+        }
+
+        // 1. Header
+        val cv = pager.canvas
+        cv.drawText(firmName.take(40), margin, pager.y + 13f, txt(inkDark, 13.5f, bold = true))
+        var ly = pager.y + 26f
+        firm?.address?.takeIf { it.isNotBlank() }?.let { addr ->
+            addr.split("\n").flatMap { wrapText(it.uppercase(Locale.US), 56, 3) }.take(3).forEach { ln ->
+                cv.drawText(ln, margin, ly, txt(subText, 7.6f, bold = false))
+                ly += 10.2f
+            }
+        }
+        if (sellerGstin.isNotBlank()) {
+            cv.drawText("GSTIN: $sellerGstin", margin, ly, txt(subText, 7.6f, bold = false))
+            ly += 10.2f
+        }
+        firm?.email?.takeIf { it.isNotBlank() }?.let {
+            cv.drawText(it.uppercase(Locale.US), margin, ly, txt(subText, 7.6f, bold = false))
+            ly += 10.2f
+        }
+        firm?.phone?.takeIf { it.isNotBlank() }?.let {
+            cv.drawText("PH: $it", margin, ly, txt(subText, 7.6f, bold = false))
+            ly += 10.2f
+        }
+
+        var ry = pager.y + 15f
+        if (!copyLabelOverride.isNullOrBlank()) {
+            drawRight(cv, copyLabelOverride.uppercase(Locale.US), margin + contentW, ry - 15f, txt(mutedLbl, 6.2f, bold = true))
+        }
+        drawRight(cv, docTitle, margin + contentW, ry, txt(inkDark, 16.5f, bold = true))
+        ry += 15f
+        drawRight(cv, doc.docNumber.ifBlank { "DRAFT" }, margin + contentW, ry, txt(subText, 8.8f, bold = true))
+        ry += 12.2f
+        drawRight(cv, execDate, margin + contentW, ry, txt(subText, 8.4f, bold = false))
+        if (doc.dueDate.isNotBlank()) {
+            ry += 11f
+            drawRight(cv, "DUE: ${GstTaxEngine.formatExecutiveDate(doc.dueDate)}", margin + contentW, ry, txt(mutedLbl, 7.6f, bold = false))
+        }
+
+        pager.y = maxOf(ly, ry) + 12f
+        cv.drawLine(margin, pager.y, margin + contentW, pager.y, stroke(ruleColor, 0.9f))
+        pager.y += 18f
+
+        // 2. Bill To / Place of Supply rounded card
+        val partyAddrLines = if (doc.partyAddress.isNotBlank()) {
+            doc.partyAddress.split("\n").flatMap { wrapText(it.uppercase(Locale.US), 44, 3) }.take(4)
+        } else emptyList()
+        val shipExtra = if (doc.shippingAddress.isNotBlank() && doc.shippingAddress != doc.partyAddress) {
+            wrapText("SHIP TO: ${doc.shippingAddress.uppercase(Locale.US)}", 44, 2)
+        } else emptyList()
+        val partyGstinLine = if (doc.partyGstin.isNotBlank()) 11f else 0f
+        val leftCardH = 26f + 13f + partyAddrLines.size * 10.2f + partyGstinLine + shipExtra.size * 9.5f + 14f
+        val cardH = maxOf(leftCardH, 76f)
+        val cardRect = RectF(margin, pager.y, margin + contentW, pager.y + cardH)
+        cv.drawRoundRect(cardRect, 7f, 7f, fill(cardBg))
+        cv.drawRoundRect(cardRect, 7f, 7f, stroke(ruleColor, 0.8f))
+
+        var py = pager.y + 18f
+        cv.drawText(if (doc.docType == GstDocType.QUOTATION) "QUOTE FOR" else "BILL TO", margin + 15f, py, txt(mutedLbl, 7.0f, bold = true).apply { letterSpacing = 0.05f })
+        py += 13f
+        cv.drawText(doc.partyName.ifBlank { "CASH / WALK-IN" }.uppercase(Locale.US).take(44), margin + 15f, py, txt(inkDark, 10.0f, bold = true))
+        py += 11.5f
+        partyAddrLines.forEach { ln ->
+            cv.drawText(ln, margin + 15f, py, txt(subText, 7.8f, bold = false))
+            py += 10.2f
+        }
+        if (doc.partyGstin.isNotBlank()) {
+            cv.drawText("GSTIN: ${doc.partyGstin.uppercase(Locale.US)}", margin + 15f, py + 1f, txt(inkDark, 7.8f, bold = true))
+            py += 11f
+        }
+        shipExtra.forEach { ln ->
+            cv.drawText(ln, margin + 15f, py, txt(subText, 7.2f, bold = false))
+            py += 9.5f
+        }
+
+        val rightEdge = margin + contentW - 15f
+        drawRight(cv, "PLACE OF SUPPLY", rightEdge, pager.y + 18f, txt(mutedLbl, 7.0f, bold = true).apply { letterSpacing = 0.05f })
+        drawRight(cv, posStateName, rightEdge, pager.y + 32f, txt(inkDark, 9.8f, bold = true))
+        if (appliesGst) {
+            val pillP = txt(subText, 6.8f, bold = true).apply { letterSpacing = 0.03f }
+            val pw = pillP.measureText(supplyBadge) + 18f
+            val ph = 15.5f
+            val px = rightEdge - pw
+            val pTop = pager.y + 42f
+            val pRect = RectF(px, pTop, rightEdge, pTop + ph)
+            cv.drawRoundRect(pRect, ph / 2f, ph / 2f, fill(Color.WHITE))
+            cv.drawRoundRect(pRect, ph / 2f, ph / 2f, stroke(pillBorder, 0.8f))
+            cv.drawText(supplyBadge, px + 9f, pTop + 10.2f, pillP)
+        }
+        pager.y += cardH + 18f
+
+        // Optional work details strip
+        if (doc.workDetails.isNotBlank()) {
+            val wdLines = wrapText("WORK DETAILS: ${doc.workDetails.uppercase(Locale.US)}", 88, 3)
+            val wdH = 10f + wdLines.size * 9.5f
+            val wdRect = RectF(margin, pager.y - 6f, margin + contentW, pager.y - 6f + wdH)
+            cv.drawRoundRect(wdRect, 4f, 4f, fill(Color.parseColor("#FAFAF9")))
+            cv.drawRoundRect(wdRect, 4f, 4f, stroke(ruleColor, 0.7f))
+            var wy = pager.y + 5f
+            wdLines.forEach { ln ->
+                cv.drawText(ln, margin + 10f, wy, txt(subText, 7.1f, bold = true))
+                wy += 9.5f
+            }
+            pager.y += wdH + 8f
+        }
+
+        // 3. Dark two-tier grouped tax table
+        val idxW = 20f
+        val codeW = if (appliesGst) 46f else 56f
+        val qtyW = if (appliesGst) 34f else 50f
+        val rateW = if (appliesGst) 68f else 78f
+        val taxPctW = if (appliesGst && !doc.isInterState) 28f else if (appliesGst) 34f else 0f
+        val taxAmtW = if (appliesGst && !doc.isInterState) 49f else if (appliesGst) 66f else 0f
+        val amtW = if (appliesGst) 70f else 84f
+        val totalTaxW = if (!appliesGst) 0f else if (doc.isInterState) (taxPctW + taxAmtW) else (taxPctW + taxAmtW) * 2f
+        val descW = contentW - idxW - codeW - qtyW - rateW - totalTaxW - amtW
+        val codeColLbl = if (doc.lines.all { it.hsnSac.trim().startsWith("99") }) "SAC" else "HSN/SAC"
+
+        val drawExecHeader = {
+            val h1 = if (appliesGst) 20f else 24f
+            val h2 = if (appliesGst) 17f else 0f
+            val totH = h1 + h2
+            val cnv = pager.canvas
+            val yTop = pager.y
+            cnv.drawRect(RectF(margin, yTop, margin + contentW, yTop + totH), fill(hdrBg))
+            val th = txt(Color.WHITE, 7.2f, bold = true).apply { letterSpacing = 0.03f }
+            val midY = yTop + totH / 2f + 2.5f
+            var x = margin
+            drawCenter(cnv, "#", x + idxW / 2f, midY, th); x += idxW
+            cnv.drawText("DESCRIPTION", x + 5f, midY, th); x += descW
+            drawCenter(cnv, codeColLbl, x + codeW / 2f, midY, th); x += codeW
+            drawCenter(cnv, "QTY", x + qtyW / 2f, midY, th); x += qtyW
+            drawRight(cnv, "RATE", x + rateW - 5f, midY, th); x += rateW
+            if (appliesGst) {
+                val txStart = x
+                cnv.drawLine(txStart, yTop + h1, txStart + totalTaxW, yTop + h1, stroke(hdrDivider, 0.7f))
+                if (doc.isInterState) {
+                    val gw = taxPctW + taxAmtW
+                    drawCenter(cnv, "IGST", x + gw / 2f, yTop + 13f, th)
+                    drawCenter(cnv, "%", x + taxPctW / 2f, yTop + h1 + 11.5f, th)
+                    drawRight(cnv, "AMT", x + gw - 5f, yTop + h1 + 11.5f, th)
+                    x += gw
+                } else {
+                    val gw = taxPctW + taxAmtW
+                    drawCenter(cnv, "CGST", x + gw / 2f, yTop + 13f, th)
+                    drawCenter(cnv, "%", x + taxPctW / 2f, yTop + h1 + 11.5f, th)
+                    drawRight(cnv, "AMT", x + gw - 5f, yTop + h1 + 11.5f, th)
+                    cnv.drawLine(x + gw, yTop, x + gw, yTop + totH, stroke(hdrDivider, 0.7f))
+                    x += gw
+                    val secondLbl = if (doc.isIntraUt) "UTGST" else "SGST"
+                    drawCenter(cnv, secondLbl, x + gw / 2f, yTop + 13f, th)
+                    drawCenter(cnv, "%", x + taxPctW / 2f, yTop + h1 + 11.5f, th)
+                    drawRight(cnv, "AMT", x + gw - 5f, yTop + h1 + 11.5f, th)
+                    x += gw
+                }
+            }
+            drawRight(cnv, "AMOUNT", x + amtW - 5f, midY, th)
+            pager.y = yTop + totH
+        }
+        drawExecHeader()
+
+        doc.lines.forEachIndexed { idx, line ->
+            val maxNameChars = ((descW - 10f) / 4.3f).toInt().coerceAtLeast(22)
+            val maxDescChars = ((descW - 10f) / 3.9f).toInt().coerceAtLeast(26)
+            val nameLines = wrapText(line.name.ifBlank { "-" }.uppercase(Locale.US), maxNameChars, 4)
+            val descLines = if (line.description.isNotBlank()) wrapText(line.description.uppercase(Locale.US), maxDescChars, 4) else emptyList()
+            val discLine = if (line.discountAmount > 0.009) "DISCOUNT: -₹${formatPlain(line.discountAmount)}" else ""
+            val rowH = maxOf(34f, 11f + nameLines.size * 9.8f + descLines.size * 8.4f + (if (discLine.isNotEmpty()) 8.5f else 0f) + 8f)
+            pager.ensureSpace(rowH + 8f) { drawExecHeader() }
+
+            val cnv = pager.canvas
+            val yTop = pager.y
+            val vMid = yTop + rowH / 2f + 2.5f
+            val valP = txt(inkDark, 7.2f, bold = false)
+            val boldAmtP = txt(inkDark, 7.4f, bold = true)
+            var x = margin
+            drawCenter(cnv, (idx + 1).toString(), x + idxW / 2f, vMid, txt(subText, 7.3f, bold = false)); x += idxW
+            var ty = yTop + 14f
+            nameLines.forEach { ln ->
+                cnv.drawText(ln, x + 5f, ty, txt(inkDark, 7.4f, bold = true))
+                ty += 9.8f
+            }
+            descLines.forEach { ln ->
+                cnv.drawText(ln, x + 5f, ty + 0.5f, txt(mutedLbl, 6.7f, bold = false))
+                ty += 8.4f
+            }
+            if (discLine.isNotEmpty()) {
+                cnv.drawText(discLine, x + 5f, ty + 0.5f, txt(Color.parseColor("#B45309"), 6.5f, bold = true))
+            }
+            x += descW
+            drawCenter(cnv, line.hsnSac.ifBlank { "-" }.take(8), x + codeW / 2f, vMid, valP); x += codeW
+            val uNorm = line.unit.trim().lowercase(Locale.US)
+            val isDashQty = line.itemType == com.example.data.model.GstItemType.SERVICE && line.quantity == 1.0 && (uNorm.isBlank() || uNorm == "service" || uNorm == "na" || uNorm == "-")
+            val qtyStr = if (isDashQty) "-" else if (fs.showItemUnit && line.unit.isNotBlank()) "${trimQty(line.quantity)} ${line.unit}" else trimQty(line.quantity)
+            drawCenter(cnv, qtyStr.take(9), x + qtyW / 2f, vMid, valP); x += qtyW
+            drawRight(cnv, "₹${formatPlain(line.rate)}", x + rateW - 5f, vMid, valP); x += rateW
+            if (appliesGst) {
+                if (doc.isInterState) {
+                    val r = if (line.igstRate > 0) line.igstRate else line.gstRate
+                    drawCenter(cnv, "${trimQty(r)}%", x + taxPctW / 2f, vMid, valP); x += taxPctW
+                    drawRight(cnv, "₹${formatPlain(line.igstAmount)}", x + taxAmtW - 5f, vMid, valP); x += taxAmtW
+                } else {
+                    drawCenter(cnv, "${trimQty(line.cgstRate)}%", x + taxPctW / 2f, vMid, valP); x += taxPctW
+                    drawRight(cnv, "₹${formatPlain(line.cgstAmount)}", x + taxAmtW - 5f, vMid, valP); x += taxAmtW
+                    val sRate = if (doc.isIntraUt) line.utgstRate else line.sgstRate
+                    val sAmt = if (doc.isIntraUt) line.utgstAmount else line.sgstAmount
+                    drawCenter(cnv, "${trimQty(sRate)}%", x + taxPctW / 2f, vMid, valP); x += taxPctW
+                    drawRight(cnv, "₹${formatPlain(sAmt)}", x + taxAmtW - 5f, vMid, valP); x += taxAmtW
+                }
+            }
+            drawRight(cnv, "₹${formatPlain(if (appliesGst) line.lineTotal else line.taxableValue)}", x + amtW - 5f, vMid, boldAmtP)
+            cnv.drawLine(margin, yTop + rowH, margin + contentW, yTop + rowH, stroke(rowRule, 0.7f))
+            pager.y = yTop + rowH
+        }
+
+        // 4. Amount in words (italic) & Totals + rounded TOTAL DUE card
+        pager.ensureSpace(150f)
+        pager.y += 22f
+        val cnvMid = pager.canvas
+        val splitX = margin + contentW * 0.59f
+        var wy = pager.y
+        if (fs.showAmountWords) {
+            cnvMid.drawText("AMOUNT IN WORDS", margin, wy, txt(mutedLbl, 7.2f, bold = true).apply { letterSpacing = 0.04f })
+            wy += 14f
+            val words = GstTaxEngine.amountInWordsExecutive(doc.grandTotal)
+            val italicP = txt(inkDark, 8.6f, bold = false).apply {
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.ITALIC)
+            }
+            wrapText(words, 48, 4).forEach { ln ->
+                cnvMid.drawText(ln, margin, wy, italicP)
+                wy += 12.2f
+            }
+        }
+        if (doc.poNumber.isNotBlank()) {
+            wy += 8f
+            cnvMid.drawText("PO / ORDER NO: ${doc.poNumber.uppercase(Locale.US)}", margin, wy, txt(subText, 7.3f, bold = true))
+            wy += 10f
+        }
+
+        var tyR = pager.y
+        val totRx = margin + contentW
+        fun exTotRow(lbl: String, amt: Double, neg: Boolean = false) {
+            cnvMid.drawText(lbl, splitX + 4f, tyR, txt(mutedLbl, 7.8f, bold = true).apply { letterSpacing = 0.03f })
+            drawRight(cnvMid, (if (neg) "- " else "") + "₹${formatPlain(kotlin.math.abs(amt))}", totRx - 4f, tyR, txt(inkDark, 8.4f, bold = false))
+            tyR += 16f
+        }
+        exTotRow("SUBTOTAL", doc.taxableTotal)
+        if (doc.billDiscountAmount > 0.009) exTotRow("DISCOUNT", doc.billDiscountAmount, neg = true)
+        if (appliesGst) {
+            if (doc.isInterState) {
+                exTotRow("IGST", doc.igstTotal)
+            } else {
+                exTotRow("CGST", doc.cgstTotal)
+                exTotRow(if (doc.isIntraUt) "UTGST" else "SGST", if (doc.isIntraUt) doc.utgstTotal else doc.sgstTotal)
+            }
+        }
+        if (fs.showRoundOff && kotlin.math.abs(doc.roundOff) > 0.001) {
+            cnvMid.drawText("ROUND OFF", splitX + 4f, tyR, txt(mutedLbl, 7.8f, bold = true))
+            drawRight(cnvMid, "${if (doc.roundOff >= 0) "+" else "-"}₹${formatPlain(kotlin.math.abs(doc.roundOff))}", totRx - 4f, tyR, txt(inkDark, 8.2f, bold = false))
+            tyR += 15f
+        }
+
+        val dueRect = RectF(splitX, tyR - 2f, totRx, tyR + 36f)
+        cnvMid.drawRoundRect(dueRect, 6f, 6f, fill(dueBg))
+        cnvMid.drawRoundRect(dueRect, 6f, 6f, stroke(ruleColor, 0.8f))
+        cnvMid.drawText("TOTAL", splitX + 12f, tyR + 13f, txt(inkDark, 8.8f, bold = true))
+        cnvMid.drawText("DUE", splitX + 12f, tyR + 25f, txt(inkDark, 8.8f, bold = true))
+        drawRight(cnvMid, "₹${formatPlain(doc.grandTotal)}", totRx - 12f, tyR + 22f, txt(inkDark, 14.2f, bold = true))
+        tyR += 44f
+        if (doc.docType.tracksPayment && doc.paidAmount > 0.01) {
+            exTotRow("PAID", doc.paidAmount)
+            cnvMid.drawText("BALANCE DUE", splitX + 4f, tyR, txt(inkDark, 8.0f, bold = true))
+            drawRight(cnvMid, "₹${formatPlain(doc.balanceDue)}", totRx - 4f, tyR, txt(inkDark, 8.8f, bold = true))
+            tyR += 14f
+        }
+        pager.y = maxOf(wy, tyR) + 26f
+
+        // 5. Bank Details
+        if (fs.showBankDetails && (fs.bankName.isNotBlank() || fs.bankAccountNumber.isNotBlank() || sellerPan.isNotBlank())) {
+            pager.ensureSpace(110f)
+            val cvb = pager.canvas
+            cvb.drawLine(margin, pager.y, margin + contentW, pager.y, stroke(rowRule, 0.9f))
+            pager.y += 18f
+            cvb.drawText("BANK DETAILS", margin, pager.y, txt(subText, 7.8f, bold = true).apply { letterSpacing = 0.04f })
+            pager.y += 14f
+            val valX = margin + 62f
+            fun bankRow(k: String, v: String) {
+                cvb.drawText(k, margin, pager.y, txt(lightLbl, 7.4f, bold = false))
+                cvb.drawText(v.uppercase(Locale.US), valX, pager.y, txt(inkDark, 8.0f, bold = true))
+                pager.y += 13f
+            }
+            bankRow("A/C NAME", fs.bankAccountName.ifBlank { firmName })
+            if (fs.bankName.isNotBlank()) bankRow("BANK", fs.bankName)
+            if (fs.bankAccountNumber.isNotBlank()) {
+                val acDisp = buildString {
+                    append(fs.bankAccountNumber)
+                    if (fs.bankAccountType.isNotBlank()) append(" · ${fs.bankAccountType.uppercase(Locale.US)}")
+                }
+                bankRow("A/C NO", acDisp)
+            }
+            if (fs.bankIfsc.isNotBlank()) bankRow("IFSC CODE", fs.bankIfsc)
+            if (sellerPan.isNotBlank()) bankRow("PAN", sellerPan)
+            if (fs.showUpi && fs.upiId.isNotBlank()) bankRow("UPI", fs.upiId)
+            pager.y += 12f
+        }
+
+        // 6. Footer: Terms & Conditions + FOR <FIRM> / AUTHORIZED SIGNATORY
+        pager.ensureSpace(96f)
+        val cvf = pager.canvas
+        val effTerms = doc.customTerms.ifBlank { fs.terms }.trim()
+        var fy = pager.y
+        if (fs.showNotes && doc.notes.isNotBlank()) {
+            cvf.drawText("NOTES", margin, fy, txt(subText, 7.6f, bold = true).apply { letterSpacing = 0.04f })
+            fy += 11f
+            wrapText(doc.notes.uppercase(Locale.US), 60, 3).forEach { ln ->
+                cvf.drawText(ln, margin, fy, txt(subText, 6.9f, bold = false))
+                fy += 9.5f
+            }
+            fy += 6f
+        }
+        if (fs.showTerms && effTerms.isNotBlank()) {
+            cvf.drawText("TERMS & CONDITIONS", margin, fy, txt(subText, 7.6f, bold = true).apply { letterSpacing = 0.04f })
+            fy += 11.5f
+            val flatTerms = effTerms.replace(Regex("\\s*\\n\\s*"), " ").uppercase(Locale.US)
+            wrapText(flatTerms, 62, 6).forEach { ln ->
+                if (fy < PAGE_H - 30f) {
+                    cvf.drawText(ln, margin, fy, txt(subText, 6.9f, bold = false))
+                    fy += 9.6f
+                }
+            }
+        }
+        val sigTop = pager.y + 4f
+        val sigRight = margin + contentW
+        drawRight(cvf, "FOR ${firmName.take(32)}", sigRight, sigTop, txt(inkDark, 7.8f, bold = true))
+        val lineY = sigTop + 48f
+        cvf.drawLine(sigRight - 148f, lineY, sigRight, lineY, stroke(inkDark, 0.9f))
+        val sigLbl = fs.signatureLabel.ifBlank { "AUTHORIZED SIGNATORY" }.uppercase(Locale.US)
+        drawCenter(cvf, sigLbl, sigRight - 74f, lineY + 11f, txt(inkDark, 7.2f, bold = true).apply { letterSpacing = 0.03f })
+
+        if (pager.pageNum > 1) {
+            drawRight(cvf, "Page ${pager.pageNum}", margin + contentW, PAGE_H - 16f, txt(mutedLbl, 6.8f, bold = false))
+        }
+        pager.finish()
+    }
+
+    private fun drawCenter(canvas: Canvas, text: String, centerX: Float, y: Float, paint: Paint) {
+        canvas.drawText(text, centerX - paint.measureText(text) / 2f, y, paint)
     }
 
     // ─── Header Variants ────────────────────────────────────────────────────────

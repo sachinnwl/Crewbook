@@ -7,6 +7,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -30,12 +32,14 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apartment
 import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.FolderShared
@@ -173,6 +177,8 @@ fun SettingsScreen(
     onCancelUpdateCheck: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onCleanSiteTypos: () -> Unit = {},
+    onAddFirm: (BusinessProfile, com.example.data.model.GstFirmSettings, () -> Unit) -> Unit = { _, _, done -> done() },
+    onDeleteFirm: (firmId: String, companyName: String, onDeleted: () -> Unit) -> Unit = { _, _, done -> done() },
     themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     onThemeModeChange: (AppThemeMode) -> Unit = {},
     localBackupBusy: Boolean = false,
@@ -672,9 +678,11 @@ fun SettingsScreen(
                             )
                         }
 
-                        // Two-Firm Letterhead Editor (collapsible)
+                        // Multi-Firm Letterhead & Profile Editor (collapsible)
                         item {
                             var showLetterheads by remember { mutableStateOf(false) }
+                            var showAddFirmModal by remember { mutableStateOf(false) }
+                            var confirmDeleteFirm by remember { mutableStateOf<BusinessProfile?>(null) }
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
                                 color = MaterialTheme.colorScheme.surface,
@@ -700,50 +708,63 @@ fun SettingsScreen(
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Column {
                                                 Text(
-                                                    text = "Firm Letterheads",
+                                                    text = "Firms & Letterheads (${firms.size})",
                                                     style = MaterialTheme.typography.titleMedium,
                                                     fontWeight = FontWeight.Bold
                                                 )
                                                 Text(
-                                                    text = "PDF letterhead, GST, address & site presets",
+                                                    text = "Add multiple firms — isolated books, GST & sites",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
                                         TextButton(onClick = { showLetterheads = !showLetterheads }) {
-                                            Text(if (showLetterheads) "Hide" else "Edit")
+                                            Text(if (showLetterheads) "Hide" else "Manage")
                                         }
                                     }
 
-                                    OutlinedButton(
-                                        onClick = onCleanSiteTypos,
-                                        enabled = !isSaving,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(48.dp)
-                                            .testTag("clean_site_typos_button")
-                                    ) {
-                                        Text(
-                                            text = "Clean Site Typos & Verify Firms",
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1
-                                        )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Button(
+                                            onClick = { showAddFirmModal = true },
+                                            enabled = !isSaving,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier.weight(1f).height(48.dp).testTag("settings_add_firm_button")
+                                        ) {
+                                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Add New Firm", maxLines = 1)
+                                        }
+                                        OutlinedButton(
+                                            onClick = onCleanSiteTypos,
+                                            enabled = !isSaving,
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("clean_site_typos_button")
+                                        ) {
+                                            Text(
+                                                text = "Verify Sites",
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
 
                                     if (showLetterheads) {
                                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                             Row(
-                                                modifier = Modifier.fillMaxWidth(),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
                                                 firms.forEach { firm ->
                                                     FilterChip(
                                                         selected = editingFirmId == firm.id,
                                                         onClick = { editingFirmId = firm.id; errorMsg = null },
-                                                        label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) },
-                                                        modifier = Modifier.weight(1f)
+                                                        label = { Text(DefaultFirms.shortLabelFor(firm), maxLines = 1) }
                                                     )
                                                 }
                                             }
@@ -894,7 +915,53 @@ fun SettingsScreen(
                                                     Text("Save ${DefaultFirms.shortLabelFor(activeFirm)} Letterhead", fontWeight = FontWeight.Bold)
                                                 }
                                             }
+                                            if (firms.size > 1 && activeFirm.id != DefaultFirms.UTILITY_ID && activeFirm.id != DefaultFirms.VEDANT_ID) {
+                                                OutlinedButton(
+                                                    onClick = { confirmDeleteFirm = activeFirm },
+                                                    enabled = !isSaving,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_delete_firm_button")
+                                                ) {
+                                                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                                                    Spacer(Modifier.width(6.dp))
+                                                    Text("Remove ${activeFirm.companyName}", color = MaterialTheme.colorScheme.error, maxLines = 1)
+                                                }
+                                            }
                                         }
+                                    }
+
+                                    if (showAddFirmModal) {
+                                        AddFirmDialog(
+                                            existingFirmIds = firms.map { it.id }.toSet(),
+                                            isBusy = isSaving,
+                                            onDismiss = { showAddFirmModal = false },
+                                            onCreateFirm = { profile, fs ->
+                                                onAddFirm(profile, fs) {
+                                                    editingFirmId = profile.id
+                                                    showAddFirmModal = false
+                                                    showLetterheads = true
+                                                }
+                                            }
+                                        )
+                                    }
+
+                                    confirmDeleteFirm?.let { target ->
+                                        AlertDialog(
+                                            onDismissRequest = { confirmDeleteFirm = null },
+                                            title = { Text("Remove ${target.companyName}?") },
+                                            text = { Text("Removes this firm profile from the firm switcher. Existing invoices or employees linked to its ID are not automatically erased.") },
+                                            confirmButton = {
+                                                TextButton(onClick = {
+                                                    confirmDeleteFirm = null
+                                                    onDeleteFirm(target.id, target.companyName) {
+                                                        editingFirmId = firms.firstOrNull { it.id != target.id }?.id.orEmpty()
+                                                    }
+                                                }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                                            },
+                                            dismissButton = {
+                                                TextButton(onClick = { confirmDeleteFirm = null }) { Text("Cancel") }
+                                            }
+                                        )
                                     }
                                 }
                             }

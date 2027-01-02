@@ -321,6 +321,22 @@ class CrewBookRepository(
         }
     }
 
+    suspend fun deleteBusinessProfile(userId: String, firmId: String): Result<Unit> {
+        val targetId = firmId.trim()
+        if (targetId.isBlank()) return Result.failure(IllegalArgumentException("Invalid firm ID."))
+        val docPath = "users/$userId/profile/$targetId"
+        return try {
+            val uid = requireMatchingUid(userId)
+            db.collection("users").document(uid).collection("profile").document(targetId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun addSiteToFirm(userId: String, firm: BusinessProfile, newSite: String): Result<Unit> {
         val clean = DefaultSites.canonicalSiteName(newSite)
         if (clean.isEmpty()) return Result.failure(IllegalArgumentException("Site name cannot be empty."))
@@ -348,11 +364,16 @@ class CrewBookRepository(
                 "pfPercent" to config.pfPercent.coerceIn(0.0, 100.0),
                 "pfEmployerPercent" to config.pfEmployerPercent.coerceIn(0.0, 100.0),
                 "pfWageCap" to config.pfWageCap.coerceAtLeast(0.0),
+                "pfStrictComplianceOnly" to config.pfStrictComplianceOnly,
+                "pfComponentsCsv" to config.pfComponentsCsv.ifBlank { DeductionConfig.DEFAULT_PF_COMPONENTS },
                 "esicEnabled" to config.esicEnabled,
                 "esicPercent" to config.esicPercent.coerceIn(0.0, 100.0),
                 "esicEmployerPercent" to config.esicEmployerPercent.coerceIn(0.0, 100.0),
                 "esicWageCap" to config.esicWageCap.coerceAtLeast(0.0),
                 "esicDailyExemptWage" to config.esicDailyExemptWage.coerceAtLeast(0.0),
+                "esiComponentsCsv" to config.esiComponentsCsv.ifBlank { DeductionConfig.DEFAULT_ESI_COMPONENTS },
+                "applyFiftyPctWageRule" to config.applyFiftyPctWageRule,
+                "customComponentsJson" to config.customComponentsJson,
                 "ptrcEnabled" to config.ptrcEnabled,
                 "ptrcMode" to if (config.ptrcMode.equals("FIXED", ignoreCase = true)) "FIXED" else "SLAB",
                 "ptrcFixedAmount" to config.ptrcFixedAmount.coerceAtLeast(0.0),
@@ -2405,6 +2426,16 @@ class CrewBookRepository(
     private fun parseBreakupJson(obj: JSONObject?): ComplianceWageBreakup {
         if (obj == null) return ComplianceWageBreakup()
         fun d(k: String): Double = obj.optDouble(k, 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val customObj = obj.optJSONObject("customAmounts")
+        val customMap = mutableMapOf<String, Double>()
+        if (customObj != null) {
+            val ks = customObj.keys()
+            while (ks.hasNext()) {
+                val key = ks.next()
+                val valNum = customObj.optDouble(key, 0.0)
+                if (key.isNotBlank() && valNum.isFinite() && valNum > 0.0) customMap[key] = valNum
+            }
+        }
         return ComplianceWageBreakup(
             basic = d("basic"),
             da = d("da"),
@@ -2412,7 +2443,8 @@ class CrewBookRepository(
             teaCanteen = d("teaCanteen"),
             conveyance = d("conveyance"),
             washing = d("washing"),
-            leaveWithWages = d("leaveWithWages")
+            leaveWithWages = d("leaveWithWages"),
+            customAmounts = customMap
         ).sanitized()
     }
 
@@ -2426,6 +2458,11 @@ class CrewBookRepository(
             put("conveyance", s.conveyance)
             put("washing", s.washing)
             put("leaveWithWages", s.leaveWithWages)
+            if (s.customAmounts.isNotEmpty()) {
+                val cObj = JSONObject()
+                s.customAmounts.forEach { (k, v) -> if (k.isNotBlank() && v > 0.0) cObj.put(k, v) }
+                put("customAmounts", cObj)
+            }
         }
     }
 
@@ -2441,6 +2478,16 @@ class CrewBookRepository(
                     val name = obj.optString("name", "").trim()
                     if (id.isEmpty() || name.isEmpty()) continue
                     val nestedBreakup = obj.optJSONObject("complianceBreakup")?.let { parseBreakupJson(it) }
+                    val flatCustomObj = obj.optJSONObject("compCustomAmounts")
+                    val flatCustomMap = mutableMapOf<String, Double>()
+                    if (flatCustomObj != null) {
+                        val ks = flatCustomObj.keys()
+                        while (ks.hasNext()) {
+                            val key = ks.next()
+                            val valNum = flatCustomObj.optDouble(key, 0.0)
+                            if (key.isNotBlank() && valNum.isFinite() && valNum > 0.0) flatCustomMap[key] = valNum
+                        }
+                    }
                     val flatBreakup = ComplianceWageBreakup(
                         basic = obj.optDouble("compBasic", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         da = obj.optDouble("compDa", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
@@ -2448,7 +2495,8 @@ class CrewBookRepository(
                         teaCanteen = obj.optDouble("compTeaCanteen", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         conveyance = obj.optDouble("compConveyance", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
                         washing = obj.optDouble("compWashing", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-                        leaveWithWages = obj.optDouble("compLeaveWithWages", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+                        leaveWithWages = obj.optDouble("compLeaveWithWages", 0.0).takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+                        customAmounts = flatCustomMap
                     ).sanitized()
                     val finalBreakup = if (nestedBreakup != null && nestedBreakup.isConfigured) nestedBreakup else flatBreakup
                     add(
@@ -2519,6 +2567,11 @@ class CrewBookRepository(
                     put("compConveyance", bk.conveyance)
                     put("compWashing", bk.washing)
                     put("compLeaveWithWages", bk.leaveWithWages)
+                    if (bk.customAmounts.isNotEmpty()) {
+                        val cObj = JSONObject()
+                        bk.customAmounts.forEach { (k, v) -> if (k.isNotBlank() && v > 0.0) cObj.put(k, v) }
+                        put("compCustomAmounts", cObj)
+                    }
                     put("sortOrder", sk.sortOrder)
                     put("notes", sk.notes)
                 }

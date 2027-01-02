@@ -104,7 +104,7 @@ fun GstItemsTab(
     val firmId = activeFirm?.id.orEmpty()
     val scopedItems = remember(snapshot.items, firmId, isTrader) {
         snapshot.items.filter { item ->
-            val firmMatch = firmId.isBlank() || item.firmId.isBlank() || item.firmId == firmId
+            val firmMatch = firmId.isBlank() || item.firmId == firmId
             if (!isTrader) firmMatch && item.type == GstItemType.SERVICE else firmMatch
         }
     }
@@ -442,18 +442,25 @@ fun GstItemEditorDialog(
 fun GstPaymentsTab(
     snapshot: GstBillingSnapshot,
     kpis: GstKpiStats,
-    firms: List<BusinessProfile> = emptyList(),
+    activeFirmId: String = "",
     onRecordPayment: () -> Unit,
     onDeletePayment: (GstPayment) -> Unit
 ) {
-    val (openingBank, openingCash) = remember(snapshot.settings, firms) {
-        val ids = if (firms.isNotEmpty()) firms.map { it.id }.distinct() else snapshot.settings.byFirm.keys.toList()
-        GstTaxEngine.round2(ids.sumOf { snapshot.settings.byFirm[it]?.openingBankBalance ?: 0.0 }) to
-            GstTaxEngine.round2(ids.sumOf { snapshot.settings.byFirm[it]?.openingCashBalance ?: 0.0 })
+    val firmPayments = remember(snapshot.payments, activeFirmId) {
+        if (activeFirmId.isBlank()) snapshot.payments else snapshot.payments.filter { it.firmId == activeFirmId }
     }
-    val (bankIn, bankOut, cashIn, cashOut) = remember(snapshot.payments) {
+    val (openingBank, openingCash) = remember(snapshot.settings, activeFirmId) {
+        if (activeFirmId.isNotBlank()) {
+            val fs = snapshot.settings.byFirm[activeFirmId]
+            GstTaxEngine.round2(fs?.openingBankBalance ?: 0.0) to GstTaxEngine.round2(fs?.openingCashBalance ?: 0.0)
+        } else {
+            GstTaxEngine.round2(snapshot.settings.byFirm.values.sumOf { it.openingBankBalance }) to
+                GstTaxEngine.round2(snapshot.settings.byFirm.values.sumOf { it.openingCashBalance })
+        }
+    }
+    val (bankIn, bankOut, cashIn, cashOut) = remember(firmPayments) {
         var bIn = 0.0; var bOut = 0.0; var cIn = 0.0; var cOut = 0.0
-        snapshot.payments.forEach { p ->
+        firmPayments.forEach { p ->
             val isCash = p.mode == GstPaymentMode.CASH
             if (p.direction == GstPaymentDirection.RECEIPT_IN) {
                 if (isCash) cIn += p.amount else bIn += p.amount
@@ -477,11 +484,11 @@ fun GstPaymentsTab(
             AgingMiniCard("60+ Days", kpis.aging60Plus, MaterialTheme.colorScheme.error, Modifier.weight(1f))
         }
 
-        if (snapshot.payments.isEmpty()) {
+        if (firmPayments.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
                 CompactEmptyState(
                     icon = Icons.Rounded.Payments,
-                    title = "No payments logged yet",
+                    title = "No payments logged for this firm",
                     subtitle = "Record incoming customer receipts or vendor payments to update invoice balances and ledgers automatically.",
                     tone = CategoryTone.EMERALD,
                     actionLabel = "Record Payment",
@@ -491,7 +498,7 @@ fun GstPaymentsTab(
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(snapshot.payments, key = { it.id }) { p ->
+                items(firmPayments, key = { it.id }) { p ->
                     val isIn = p.direction == GstPaymentDirection.RECEIPT_IN
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
@@ -576,8 +583,13 @@ fun GstPaymentDialog(
                     Box {
                         OutlinedButton(onClick = { partyMenu = true }, modifier = Modifier.height(54.dp)) { Text("Pick") }
                         DropdownMenu(expanded = partyMenu, onDismissRequest = { partyMenu = false }) {
-                            parties.forEach { p ->
-                                DropdownMenuItem(text = { Text(p.name) }, onClick = { partyId = p.id; partyName = p.name; partyMenu = false })
+                            val scopedParties = if (defaultFirmId.isBlank()) parties else parties.filter { it.firmId == defaultFirmId }
+                            if (scopedParties.isEmpty()) {
+                                DropdownMenuItem(text = { Text("No parties for this firm") }, onClick = { partyMenu = false })
+                            } else {
+                                scopedParties.forEach { p ->
+                                    DropdownMenuItem(text = { Text(p.name) }, onClick = { partyId = p.id; partyName = p.name; partyMenu = false })
+                                }
                             }
                         }
                     }

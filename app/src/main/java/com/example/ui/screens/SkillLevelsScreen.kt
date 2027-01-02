@@ -94,6 +94,7 @@ fun SkillLevelsScreen(
     skillLevels: List<SkillLevel>,
     employees: List<Employee>,
     empCompBreakups: Map<String, ComplianceWageBreakup> = emptyMap(),
+    customComponents: List<com.example.data.model.CustomWageComponent> = emptyList(),
     firms: List<BusinessProfile> = DefaultFirms.list,
     initialFirmId: String = DefaultFirms.ALL_FIRMS_ID,
     initialSite: String = DefaultSites.ALL_SITES,
@@ -561,6 +562,7 @@ fun SkillLevelsScreen(
             defaultSite = if (viewingSpecificSite) filterSite else filterSites.firstOrNull().orEmpty(),
             nextSortOrder = (skillLevels.maxOfOrNull { it.sortOrder } ?: 0) + 1,
             assignedCount = assignedCount,
+            customComponents = customComponents,
             isSaving = isSaving,
             onAddSiteToFirm = onAddSiteToFirm,
             onDismiss = {
@@ -864,6 +866,7 @@ private fun SkillLevelEditDialog(
     defaultSite: String,
     nextSortOrder: Int,
     assignedCount: Int,
+    customComponents: List<com.example.data.model.CustomWageComponent> = emptyList(),
     isSaving: Boolean,
     onAddSiteToFirm: (String, String) -> Unit,
     onDismiss: () -> Unit,
@@ -1102,7 +1105,8 @@ private fun SkillLevelEditDialog(
                             compDaily = PayrollFormatters.formatNumber(nextTot)
                         }
                     },
-                    previouslyAssignedDailyRate = previousCompRate
+                    previouslyAssignedDailyRate = previousCompRate,
+                    customComponents = customComponents
                 )
 
                 OutlinedTextField(

@@ -18,21 +18,21 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.ReceiptLong
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -97,8 +97,16 @@ import com.example.data.model.PpeStatus
 import com.example.data.model.RequisitionStatus
 import com.example.data.model.SalarySheetType
 import com.example.data.model.UiState
+import com.example.ui.components.BillingHubTab
+import com.example.ui.components.ComplianceHubTab
 import com.example.ui.components.GlobalSyncStatusBanner
+import com.example.ui.components.HubTabItem
+import com.example.ui.components.HubTabStrip
+import com.example.ui.components.ImportHubTab
+import com.example.ui.components.PayrollHubTab
 import com.example.ui.components.QuickJumpPaletteDialog
+import com.example.ui.components.SiteOpsHubTab
+import com.example.ui.components.SkillsRatesHubTab
 import com.example.ui.components.rememberCrewBookHaptics
 import com.example.ui.screens.AdvancesScreen
 import com.example.ui.screens.AttendanceUploadScreen
@@ -250,10 +258,10 @@ private enum class TopTab(
     val unselectedIcon: ImageVector
 ) {
     HOME(Routes.DASHBOARD, "Home", "CrewBook", Icons.Rounded.Dashboard, Icons.Outlined.Dashboard),
-    CREW(Routes.EMPLOYEES, "Crew", "Employees", Icons.Rounded.Groups, Icons.Outlined.Groups),
-    SHEETS(Routes.SHEETS, "Sheets", "Salary Sheets", Icons.Rounded.TableChart, Icons.Outlined.TableChart),
-    SLIPS(Routes.SLIPS, "Slips", "Salary Slips", Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
-    MORE(Routes.SETTINGS, "More", "Firms & Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    BILLING(Routes.GST_BILLING, "Billing", "Billing Hub", Icons.Rounded.ReceiptLong, Icons.Outlined.ReceiptLong),
+    CREW(Routes.EMPLOYEES, "Crew", "Crew Directory", Icons.Rounded.Groups, Icons.Outlined.Groups),
+    PAYROLL(Routes.SHEETS, "Payroll", "Payroll Hub", Icons.Rounded.AccountBalanceWallet, Icons.Outlined.AccountBalanceWallet),
+    MORE(Routes.SETTINGS, "More", "More & Settings", Icons.Rounded.MoreHoriz, Icons.Outlined.MoreHoriz)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -323,6 +331,12 @@ fun CrewBookApp(
     val isOnline = rememberIsOnline()
     var showQuickJump by remember { mutableStateOf(false) }
     var showAiCopilot by remember { mutableStateOf(false) }
+    var billingHubTab by remember { mutableStateOf(BillingHubTab.DOCUMENTS) }
+    var payrollHubTab by remember { mutableStateOf(PayrollHubTab.SHEETS) }
+    var complianceHubTab by remember { mutableStateOf(ComplianceHubTab.CHALLAN) }
+    var siteOpsHubTab by remember { mutableStateOf(SiteOpsHubTab.OVERVIEW) }
+    var skillsRatesHubTab by remember { mutableStateOf(SkillsRatesHubTab.SKILLS) }
+    var importHubTab by remember { mutableStateOf(ImportHubTab.ALL_IN_ONE) }
     val aiCopilotViewModel: AiCopilotViewModel = viewModel(key = "ai_$currentUserId")
     val aiBriefingRepo = remember(currentUserId, context) {
         val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
@@ -556,18 +570,27 @@ fun CrewBookApp(
 
     fun dispatchAnomaly(alert: PayrollAnomaly) {
         when (alert.actionType) {
-            AnomalyActionType.OPEN_RATE_SHEETS -> navController.navigate(Routes.rateSheets(alert.firmId, SalarySheetType.ACTUAL, alert.siteLocation))
+            AnomalyActionType.OPEN_RATE_SHEETS -> {
+                skillsRatesHubTab = SkillsRatesHubTab.RATE_SHEET
+                navController.navigate(Routes.rateSheets(alert.firmId, SalarySheetType.ACTUAL, alert.siteLocation))
+            }
             AnomalyActionType.OPEN_MANDAYS_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.MANDAYS, alert.siteLocation))
             AnomalyActionType.OPEN_OT_UPLOAD -> navController.navigate(Routes.attendanceUpload(alert.firmId, alert.monthYear, AttendanceUploadMode.OT_DAYS, alert.siteLocation))
-            AnomalyActionType.OPEN_SALARY_SHEETS -> navController.navigate(Routes.SHEETS) {
-                popUpTo(Routes.DASHBOARD) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            AnomalyActionType.OPEN_SALARY_SHEETS -> {
+                payrollHubTab = PayrollHubTab.SHEETS
+                navController.navigate(Routes.SHEETS) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
-            AnomalyActionType.OPEN_SLIPS -> navController.navigate(Routes.SLIPS) {
-                popUpTo(Routes.DASHBOARD) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
+            AnomalyActionType.OPEN_SLIPS -> {
+                payrollHubTab = PayrollHubTab.SLIPS
+                navController.navigate(Routes.SHEETS) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
             AnomalyActionType.OPEN_BANK_PAYOUT -> navController.navigate(Routes.bankPayout(alert.firmId, alert.siteLocation, alert.monthYear))
             AnomalyActionType.OPEN_EMPLOYEES -> navController.navigate(Routes.EMPLOYEES) {
@@ -575,15 +598,48 @@ fun CrewBookApp(
                 launchSingleTop = true
                 restoreState = true
             }
-            AnomalyActionType.OPEN_ADVANCES -> navController.navigate(Routes.advances())
-            AnomalyActionType.OPEN_SITE_PROFIT -> navController.navigate(Routes.SITE_PROFIT)
-            AnomalyActionType.OPEN_PPE_LOG -> navController.navigate(Routes.ppeLog())
+            AnomalyActionType.OPEN_ADVANCES -> {
+                payrollHubTab = PayrollHubTab.ADVANCES
+                navController.navigate(Routes.SHEETS) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            AnomalyActionType.OPEN_SITE_PROFIT -> {
+                billingHubTab = BillingHubTab.SITE_PROFIT
+                navController.navigate(Routes.GST_BILLING) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            AnomalyActionType.OPEN_PPE_LOG -> {
+                siteOpsHubTab = SiteOpsHubTab.PPE
+                navController.navigate(Routes.ppeLog())
+            }
             AnomalyActionType.OPEN_HIRING_BOARD -> navController.navigate(Routes.HIRING_BOARD)
-            AnomalyActionType.OPEN_SITE_COMMAND -> navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
+            AnomalyActionType.OPEN_SITE_COMMAND -> {
+                siteOpsHubTab = SiteOpsHubTab.OVERVIEW
+                navController.navigate(Routes.siteCommand(alert.firmId, alert.siteLocation))
+            }
             AnomalyActionType.OPEN_LIFECYCLE -> navController.navigate(Routes.lifecycle(2))
-            AnomalyActionType.OPEN_RA_BILLS -> navController.navigate(Routes.RA_BILLS)
-            AnomalyActionType.OPEN_COMPLIANCE -> navController.navigate(Routes.COMPLIANCE_VAULT)
-            AnomalyActionType.OPEN_INCIDENTS -> navController.navigate(Routes.SITE_INCIDENTS)
+            AnomalyActionType.OPEN_RA_BILLS -> {
+                billingHubTab = BillingHubTab.RA_BILLS
+                navController.navigate(Routes.GST_BILLING) {
+                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+            AnomalyActionType.OPEN_COMPLIANCE -> {
+                complianceHubTab = ComplianceHubTab.VAULT
+                navController.navigate(Routes.COMPLIANCE_VAULT)
+            }
+            AnomalyActionType.OPEN_INCIDENTS -> {
+                siteOpsHubTab = SiteOpsHubTab.SAFETY
+                navController.navigate(Routes.SITE_INCIDENTS)
+            }
             AnomalyActionType.SYNC_SKILL_RATES -> viewModel.syncSkillRateDrifts(skillDriftItems)
         }
     }
@@ -777,18 +833,20 @@ fun CrewBookApp(
                             modifier = Modifier.testTag("fab_add_employee")
                         )
                     }
-                    TopTab.SLIPS -> {
-                        ExtendedFloatingActionButton(
-                            onClick = {
-                                haptics.tap()
-                                navController.navigate(Routes.slipGenerator())
-                            },
-                            icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                            text = { Text("New Slip") },
-                            containerColor = MaterialTheme.colorScheme.secondary,
-                            contentColor = MaterialTheme.colorScheme.onSecondary,
-                            modifier = Modifier.testTag("fab_new_slip")
-                        )
+                    TopTab.PAYROLL -> {
+                        if (payrollHubTab == PayrollHubTab.SLIPS) {
+                            ExtendedFloatingActionButton(
+                                onClick = {
+                                    haptics.tap()
+                                    navController.navigate(Routes.slipGenerator())
+                                },
+                                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                                text = { Text("New Slip") },
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.testTag("fab_new_slip")
+                            )
+                        }
                     }
                     else -> Unit
                 }
@@ -884,9 +942,26 @@ fun CrewBookApp(
                             onOpenRateSheets = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL, selectedSite))
                             },
-                            onOpenAdvances = { navController.navigate(Routes.advances()) },
-                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
-                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
+                            onOpenAdvances = {
+                                payrollHubTab = PayrollHubTab.ADVANCES
+                                navController.navigate(Routes.SHEETS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenChallan = {
+                                complianceHubTab = ComplianceHubTab.CHALLAN
+                                navController.navigate(Routes.COMPLIANCE_VAULT)
+                            },
+                            onOpenProfit = {
+                                billingHubTab = BillingHubTab.SITE_PROFIT
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
                             onOpenMandaysUpload = {
                                 navController.navigate(
                                     Routes.attendanceUpload(
@@ -958,17 +1033,30 @@ fun CrewBookApp(
                                     PayrollStepKey.RATES -> navController.navigate(Routes.rateSheets(step.firmId, SalarySheetType.ACTUAL, step.siteLocation))
                                     PayrollStepKey.MANDAYS -> navController.navigate(Routes.attendanceUpload(step.firmId, step.monthYear, AttendanceUploadMode.MANDAYS, step.siteLocation))
                                     PayrollStepKey.OT -> navController.navigate(Routes.attendanceUpload(step.firmId, step.monthYear, AttendanceUploadMode.OT_DAYS, step.siteLocation))
-                                    PayrollStepKey.SHEET -> navController.navigate(Routes.SHEETS) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    PayrollStepKey.SHEET -> {
+                                        payrollHubTab = PayrollHubTab.SHEETS
+                                        navController.navigate(Routes.SHEETS) {
+                                            popUpTo(Routes.DASHBOARD) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
-                                    PayrollStepKey.SLIPS -> navController.navigate(Routes.SLIPS) {
-                                        popUpTo(Routes.DASHBOARD) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
+                                    PayrollStepKey.SLIPS -> {
+                                        payrollHubTab = PayrollHubTab.SLIPS
+                                        navController.navigate(Routes.SHEETS) {
+                                            popUpTo(Routes.DASHBOARD) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
                                     }
-                                    PayrollStepKey.NEFT -> navController.navigate(Routes.bankPayout(step.firmId, step.siteLocation, step.monthYear))
+                                    PayrollStepKey.NEFT -> {
+                                        payrollHubTab = PayrollHubTab.BANK_PAYOUT
+                                        navController.navigate(Routes.SHEETS) {
+                                            popUpTo(Routes.DASHBOARD) { saveState = true }
+                                            launchSingleTop = true
+                                            restoreState = true
+                                        }
+                                    }
                                 }
                             },
                             onAnomalyClick = { alert ->
@@ -979,7 +1067,8 @@ fun CrewBookApp(
                                 }
                             },
                             onOpenSlips = {
-                                navController.navigate(Routes.SLIPS) {
+                                payrollHubTab = PayrollHubTab.SLIPS
+                                navController.navigate(Routes.SHEETS) {
                                     popUpTo(Routes.DASHBOARD) { saveState = true }
                                     launchSingleTop = true
                                     restoreState = true
@@ -1034,57 +1123,139 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.SHEETS) {
-                        SalarySheetsScreen(
-                            firms = firms,
-                            selectedFirmId = selectedFirmId,
-                            selectedSite = selectedSite,
-                            employees = employeesList,
-                            attendanceRecords = attendanceRecords,
-                            deductionConfigs = deductionConfigs,
-                            monthlyBillings = monthlyBillings,
-                            advances = advances,
-                            slips = slipsList,
-                            empCompBreakups = empCompBreakups,
-                            skillLevels = skillLevels,
-                            isSaving = isSaving,
-                            onSelectFirm = viewModel::setSelectedFirm,
-                            onSelectSite = viewModel::setSelectedSite,
-                            onAddSite = viewModel::addSiteToFirm,
-                            onOpenDeductions = { firmId, sheetType ->
-                                navController.navigate(Routes.deductions(firmId, sheetType))
-                            },
-                            onOpenRateSheets = { firmId, site, sheetType ->
-                                navController.navigate(Routes.rateSheets(firmId, sheetType, site))
-                            },
-                            onOpenAttendanceUpload = { firmId, site, monthYear, mode ->
-                                navController.navigate(Routes.attendanceUpload(firmId, monthYear, mode, site))
-                            },
-                            onOpenAdvances = { navController.navigate(Routes.advances()) },
-                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
-                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
-                            onSaveAttendance = { entries -> viewModel.saveAttendanceEntries(entries) },
-                            onSaveBilling = viewModel::saveMonthlyBilling,
-                            onExportExcel = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
-                                viewModel.exportSalarySheetXlsx(
-                                    context, firm, siteLabel, monthYear, sheetType, rows, totals,
-                                    serviceChargePercent = svcPct,
-                                    clientBillAmount = billAmt
-                                )
-                            },
-                            onExportPdf = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
-                                viewModel.exportSalarySheetPdf(
-                                    context, firm, siteLabel, monthYear, sheetType, rows, totals,
-                                    preview = false,
-                                    serviceChargePercent = svcPct,
-                                    clientBillAmount = billAmt
-                                )
-                            },
-                            isTableMode = userPrefs.sheetsTableMode,
-                            onTableModeChange = onSheetsTableModeChange,
-                            onGenerateSlips = { monthYear, rows, attendance ->
-                                viewModel.generateSlipsFromSheet(monthYear, rows, attendance)
+                        val pendingSlipsCount = remember(slipsList, currentMonthKey) {
+                            slipsList.count { it.monthYear == currentMonthKey && it.paymentStatus == "PENDING" }
+                        }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            HubTabStrip(
+                                tabs = listOf(
+                                    HubTabItem(PayrollHubTab.SHEETS.key, PayrollHubTab.SHEETS.label),
+                                    HubTabItem(PayrollHubTab.SLIPS.key, PayrollHubTab.SLIPS.label, badgeCount = pendingSlipsCount),
+                                    HubTabItem(PayrollHubTab.ADVANCES.key, PayrollHubTab.ADVANCES.label),
+                                    HubTabItem(PayrollHubTab.BANK_PAYOUT.key, PayrollHubTab.BANK_PAYOUT.label)
+                                ),
+                                selectedId = payrollHubTab.key,
+                                onSelect = { key ->
+                                    haptics.tap()
+                                    payrollHubTab = PayrollHubTab.entries.firstOrNull { it.key == key } ?: PayrollHubTab.SHEETS
+                                },
+                                testTagPrefix = "payroll_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (payrollHubTab) {
+                                    PayrollHubTab.SHEETS -> SalarySheetsScreen(
+                                        firms = firms,
+                                        selectedFirmId = selectedFirmId,
+                                        selectedSite = selectedSite,
+                                        employees = employeesList,
+                                        attendanceRecords = attendanceRecords,
+                                        deductionConfigs = deductionConfigs,
+                                        monthlyBillings = monthlyBillings,
+                                        advances = advances,
+                                        slips = slipsList,
+                                        empCompBreakups = empCompBreakups,
+                                        skillLevels = skillLevels,
+                                        isSaving = isSaving,
+                                        onSelectFirm = viewModel::setSelectedFirm,
+                                        onSelectSite = viewModel::setSelectedSite,
+                                        onAddSite = viewModel::addSiteToFirm,
+                                        onOpenDeductions = { firmId, sheetType ->
+                                            navController.navigate(Routes.deductions(firmId, sheetType))
+                                        },
+                                        onOpenRateSheets = { firmId, site, sheetType ->
+                                            skillsRatesHubTab = SkillsRatesHubTab.RATE_SHEET
+                                            navController.navigate(Routes.rateSheets(firmId, sheetType, site))
+                                        },
+                                        onOpenAttendanceUpload = { firmId, site, monthYear, mode ->
+                                            navController.navigate(Routes.attendanceUpload(firmId, monthYear, mode, site))
+                                        },
+                                        onOpenAdvances = { payrollHubTab = PayrollHubTab.ADVANCES },
+                                        onOpenChallan = {
+                                            complianceHubTab = ComplianceHubTab.CHALLAN
+                                            navController.navigate(Routes.COMPLIANCE_VAULT)
+                                        },
+                                        onOpenProfit = {
+                                            billingHubTab = BillingHubTab.SITE_PROFIT
+                                            navController.navigate(Routes.GST_BILLING) {
+                                                popUpTo(Routes.DASHBOARD) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        onSaveAttendance = { entries -> viewModel.saveAttendanceEntries(entries) },
+                                        onSaveBilling = viewModel::saveMonthlyBilling,
+                                        onExportExcel = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
+                                            viewModel.exportSalarySheetXlsx(
+                                                context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                                                serviceChargePercent = svcPct,
+                                                clientBillAmount = billAmt
+                                            )
+                                        },
+                                        onExportPdf = { firm, siteLabel, monthYear, sheetType, rows, totals, svcPct, billAmt ->
+                                            viewModel.exportSalarySheetPdf(
+                                                context, firm, siteLabel, monthYear, sheetType, rows, totals,
+                                                preview = false,
+                                                serviceChargePercent = svcPct,
+                                                clientBillAmount = billAmt
+                                            )
+                                        },
+                                        isTableMode = userPrefs.sheetsTableMode,
+                                        onTableModeChange = onSheetsTableModeChange,
+                                        onGenerateSlips = { monthYear, rows, attendance ->
+                                            viewModel.generateSlipsFromSheet(monthYear, rows, attendance)
+                                        }
+                                    )
+                                    PayrollHubTab.SLIPS -> SalarySlipsScreen(
+                                        slipsState = slipsState,
+                                        firms = firms,
+                                        selectedFirmId = selectedFirmId,
+                                        monthFilter = slipMonthFilter,
+                                        onSelectFirm = viewModel::setSelectedFirm,
+                                        onMonthFilterChange = viewModel::setSlipMonthFilter,
+                                        onGenerateNew = { navController.navigate(Routes.slipGenerator()) },
+                                        onPreviewSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.PREVIEW) },
+                                        onShareSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.SHARE) },
+                                        onWhatsAppSlip = { slip -> viewModel.exportSlipPdf(context, slip, PdfAction.WHATSAPP) },
+                                        onTogglePaid = viewModel::toggleSlipStatus,
+                                        onDeleteSlip = viewModel::deleteSalarySlip,
+                                        onMarkSlipsPaidBatch = viewModel::markSlipsPaidBatch,
+                                        isTableMode = userPrefs.slipsTableMode,
+                                        onTableModeChange = onSlipsTableModeChange,
+                                        onOpenBankPayout = { _, _, _ -> payrollHubTab = PayrollHubTab.BANK_PAYOUT }
+                                    )
+                                    PayrollHubTab.ADVANCES -> AdvancesScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        advances = advances,
+                                        initialFirmId = selectedFirmId,
+                                        preselectedEmployeeId = null,
+                                        isSaving = isSaving,
+                                        onBack = { payrollHubTab = PayrollHubTab.SHEETS },
+                                        onSaveEntry = { entry -> viewModel.saveAdvanceEntry(entry) },
+                                        onDeleteEntry = { id -> viewModel.deleteAdvanceEntry(id) },
+                                        onSaveBulkEntries = { entries -> lifecycleViewModel.saveBulkAdvances(entries) }
+                                    )
+                                    PayrollHubTab.BANK_PAYOUT -> BankPayoutScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        slips = slipsList,
+                                        initialFirmId = selectedFirmId,
+                                        initialSite = selectedSite,
+                                        initialMonthYear = currentMonthKey,
+                                        isSaving = isSaving,
+                                        onBack = { payrollHubTab = PayrollHubTab.SHEETS },
+                                        onOpenEmployeeEdit = { empId -> navController.navigate(Routes.employeeEdit(empId)) },
+                                        onExportTemplate = { label, emps -> viewModel.exportBankTemplate(context, label, emps) },
+                                        onExportPayout = { firm, monthYear, sheetType, format, rows ->
+                                            viewModel.exportBankPayout(context, firm, monthYear, sheetType, format, rows)
+                                        },
+                                        onImportBankRows = { firmId, rows, onlyFillBlanks, onDone ->
+                                            viewModel.importBankDetails(firmId, rows, onlyFillBlanks, onDone)
+                                        }
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
 
                     composable(Routes.SLIPS) {
@@ -1135,58 +1306,101 @@ fun CrewBookApp(
                             userEmail = userEmail,
                             isSaving = isSaving,
                             onSaveProfile = viewModel::saveBusinessProfile,
-                            onOpenEcrImport = { navController.navigate(Routes.ECR_IMPORT) },
+                            onOpenEcrImport = {
+                                importHubTab = ImportHubTab.ECR
+                                navController.navigate(Routes.ALL_IN_ONE_IMPORT)
+                            },
                             onOpenRateSheets = {
-                                navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL))
+                                skillsRatesHubTab = SkillsRatesHubTab.RATE_SHEET
+                                navController.navigate(Routes.SKILL_LEVELS)
                             },
                             onOpenDeductions = {
                                 navController.navigate(Routes.deductions(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE))
                             },
-                            onOpenAdvances = { navController.navigate(Routes.advances()) },
-                            onOpenProfit = { navController.navigate(Routes.SITE_PROFIT) },
-                            onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
+                            onOpenAdvances = {
+                                payrollHubTab = PayrollHubTab.ADVANCES
+                                navController.navigate(Routes.SHEETS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenProfit = {
+                                billingHubTab = BillingHubTab.SITE_PROFIT
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenPpeLog = {
+                                siteOpsHubTab = SiteOpsHubTab.PPE
+                                navController.navigate(Routes.siteCommand(defaultFirmIdForCreate, selectedSite))
+                            },
                             onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
                             onOpenBankPayout = {
-                                navController.navigate(
-                                    Routes.bankPayout(
-                                        firmId = defaultFirmIdForCreate,
-                                        site = selectedSite,
-                                        monthYear = PayrollFormatters.currentMonthYear()
-                                    )
-                                )
+                                payrollHubTab = PayrollHubTab.BANK_PAYOUT
+                                navController.navigate(Routes.SHEETS) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
                             },
                             onOpenMandaysUpload = {
-                                navController.navigate(
-                                    Routes.attendanceUpload(
-                                        firmId = defaultFirmIdForCreate,
-                                        monthYear = PayrollFormatters.currentMonthYear(),
-                                        mode = AttendanceUploadMode.MANDAYS,
-                                        site = selectedSite
-                                    )
-                                )
+                                importHubTab = ImportHubTab.ATTENDANCE
+                                navController.navigate(Routes.ALL_IN_ONE_IMPORT)
                             },
                             onOpenOtDaysUpload = {
-                                navController.navigate(
-                                    Routes.attendanceUpload(
-                                        firmId = defaultFirmIdForCreate,
-                                        monthYear = PayrollFormatters.currentMonthYear(),
-                                        mode = AttendanceUploadMode.OT_DAYS,
-                                        site = selectedSite
-                                    )
-                                )
+                                importHubTab = ImportHubTab.ATTENDANCE
+                                navController.navigate(Routes.ALL_IN_ONE_IMPORT)
                             },
                             onOpenLifecycle = { navController.navigate(Routes.lifecycle(0)) },
                             onOpenHrLetters = { navController.navigate(Routes.hrLetters()) },
-                            onOpenGstBilling = { navController.navigate(Routes.GST_BILLING) },
-                            onOpenRaBills = { navController.navigate(Routes.RA_BILLS) },
-                            onOpenClraRegisters = { navController.navigate(Routes.CLRA_REGISTERS) },
-                            onOpenChallan = { navController.navigate(Routes.CHALLAN) },
-                            onOpenComplianceVault = { navController.navigate(Routes.COMPLIANCE_VAULT) },
-                            onOpenBonusGratuity = { navController.navigate(Routes.BONUS_GRATUITY) },
-                            onOpenSiteIncidents = { navController.navigate(Routes.SITE_INCIDENTS) },
+                            onOpenGstBilling = {
+                                billingHubTab = BillingHubTab.DOCUMENTS
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenRaBills = {
+                                billingHubTab = BillingHubTab.RA_BILLS
+                                navController.navigate(Routes.GST_BILLING) {
+                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            },
+                            onOpenClraRegisters = {
+                                complianceHubTab = ComplianceHubTab.CLRA
+                                navController.navigate(Routes.COMPLIANCE_VAULT)
+                            },
+                            onOpenChallan = {
+                                complianceHubTab = ComplianceHubTab.CHALLAN
+                                navController.navigate(Routes.COMPLIANCE_VAULT)
+                            },
+                            onOpenComplianceVault = {
+                                complianceHubTab = ComplianceHubTab.VAULT
+                                navController.navigate(Routes.COMPLIANCE_VAULT)
+                            },
+                            onOpenBonusGratuity = {
+                                complianceHubTab = ComplianceHubTab.BONUS
+                                navController.navigate(Routes.COMPLIANCE_VAULT)
+                            },
+                            onOpenSiteIncidents = {
+                                siteOpsHubTab = SiteOpsHubTab.SAFETY
+                                navController.navigate(Routes.siteCommand(defaultFirmIdForCreate, selectedSite))
+                            },
                             onOpenPcAccess = { navController.navigate(Routes.PC_ACCESS) },
-                            onOpenAllInOneImport = { navController.navigate(Routes.ALL_IN_ONE_IMPORT) },
-                            onOpenSkillLevels = { navController.navigate(Routes.SKILL_LEVELS) },
+                            onOpenAllInOneImport = {
+                                importHubTab = ImportHubTab.ALL_IN_ONE
+                                navController.navigate(Routes.ALL_IN_ONE_IMPORT)
+                            },
+                            onOpenSkillLevels = {
+                                skillsRatesHubTab = SkillsRatesHubTab.SKILLS
+                                navController.navigate(Routes.SKILL_LEVELS)
+                            },
                             onOpenActualRates = {
                                 navController.navigate(Routes.rateSheets(defaultFirmIdForCreate, SalarySheetType.ACTUAL, selectedSite))
                             },
@@ -1233,6 +1447,15 @@ fun CrewBookApp(
                             onCancelUpdateCheck = updater::cancelCheck,
                             onOpenUpdateDialog = updater::reopenDialog,
                             onCleanSiteTypos = { viewModel.cleanSiteTyposAndVerifyFirms(manual = true) },
+                            onAddFirm = { profile, fs, done ->
+                                viewModel.saveBusinessProfile(profile.id, profile) {
+                                    gstViewModel.saveFirmSettings(profile.id, fs)
+                                    done()
+                                }
+                            },
+                            onDeleteFirm = { firmId, companyName, onDeleted ->
+                                viewModel.deleteBusinessProfile(firmId, companyName, onDeleted)
+                            },
                             themeMode = userPrefs.themeMode,
                             onThemeModeChange = onThemeModeChange,
                             localBackupBusy = localBackupBusy,
@@ -1437,6 +1660,10 @@ fun CrewBookApp(
                             existingEmployee = null,
                             existingEmployees = employeesList,
                             skillLevels = skillLevels,
+                            customComponents = remember(deductionConfigs, defaultFirmIdForCreate) {
+                                val docId = com.example.data.model.DeductionConfig.docIdFor(defaultFirmIdForCreate, SalarySheetType.COMPLIANCE)
+                                deductionConfigs.firstOrNull { it.id == docId }?.customComponentsList().orEmpty()
+                            },
                             prefillCandidate = candidateForHire,
                             suggestedEmpCode = remember(employeesList, defaultFirmIdForCreate, firms) {
                                 val f = firms.firstOrNull { it.id == defaultFirmIdForCreate }
@@ -1526,6 +1753,11 @@ fun CrewBookApp(
                             existingDocs = empDocs,
                             skillLevels = skillLevels,
                             initialComplianceBreakup = employee?.let { empCompBreakups[it.id] ?: skillLevels.firstOrNull { sk -> sk.id == it.skillLevelId }?.complianceBreakup },
+                            customComponents = remember(deductionConfigs, employee?.firmId, defaultFirmIdForCreate) {
+                                val fid = employee?.firmId?.takeIf { it.isNotBlank() } ?: defaultFirmIdForCreate
+                                val docId = com.example.data.model.DeductionConfig.docIdFor(fid, SalarySheetType.COMPLIANCE)
+                                deductionConfigs.firstOrNull { it.id == docId }?.customComponentsList().orEmpty()
+                            },
                             suggestedEmpCode = remember(employeesList, employee?.firmId, defaultFirmIdForCreate, firms) {
                                 val targetFid = employee?.firmId?.takeIf { it.isNotBlank() } ?: defaultFirmIdForCreate
                                 val f = firms.firstOrNull { it.id == targetFid }
@@ -1714,56 +1946,106 @@ fun CrewBookApp(
                         val firmArg = backStackEntry.arguments?.getString("firmId")?.let { Uri.decode(it) } ?: defaultFirmIdForCreate
                         val siteArg = backStackEntry.arguments?.getString("site")?.let { Uri.decode(it) } ?: DefaultSites.ALL_SITES
                         val firmObj = firms.firstOrNull { it.id == firmArg } ?: firms.firstOrNull() ?: DefaultFirms.list.first()
-                        SiteCommandCenterScreen(
-                            firm = firmObj,
-                            siteLocation = siteArg,
-                            employees = employeesList,
-                            attendanceRecords = attendanceRecords,
-                            slips = slipsList,
-                            deductionConfigs = deductionConfigs,
-                            advances = advances,
-                            monthlyBillings = monthlyBillings,
-                            siteExpenses = siteExpenses,
-                            ppeIssues = ppeIssues,
-                            jobRequisitions = jobRequisitions,
-                            onBack = { navController.popBackStack() },
-                            onOpenCrew = { fId, site ->
-                                viewModel.setSelectedFirm(fId)
-                                viewModel.setSelectedSite(site)
-                                viewModel.setEmployeeFilter(EmployeeFilter.ACTIVE)
-                                navController.navigate(Routes.EMPLOYEES)
-                            },
-                            onOpenRateSheets = { fId, site, sheetType ->
-                                navController.navigate(Routes.rateSheets(fId, sheetType, site))
-                            },
-                            onOpenAttendanceUpload = { fId, site, monthYear, mode ->
-                                navController.navigate(Routes.attendanceUpload(fId, monthYear, mode, site))
-                            },
-                            onOpenSalarySheets = { fId, site ->
-                                viewModel.setSelectedFirm(fId)
-                                viewModel.setSelectedSite(site)
-                                navController.navigate(Routes.SHEETS)
-                            },
-                            onOpenSlips = { fId, site, monthYear ->
-                                viewModel.setSelectedFirm(fId)
-                                viewModel.setSelectedSite(site)
-                                viewModel.setSlipMonthFilter(monthYear)
-                                navController.navigate(Routes.SLIPS)
-                            },
-                            onOpenSlipGenerator = { fId, site ->
-                                viewModel.setSelectedFirm(fId)
-                                viewModel.setSelectedSite(site)
-                                navController.navigate(Routes.slipGenerator())
-                            },
-                            onOpenBankPayout = { fId, site, monthYear ->
-                                navController.navigate(Routes.bankPayout(fId, site, monthYear))
-                            },
-                            onOpenAdvances = { navController.navigate(Routes.advances()) },
-                            onOpenSiteProfit = { navController.navigate(Routes.SITE_PROFIT) },
-                            onOpenPpeLog = { navController.navigate(Routes.ppeLog()) },
-                            onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
-                            onOpenEmployee = { empId -> navController.navigate(Routes.employeeDetail(empId)) }
-                        )
+                        val unretPpe = remember(ppeIssues) { ppeIssues.count { it.statusEnum == PpeStatus.ISSUED } }
+                        val openInc = remember(siteIncidents) { siteIncidents.count { it.statusEnum != IncidentStatus.CLOSED } }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            HubTabStrip(
+                                tabs = listOf(
+                                    HubTabItem(SiteOpsHubTab.OVERVIEW.key, SiteOpsHubTab.OVERVIEW.label),
+                                    HubTabItem(SiteOpsHubTab.PPE.key, SiteOpsHubTab.PPE.label, badgeCount = unretPpe),
+                                    HubTabItem(SiteOpsHubTab.SAFETY.key, SiteOpsHubTab.SAFETY.label, badgeCount = openInc, isAlertBadge = openInc > 0)
+                                ),
+                                selectedId = siteOpsHubTab.key,
+                                onSelect = { key ->
+                                    haptics.tap()
+                                    siteOpsHubTab = SiteOpsHubTab.entries.firstOrNull { it.key == key } ?: SiteOpsHubTab.OVERVIEW
+                                },
+                                testTagPrefix = "site_ops_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (siteOpsHubTab) {
+                                    SiteOpsHubTab.OVERVIEW -> SiteCommandCenterScreen(
+                                        firm = firmObj,
+                                        siteLocation = siteArg,
+                                        employees = employeesList,
+                                        attendanceRecords = attendanceRecords,
+                                        slips = slipsList,
+                                        deductionConfigs = deductionConfigs,
+                                        advances = advances,
+                                        monthlyBillings = monthlyBillings,
+                                        siteExpenses = siteExpenses,
+                                        ppeIssues = ppeIssues,
+                                        jobRequisitions = jobRequisitions,
+                                        onBack = { navController.popBackStack() },
+                                        onOpenCrew = { fId, site ->
+                                            viewModel.setSelectedFirm(fId)
+                                            viewModel.setSelectedSite(site)
+                                            viewModel.setEmployeeFilter(EmployeeFilter.ACTIVE)
+                                            navController.navigate(Routes.EMPLOYEES)
+                                        },
+                                        onOpenRateSheets = { fId, site, sheetType ->
+                                            skillsRatesHubTab = SkillsRatesHubTab.RATE_SHEET
+                                            navController.navigate(Routes.rateSheets(fId, sheetType, site))
+                                        },
+                                        onOpenAttendanceUpload = { fId, site, monthYear, mode ->
+                                            navController.navigate(Routes.attendanceUpload(fId, monthYear, mode, site))
+                                        },
+                                        onOpenSalarySheets = { fId, site ->
+                                            viewModel.setSelectedFirm(fId)
+                                            viewModel.setSelectedSite(site)
+                                            payrollHubTab = PayrollHubTab.SHEETS
+                                            navController.navigate(Routes.SHEETS)
+                                        },
+                                        onOpenSlips = { fId, site, monthYear ->
+                                            viewModel.setSelectedFirm(fId)
+                                            viewModel.setSelectedSite(site)
+                                            viewModel.setSlipMonthFilter(monthYear)
+                                            payrollHubTab = PayrollHubTab.SLIPS
+                                            navController.navigate(Routes.SHEETS)
+                                        },
+                                        onOpenSlipGenerator = { fId, site ->
+                                            viewModel.setSelectedFirm(fId)
+                                            viewModel.setSelectedSite(site)
+                                            navController.navigate(Routes.slipGenerator())
+                                        },
+                                        onOpenBankPayout = { fId, site, monthYear ->
+                                            navController.navigate(Routes.bankPayout(fId, site, monthYear))
+                                        },
+                                        onOpenAdvances = {
+                                            payrollHubTab = PayrollHubTab.ADVANCES
+                                            navController.navigate(Routes.SHEETS)
+                                        },
+                                        onOpenSiteProfit = {
+                                            billingHubTab = BillingHubTab.SITE_PROFIT
+                                            navController.navigate(Routes.GST_BILLING)
+                                        },
+                                        onOpenPpeLog = { siteOpsHubTab = SiteOpsHubTab.PPE },
+                                        onOpenHiringBoard = { navController.navigate(Routes.HIRING_BOARD) },
+                                        onOpenEmployee = { empId -> navController.navigate(Routes.employeeDetail(empId)) }
+                                    )
+                                    SiteOpsHubTab.PPE -> PpeLogScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        issues = ppeIssues,
+                                        initialFirmId = firmArg,
+                                        preselectedEmployeeId = null,
+                                        isSaving = isSaving,
+                                        onBack = { siteOpsHubTab = SiteOpsHubTab.OVERVIEW },
+                                        onSaveIssue = { issue -> viewModel.savePpeIssue(issue) },
+                                        onDeleteIssue = { id -> viewModel.deletePpeIssue(id) }
+                                    )
+                                    SiteOpsHubTab.SAFETY -> ModuleScaffold(title = "Site Safety & HSE Register", onBack = { siteOpsHubTab = SiteOpsHubTab.OVERVIEW }) {
+                                        SiteIncidentsScreen(
+                                            firms = firms,
+                                            employees = employeesList,
+                                            incidents = siteIncidents,
+                                            onSaveIncident = lifecycleViewModel::saveSiteIncident,
+                                            onDeleteIncident = lifecycleViewModel::deleteSiteIncident
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     composable(
@@ -1888,16 +2170,66 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.GST_BILLING) {
-                        ModuleScaffold(title = "Invoices, Books & Stock", onBack = { navController.popBackStack() }) {
-                            GstBillingScreen(
-                                viewModel = gstViewModel,
-                                snapshot = gstSnapshot,
-                                selectedTab = gstSelectedTab,
-                                firms = firms,
-                                salarySlips = slipsList,
-                                currentMonthKey = currentMonthKey,
-                                isBusy = gstIsBusy
+                        val overdueRaCount = remember(raBills) {
+                            val today = PayrollFormatters.todayIso()
+                            raBills.count { it.statusEnum != RaBillStatus.PAID && it.dueDate.isNotBlank() && it.dueDate < today }
+                        }
+                        val overdueInvCount = remember(gstKpis) { gstKpis.overdueCount + gstKpis.lowStockCount }
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            HubTabStrip(
+                                tabs = listOf(
+                                    HubTabItem(BillingHubTab.DOCUMENTS.key, BillingHubTab.DOCUMENTS.label, badgeCount = overdueInvCount, isAlertBadge = overdueInvCount > 0),
+                                    HubTabItem(BillingHubTab.RA_BILLS.key, BillingHubTab.RA_BILLS.label, badgeCount = overdueRaCount, isAlertBadge = overdueRaCount > 0),
+                                    HubTabItem(BillingHubTab.SITE_PROFIT.key, BillingHubTab.SITE_PROFIT.label)
+                                ),
+                                selectedId = billingHubTab.key,
+                                onSelect = { key ->
+                                    haptics.tap()
+                                    billingHubTab = BillingHubTab.entries.firstOrNull { it.key == key } ?: BillingHubTab.DOCUMENTS
+                                },
+                                testTagPrefix = "billing_hub_tab"
                             )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (billingHubTab) {
+                                    BillingHubTab.DOCUMENTS -> GstBillingScreen(
+                                        viewModel = gstViewModel,
+                                        snapshot = gstSnapshot,
+                                        selectedTab = gstSelectedTab,
+                                        firms = firms,
+                                        salarySlips = slipsList,
+                                        currentMonthKey = currentMonthKey,
+                                        isBusy = gstIsBusy,
+                                        onAddFirm = { profile, fs, done ->
+                                            viewModel.saveBusinessProfile(profile.id, profile) {
+                                                gstViewModel.saveFirmSettings(profile.id, fs)
+                                                done()
+                                            }
+                                        }
+                                    )
+                                    BillingHubTab.RA_BILLS -> RaBillsScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        attendance = attendanceRecords,
+                                        configs = deductionConfigs,
+                                        bills = raBills,
+                                        onSaveBill = lifecycleViewModel::saveRaBill,
+                                        onDeleteBill = lifecycleViewModel::deleteRaBill
+                                    )
+                                    BillingHubTab.SITE_PROFIT -> SiteProfitScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        slips = slipsList,
+                                        monthlyBillings = monthlyBillings,
+                                        siteExpenses = siteExpenses,
+                                        initialFirmId = selectedFirmId,
+                                        initialSite = selectedSite,
+                                        isSaving = isSaving,
+                                        onBack = { billingHubTab = BillingHubTab.DOCUMENTS },
+                                        onSaveExpense = { exp -> viewModel.saveSiteExpense(exp) },
+                                        onDeleteExpense = { id -> viewModel.deleteSiteExpense(id) }
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1928,13 +2260,54 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.COMPLIANCE_VAULT) {
-                        ModuleScaffold(title = "Compliance Calendar & Vault", onBack = { navController.popBackStack() }) {
-                            ComplianceVaultScreen(
-                                firms = firms,
-                                records = complianceRecords,
-                                onSaveRecord = lifecycleViewModel::saveComplianceRecord,
-                                onDeleteRecord = lifecycleViewModel::deleteComplianceRecord
-                            )
+                        val expCount = remember(complianceRecords) {
+                            complianceRecords.count { it.statusEnum != ComplianceRecordStatus.FILED && it.expiryDate.isNotBlank() }
+                        }
+                        ModuleScaffold(title = "Compliance Hub", onBack = { navController.popBackStack() }) {
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                HubTabStrip(
+                                    tabs = listOf(
+                                        HubTabItem(ComplianceHubTab.CHALLAN.key, ComplianceHubTab.CHALLAN.label),
+                                        HubTabItem(ComplianceHubTab.CLRA.key, ComplianceHubTab.CLRA.label),
+                                        HubTabItem(ComplianceHubTab.VAULT.key, ComplianceHubTab.VAULT.label, badgeCount = expCount, isAlertBadge = expCount > 0),
+                                        HubTabItem(ComplianceHubTab.BONUS.key, ComplianceHubTab.BONUS.label)
+                                    ),
+                                    selectedId = complianceHubTab.key,
+                                    onSelect = { key ->
+                                        haptics.tap()
+                                        complianceHubTab = ComplianceHubTab.entries.firstOrNull { it.key == key } ?: ComplianceHubTab.CHALLAN
+                                    },
+                                    testTagPrefix = "compliance_hub_tab"
+                                )
+                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    when (complianceHubTab) {
+                                        ComplianceHubTab.CHALLAN -> ChallanSummaryScreen(
+                                            firms = firms,
+                                            slips = slipsList,
+                                            initialFirmId = selectedFirmId,
+                                            onBack = { navController.popBackStack() }
+                                        )
+                                        ComplianceHubTab.CLRA -> ClraRegistersScreen(
+                                            firms = firms,
+                                            employees = employeesList,
+                                            attendance = attendanceRecords,
+                                            advances = advances,
+                                            configs = deductionConfigs
+                                        )
+                                        ComplianceHubTab.VAULT -> ComplianceVaultScreen(
+                                            firms = firms,
+                                            records = complianceRecords,
+                                            onSaveRecord = lifecycleViewModel::saveComplianceRecord,
+                                            onDeleteRecord = lifecycleViewModel::deleteComplianceRecord
+                                        )
+                                        ComplianceHubTab.BONUS -> BonusGratuityScreen(
+                                            firms = firms,
+                                            employees = employeesList,
+                                            attendance = attendanceRecords
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -2055,66 +2428,173 @@ fun CrewBookApp(
                     }
 
                     composable(Routes.ALL_IN_ONE_IMPORT) {
-                        AllInOneImportScreen(
-                            firms = firms,
-                            employees = employeesList,
-                            attendanceRecords = attendanceRecords,
-                            skillLevels = skillLevels,
-                            initialFirmId = defaultFirmIdForCreate,
-                            initialSite = selectedSite,
-                            isSaving = isSaving,
-                            onBack = { navController.popBackStack() },
-                            onCommitRows = { targetFirm, targetSite, targetMonth, rows, onResult ->
-                                viewModel.applyAllInOneImport(
-                                    targetFirm = targetFirm,
-                                    targetSite = targetSite,
-                                    targetMonthYear = targetMonth,
-                                    rows = rows,
-                                    onResult = onResult
-                                )
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            HubTabStrip(
+                                tabs = listOf(
+                                    HubTabItem(ImportHubTab.ALL_IN_ONE.key, ImportHubTab.ALL_IN_ONE.label),
+                                    HubTabItem(ImportHubTab.ATTENDANCE.key, ImportHubTab.ATTENDANCE.label),
+                                    HubTabItem(ImportHubTab.ECR.key, ImportHubTab.ECR.label)
+                                ),
+                                selectedId = importHubTab.key,
+                                onSelect = { key ->
+                                    haptics.tap()
+                                    importHubTab = ImportHubTab.entries.firstOrNull { it.key == key } ?: ImportHubTab.ALL_IN_ONE
+                                },
+                                testTagPrefix = "import_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (importHubTab) {
+                                    ImportHubTab.ALL_IN_ONE -> AllInOneImportScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        attendanceRecords = attendanceRecords,
+                                        skillLevels = skillLevels,
+                                        initialFirmId = defaultFirmIdForCreate,
+                                        initialSite = selectedSite,
+                                        isSaving = isSaving,
+                                        onBack = { navController.popBackStack() },
+                                        onCommitRows = { targetFirm, targetSite, targetMonth, rows, onResult ->
+                                            viewModel.applyAllInOneImport(
+                                                targetFirm = targetFirm,
+                                                targetSite = targetSite,
+                                                targetMonthYear = targetMonth,
+                                                rows = rows,
+                                                onResult = onResult
+                                            )
+                                        }
+                                    )
+                                    ImportHubTab.ATTENDANCE -> AttendanceUploadScreen(
+                                        firms = firms,
+                                        employees = employeesList,
+                                        attendanceRecords = attendanceRecords,
+                                        deductionConfigs = deductionConfigs,
+                                        initialFirmId = defaultFirmIdForCreate,
+                                        initialSite = selectedSite,
+                                        initialMonthYear = currentMonthKey,
+                                        initialMode = AttendanceUploadMode.MANDAYS,
+                                        isSaving = isSaving,
+                                        onBack = { navController.popBackStack() },
+                                        onExportTemplate = { firm, monthYear, mode, site ->
+                                            viewModel.exportAttendanceTemplate(context, firm, monthYear, mode, site)
+                                        },
+                                        onImportAttendance = { firm, monthYear, mode, rows, treatAmbiguousAsHours, site, onDone ->
+                                            viewModel.importAttendanceUpload(
+                                                firm = firm,
+                                                monthYear = monthYear,
+                                                mode = mode,
+                                                rows = rows,
+                                                treatAmbiguousOtAsHours = treatAmbiguousAsHours,
+                                                siteLocation = site,
+                                                onComplete = onDone
+                                            )
+                                        }
+                                    )
+                                    ImportHubTab.ECR -> EcrImportScreen(
+                                        firms = firms,
+                                        initialFirmId = defaultFirmIdForCreate,
+                                        existingEmployees = employeesList,
+                                        isSaving = isSaving,
+                                        onBack = { navController.popBackStack() },
+                                        onImport = { firm, siteLocation, entries, mergeDupes, useWages ->
+                                            viewModel.importEcrEntries(
+                                                targetFirm = firm,
+                                                targetSiteLocation = siteLocation,
+                                                entries = entries,
+                                                updateDuplicates = mergeDupes,
+                                                importGrossWagesAsBase = useWages
+                                            ) {
+                                                viewModel.setSelectedFirm(firm.id)
+                                                navController.navigate(Routes.EMPLOYEES) {
+                                                    popUpTo(Routes.DASHBOARD) { saveState = true }
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
-                        )
+                        }
                     }
 
                     composable(Routes.SKILL_LEVELS) {
-                        SkillLevelsScreen(
-                            skillLevels = skillLevels,
-                            employees = employeesList,
-                            empCompBreakups = empCompBreakups,
-                            firms = firms,
-                            initialFirmId = selectedFirmId,
-                            initialSite = selectedSite,
-                            isSaving = isSaving,
-                            onBack = { navController.popBackStack() },
-                            onSaveSkill = { skill, syncAssigned, applyActual, applyCompliance, onDone ->
-                                viewModel.saveSkillLevel(
-                                    skill = skill,
-                                    syncAssignedWorkers = syncAssigned,
-                                    applyActualRates = applyActual,
-                                    applyComplianceRates = applyCompliance,
-                                    onDone = onDone
-                                )
-                            },
-                            onDeleteSkill = viewModel::deleteSkillLevel,
-                            onSeedDefaults = { firmId, siteLocation ->
-                                viewModel.seedDefaultSkillLevels(firmId, siteLocation)
-                            },
-                            onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
-                                viewModel.assignSkillLevelToEmployees(
-                                    employeeIds = empIds,
-                                    skill = skill,
-                                    applyActualRates = applyActual,
-                                    applyComplianceRates = applyCompliance,
-                                    updateDesignation = false,
-                                    onDone = onDone
-                                )
-                            },
-                            onAddSiteToFirm = { firmId, siteName ->
-                                firms.firstOrNull { it.id == firmId }?.let { firm ->
-                                    viewModel.addSiteToFirm(firm, siteName)
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            HubTabStrip(
+                                tabs = listOf(
+                                    HubTabItem(SkillsRatesHubTab.SKILLS.key, SkillsRatesHubTab.SKILLS.label),
+                                    HubTabItem(SkillsRatesHubTab.RATE_SHEET.key, SkillsRatesHubTab.RATE_SHEET.label)
+                                ),
+                                selectedId = skillsRatesHubTab.key,
+                                onSelect = { key ->
+                                    haptics.tap()
+                                    skillsRatesHubTab = SkillsRatesHubTab.entries.firstOrNull { it.key == key } ?: SkillsRatesHubTab.SKILLS
+                                },
+                                testTagPrefix = "skills_hub_tab"
+                            )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                when (skillsRatesHubTab) {
+                                    SkillsRatesHubTab.SKILLS -> SkillLevelsScreen(
+                                        skillLevels = skillLevels,
+                                        employees = employeesList,
+                                        empCompBreakups = empCompBreakups,
+                                        customComponents = remember(deductionConfigs, selectedFirmId, firms) {
+                                            val fid = selectedFirmId.takeIf { it.isNotBlank() && it != DefaultFirms.ALL_FIRMS_ID }
+                                                ?: firms.firstOrNull()?.id ?: DefaultFirms.UTILITY_ID
+                                            val docId = com.example.data.model.DeductionConfig.docIdFor(fid, SalarySheetType.COMPLIANCE)
+                                            deductionConfigs.firstOrNull { it.id == docId }?.customComponentsList().orEmpty()
+                                        },
+                                        firms = firms,
+                                        initialFirmId = selectedFirmId,
+                                        initialSite = selectedSite,
+                                        isSaving = isSaving,
+                                        onBack = { navController.popBackStack() },
+                                        onSaveSkill = { skill, syncAssigned, applyActual, applyCompliance, onDone ->
+                                            viewModel.saveSkillLevel(
+                                                skill = skill,
+                                                syncAssignedWorkers = syncAssigned,
+                                                applyActualRates = applyActual,
+                                                applyComplianceRates = applyCompliance,
+                                                onDone = onDone
+                                            )
+                                        },
+                                        onDeleteSkill = viewModel::deleteSkillLevel,
+                                        onSeedDefaults = { firmId, siteLocation ->
+                                            viewModel.seedDefaultSkillLevels(firmId, siteLocation)
+                                        },
+                                        onAssignSkillToEmployees = { empIds, skill, applyActual, applyCompliance, onDone ->
+                                            viewModel.assignSkillLevelToEmployees(
+                                                employeeIds = empIds,
+                                                skill = skill,
+                                                applyActualRates = applyActual,
+                                                applyComplianceRates = applyCompliance,
+                                                updateDesignation = false,
+                                                onDone = onDone
+                                            )
+                                        },
+                                        onAddSiteToFirm = { firmId, siteName ->
+                                            firms.firstOrNull { it.id == firmId }?.let { firm ->
+                                                viewModel.addSiteToFirm(firm, siteName)
+                                            }
+                                        }
+                                    )
+                                    SkillsRatesHubTab.RATE_SHEET -> RateSheetScreen(
+                                        firms = firms,
+                                        initialFirmId = defaultFirmIdForCreate,
+                                        initialSite = selectedSite,
+                                        initialSheetType = SalarySheetType.ACTUAL,
+                                        employees = employeesList,
+                                        skillLevels = skillLevels,
+                                        isSaving = isSaving,
+                                        onBack = { skillsRatesHubTab = SkillsRatesHubTab.SKILLS },
+                                        onExportTemplate = { firm, sheetType, site ->
+                                            viewModel.exportRateTemplate(context, firm, sheetType, site)
+                                        },
+                                        onImportRates = { firm, sheetType, rows, site ->
+                                            viewModel.importRateSheet(firm, sheetType, rows, site) {}
+                                        }
+                                    )
                                 }
                             }
-                        )
+                        }
                     }
                 }
                 }

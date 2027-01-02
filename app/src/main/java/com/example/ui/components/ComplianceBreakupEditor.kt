@@ -28,13 +28,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.ComplianceWageBreakup
+import com.example.data.model.CustomWageComponent
 import com.example.data.model.PayrollFormatters
 import com.example.ui.theme.JetBrainsMono
 import kotlin.math.abs
 
 /**
- * Editable state strings for the 7 daily Compliance Wage Breakup sub-sections:
- * BASIC, DA, HRA, TEA/CANTEEN, CONVEYANCE, WASHING, LEAVE WITH WAGES.
+ * Editable state strings for the 7 standard daily Compliance Wage Breakup sub-sections
+ * plus any user-defined custom compliance components configured in Statutory Rules.
  */
 data class ComplianceBreakupDraft(
     val basic: String = "",
@@ -43,17 +44,24 @@ data class ComplianceBreakupDraft(
     val teaCanteen: String = "",
     val conveyance: String = "",
     val washing: String = "",
-    val leaveWithWages: String = ""
+    val leaveWithWages: String = "",
+    val custom: Map<String, String> = emptyMap()
 ) {
-    fun toBreakup(): ComplianceWageBreakup = ComplianceWageBreakup(
-        basic = basic.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        da = da.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        hra = hra.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        teaCanteen = teaCanteen.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        conveyance = conveyance.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        washing = washing.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
-        leaveWithWages = leaveWithWages.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
-    ).sanitized()
+    fun toBreakup(): ComplianceWageBreakup {
+        val customVals = custom.mapValues { (_, v) ->
+            v.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        }.filterValues { it > 0.0 }
+        return ComplianceWageBreakup(
+            basic = basic.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            da = da.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            hra = hra.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            teaCanteen = teaCanteen.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            conveyance = conveyance.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            washing = washing.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            leaveWithWages = leaveWithWages.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0,
+            customAmounts = customVals
+        ).sanitized()
+    }
 
     val total: Double get() = toBreakup().total
 
@@ -67,7 +75,8 @@ data class ComplianceBreakupDraft(
                 teaCanteen = fmt(bk.teaCanteen),
                 conveyance = fmt(bk.conveyance),
                 washing = fmt(bk.washing),
-                leaveWithWages = fmt(bk.leaveWithWages)
+                leaveWithWages = fmt(bk.leaveWithWages),
+                custom = bk.customAmounts.filterValues { it > 0.0 }.mapValues { (_, v) -> fmt(v) }
             )
         }
     }
@@ -91,7 +100,8 @@ fun ComplianceBreakupEditorSection(
     onDraftChange: (ComplianceBreakupDraft) -> Unit,
     previouslyAssignedDailyRate: Double,
     modifier: Modifier = Modifier,
-    unitLabel: String = "/day"
+    unitLabel: String = "/day",
+    customComponents: List<CustomWageComponent> = emptyList()
 ) {
     val total = draft.total
     val diff = total - previouslyAssignedDailyRate
@@ -161,6 +171,40 @@ fun ComplianceBreakupEditorSection(
             onValueChange = { onDraftChange(draft.copy(leaveWithWages = filterDecimal(it))) },
             modifier = Modifier.fillMaxWidth().testTag("comp_breakup_leave")
         )
+
+        if (customComponents.isNotEmpty()) {
+            Text(
+                text = "Custom Compliance Components",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.secondary
+            )
+            customComponents.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    pair.forEach { comp ->
+                        val flags = buildList {
+                            if (comp.includeInPf) add("PF")
+                            if (comp.includeInEsi) add("ESI")
+                        }.joinToString("/")
+                        val lbl = if (flags.isNotEmpty()) "${comp.label} ($flags)" else comp.label
+                        BreakupNumField(
+                            label = "$lbl (₹)",
+                            value = draft.custom[comp.id].orEmpty(),
+                            onValueChange = { raw ->
+                                val nextMap = draft.custom.toMutableMap()
+                                val clean = filterDecimal(raw)
+                                if (clean.isEmpty()) nextMap.remove(comp.id) else nextMap[comp.id] = clean
+                                onDraftChange(draft.copy(custom = nextMap))
+                            },
+                            modifier = Modifier.weight(1f).testTag("comp_breakup_custom_${comp.id}")
+                        )
+                    }
+                    if (pair.size == 1) {
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(12.dp),

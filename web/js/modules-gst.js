@@ -1,4 +1,4 @@
-// CrewBook v5.0 — Desktop Invoices, Books of Account & Material Stock Workspace
+// CrewBook v5.1 — Desktop Invoices, Books of Account & Material Stock Workspace
 import {
   GST_DOC_ID_SETTINGS,
   GST_DOC_ID_PARTIES,
@@ -55,6 +55,7 @@ import {
   renderPurchasesPanel,
   renderDebitNotesPanel
 } from "./modules-gst-trader.js";
+import { openAddFirmModal } from "./modules-admin.js";
 
 let activeSubTab = "docs";
 let docTypeFilter = "ALL";
@@ -85,14 +86,54 @@ function ensureEditorStyles() {
     document.head.appendChild(st);
   }
   st.textContent = `
-    .fg-split{display:grid;grid-template-columns:minmax(360px,1.04fr) minmax(380px,1fr);gap:16px;align-items:start}
-    .fg-split-form{max-height:78vh;overflow:auto;padding-right:6px}
-    .fg-split-preview{position:sticky;top:0;max-height:78vh;overflow:auto;background:#e7e5e4;border-radius:10px;padding:10px 12px;border:1px solid #d6d3d1}
-    .fg-preview-scale{transform-origin:top center}
-    .fg-line-card{border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px;background:var(--surface,rgba(255,255,255,0.02))}
+    .fg-studio{display:flex;flex-direction:column;height:calc(94vh - 16px);max-height:920px;background:#f1f5f9;border-radius:14px;overflow:hidden;color:#0f172a;font-family:"Inter","Helvetica Neue",Arial,sans-serif}
+    .fg-studio-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fff;border-bottom:1px solid #e2e8f0;flex-wrap:wrap;z-index:10;position:relative}
+    .fg-studio-bar-l{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+    .fg-sbtn{display:inline-flex;align-items:center;gap:5px;padding:6px 11px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#1e293b;font-size:12px;font-weight:600;cursor:pointer;line-height:1.2;transition:background .12s,border-color .12s}
+    .fg-sbtn:hover{background:#f8fafc;border-color:#94a3b8}
+    .fg-sbtn.primary{background:#2563eb;border-color:#2563eb;color:#fff}
+    .fg-sbtn.primary:hover{background:#1d4ed8}
+    .fg-sbtn.wa{background:#16a34a;border-color:#16a34a;color:#fff}
+    .fg-sbtn.wa:hover{background:#15803d}
+    .fg-draft-pill{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid #fcd34d;background:#fef3c7;color:#92400e}
+    .fg-draft-pill.ready{border-color:#86efac;background:#dcfce7;color:#166534}
+    .fg-draft-dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+    .fg-total-pill{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:999px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a;font-size:12.5px;font-weight:700;font-variant-numeric:tabular-nums}
+    .fg-studio-body{flex:1;display:grid;grid-template-columns:minmax(420px,1.06fr) minmax(420px,1fr);min-height:0;overflow:hidden}
+    .fg-studio-body.no-preview{grid-template-columns:1fr}
+    .fg-studio-left{overflow-y:auto;padding:16px 18px 28px;display:flex;flex-direction:column;gap:14px}
+    .fg-studio-right{overflow-y:auto;background:#e8edf2;border-left:1px solid #cbd5e1;padding:14px 18px 28px;display:flex;flex-direction:column;align-items:center;gap:12px}
+    .fg-card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px 18px;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+    .fg-card-hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:8px}
+    .fg-card-title{font-size:14px;font-weight:700;color:#1d4ed8;letter-spacing:-.01em}
+    .fg-lbl-sm{display:block;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#64748b;margin-bottom:5px}
+    .fg-in{width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:12.5px;color:#0f172a;background:#fff;outline:none;transition:border-color .12s,box-shadow .12s}
+    .fg-in:focus{border-color:#2563eb;box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+    .fg-in.mono{font-family:"JetBrains Mono",ui-monospace,monospace;font-variant-numeric:tabular-nums}
+    .fg-seg{display:inline-flex;border:1px solid #cbd5e1;border-radius:999px;padding:2px;background:#f8fafc;gap:2px}
+    .fg-seg button{border:none;background:transparent;padding:5px 12px;border-radius:999px;font-size:11.5px;font-weight:600;color:#475569;cursor:pointer}
+    .fg-seg button.active{background:#2563eb;color:#fff;box-shadow:0 1px 2px rgba(37,99,235,.25)}
+    .fg-hint{font-size:11px;font-style:italic;color:#64748b;margin-top:6px}
+    .fg-collapse-btn{display:inline-flex;align-items:center;gap:5px;border:none;background:transparent;color:#334155;font-size:12px;font-weight:700;padding:4px 0;cursor:pointer}
+    .fg-collapse-btn:hover{color:#1d4ed8}
+    .fg-line-box{border:1px solid #e2e8f0;border-radius:10px;padding:10px;margin-bottom:8px;background:#fcfdff}
+    .fg-line-grid{display:grid;grid-template-columns:minmax(150px,1.9fr) minmax(66px,.75fr) minmax(54px,.55fr) minmax(70px,.7fr) minmax(72px,.8fr) minmax(64px,.65fr);gap:6px;align-items:end}
+    .fg-line-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:7px;flex-wrap:wrap}
+    .fg-chip-btn{border:1px solid #cbd5e1;background:#fff;color:#475569;border-radius:999px;padding:3px 9px;font-size:10.5px;font-weight:600;cursor:pointer}
+    .fg-chip-btn:hover,.fg-chip-btn.active{border-color:#2563eb;color:#1d4ed8;background:#eff6ff}
+    .fg-add-dashed{display:inline-flex;align-items:center;gap:6px;border:1.5px dashed #60a5fa;background:#eff6ff;color:#1d4ed8;border-radius:8px;padding:7px 14px;font-size:12px;font-weight:700;cursor:pointer}
+    .fg-add-dashed:hover{background:#dbeafe}
+    .fg-day-pill{border:1px solid #cbd5e1;background:#f8fafc;color:#334155;border-radius:999px;padding:2px 9px;font-size:10.5px;font-weight:600;cursor:pointer}
+    .fg-day-pill:hover{border-color:#2563eb;color:#1d4ed8;background:#eff6ff}
+    .fg-pv-toolbar{display:inline-flex;align-items:center;gap:8px;background:#fff;border:1px solid #e2e8f0;border-radius:999px;padding:5px 12px;box-shadow:0 2px 6px rgba(15,23,42,.06);font-size:11.5px;color:#334155;position:sticky;top:0;z-index:5}
+    .fg-pv-toolbar button{border:1px solid #e2e8f0;background:#fff;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:600;color:#334155;cursor:pointer}
+    .fg-pv-toolbar button.active{background:#dbeafe;border-color:#60a5fa;color:#1d4ed8}
+    .fg-pv-stage{width:100%;display:flex;justify-content:center;padding-bottom:24px}
+    .fg-preview-scale{transform-origin:top center;width:794px;max-width:none;box-shadow:0 12px 30px rgba(15,23,42,.12);border-radius:4px;background:#fff}
+    .fg-popover{position:absolute;top:52px;right:16px;width:320px;max-width:92vw;background:#fff;border:1px solid #cbd5e1;border-radius:12px;padding:14px;box-shadow:0 16px 36px rgba(15,23,42,.18);z-index:40}
     .fg-num-badge{display:inline-flex;align-items:center;gap:6px;padding:6px 12px;border-radius:8px;background:#f5f5f4;border:1px solid #d6d3d1;color:#1c1917;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:800;font-size:15px}
     .fg-toggle-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;margin-top:8px}
-    .fg-check{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;user-select:none}
+    .fg-check{display:flex;align-items:center;gap:7px;font-size:12px;cursor:pointer;user-select:none;color:#334155}
     .fg-swatch-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
     .fg-swatch{width:22px;height:22px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0;transition:transform .12s}
     .fg-swatch:hover{transform:scale(1.1)}
@@ -100,7 +141,7 @@ function ensureEditorStyles() {
     .fg-type-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:11.5px;font-weight:700;cursor:pointer;border:1px solid rgba(255,255,255,0.28);background:rgba(255,255,255,0.12);color:#fff}
     .fg-type-pill.trader{background:rgba(16,185,129,0.28);border-color:rgba(110,231,183,0.65)}
     .fg-act-strip{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
-    @media (max-width:1060px){.fg-split{grid-template-columns:1fr}.fg-split-form,.fg-split-preview{max-height:none;position:static}}
+    @media (max-width:1120px){.fg-studio-body{grid-template-columns:1fr}.fg-studio-right{border-left:none;border-top:1px solid #cbd5e1}.fg-line-grid{grid-template-columns:1fr 1fr}}
     ${MINIMALIST_INVOICE_CSS}
   `;
 }
@@ -244,11 +285,27 @@ export function renderGstBilling(el, ctx) {
 
   if (!trader && itemsSubView !== "catalog") itemsSubView = "catalog";
 
+  const activeFirmId = activeFirm?.id || "";
+  const firmDocsAll = (gst.documents || []).filter((d) => !activeFirmId || d.firmId === activeFirmId);
+  const firmPartiesAll = (gst.parties || []).filter((p) => !activeFirmId || p.firmId === activeFirmId);
+  const firmItemsAll = (gst.items || []).filter((i) => !activeFirmId || i.firmId === activeFirmId);
+  const firmPaymentsAll = (gst.payments || []).filter((p) => !activeFirmId || p.firmId === activeFirmId);
+
+  const unassignedCount =
+    (gst.documents || []).filter((d) => !d.firmId).length +
+    (gst.parties || []).filter((p) => !p.firmId).length +
+    (gst.items || []).filter((i) => !i.firmId).length +
+    (gst.payments || []).filter((p) => !p.firmId).length +
+    (gst.stockMovements || []).filter((s) => !s.firmId).length +
+    (gst.purchaseOrders || []).filter((p) => !p.firmId).length +
+    (gst.purchases || []).filter((b) => !b.firmId).length +
+    (gst.debitNotes || []).filter((d) => !d.firmId).length;
+
   const tabs = [
-    ["docs", `Invoices & Bills (${gst.documents.filter((d) => !activeFirm || !d.firmId || d.firmId === activeFirm.id).length})`],
-    ["parties", `Parties & Ledgers (${gst.parties.length})`],
-    ["items", trader ? `Items & Stock (${gst.items.length})` : `Services (${gst.items.filter((i) => i.type === "SERVICE").length || gst.items.length})`],
-    ["books", `Cash & Books (${gst.payments.length})`],
+    ["docs", `Invoices & Bills (${firmDocsAll.length})`],
+    ["parties", `Parties & Ledgers (${firmPartiesAll.length})`],
+    ["items", trader ? `Items & Stock (${firmItemsAll.length})` : `Services (${firmItemsAll.filter((i) => i.type === "SERVICE").length})`],
+    ["books", `Cash & Books (${firmPaymentsAll.length})`],
     ["settings", "Settings & Design"]
   ];
 
@@ -261,6 +318,7 @@ export function renderGstBilling(el, ctx) {
             <button type="button" class="fg-type-pill ${trader ? "trader" : ""}" id="gst-toggle-biztype" title="Switch firm between Service Provider (clean, no stock clutter) and Trader (full inventory, POs & debit notes)">
               ${trader ? "Trader · Stock ON" : "Service · Clean"} ⇄
             </button>
+            <button type="button" class="fg-type-pill" id="gst-hero-add-firm" title="Add another independent firm with isolated books & stock">+ Add Firm</button>
           </div>
           <div class="hero-num mono" data-count-inr="${kpis.totalBilledFy}">${fmtInr(kpis.totalBilledFy)}</div>
           <div style="display:flex;gap:18px;margin-top:8px;font-size:12.5px;flex-wrap:wrap">
@@ -285,12 +343,69 @@ export function renderGstBilling(el, ctx) {
       </div>
     </div>
 
+    ${unassignedCount > 0 && activeFirm ? `
+      <div class="card" style="padding:10px 14px;margin-bottom:12px;border-color:rgba(217,119,6,0.45);background:rgba(217,119,6,0.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <span style="font-size:12.5px"><b>${unassignedCount} legacy record(s)</b> have no firm assigned and are hidden to prevent mixing between firms.</span>
+        <button class="btn btn-sm btn-primary" id="gst-assign-unassigned">Assign to ${escHtml(activeFirm.shortCode || activeFirm.companyName)}</button>
+      </div>
+    ` : ""}
+
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
       ${tabs.map(([id, label]) => `<button class="btn btn-sm ${activeSubTab === id ? "btn-primary" : ""}" data-gtab="${id}">${escHtml(label)}</button>`).join("")}
     </div>
 
     <div id="gst-tab-body"></div>
   `;
+
+  el.querySelector("#gst-hero-add-firm").onclick = () => {
+    openAddFirmModal(ctx, (newFirm) => {
+      settingsFirmId = newFirm.id;
+      renderGstBilling(el, ctx);
+    });
+  };
+  el.querySelector("#gst-assign-unassigned")?.addEventListener("click", async () => {
+    if (!activeFirm) return;
+    const ok = await ctx.confirm({
+      title: `Assign ${unassignedCount} legacy record(s)?`,
+      message: `Moves all unassigned documents, parties, items, payments, stock logs, POs, purchases, and debit notes exclusively to "${activeFirm.companyName}".`,
+      confirmLabel: `Assign to ${activeFirm.shortCode || activeFirm.companyName}`
+    });
+    if (!ok) return;
+    const fid = activeFirm.id;
+    const byFy = {};
+    const touchedFy = new Set();
+    for (const d of gst.documents || []) {
+      const fy = d.fyKey || financialYearKey(d.issueDate);
+      if (!d.firmId) touchedFy.add(fy);
+      (byFy[fy] = byFy[fy] || []).push(d.firmId ? d : { ...d, firmId: fid, updatedAtMs: Date.now() });
+    }
+    for (const fy of touchedFy) {
+      await saveGstShard(ctx, shardDocIdForFy(fy), `GST Docs ${fy}`, "DOC", { v: 1, docs: byFy[fy] });
+    }
+    if ((gst.parties || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: gst.parties.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.items || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: gst.items.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.payments || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_PAYMENTS, "GST Payments", "PAY", { v: 1, payments: gst.payments.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.stockMovements || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_STOCK_LOG, "GST Stock Log", "STK", { v: 1, moves: gst.stockMovements.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.purchaseOrders || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_PURCHASE_ORDERS, "GST Purchase Orders", "PO", { v: 1, orders: gst.purchaseOrders.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.purchases || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_PURCHASES, "GST Purchases", "PUR", { v: 1, bills: gst.purchases.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    if ((gst.debitNotes || []).some((x) => !x.firmId)) {
+      await saveGstShard(ctx, GST_DOC_ID_DEBIT_NOTES, "GST Debit Notes", "DN", { v: 1, notes: gst.debitNotes.map((x) => x.firmId ? x : { ...x, firmId: fid }) });
+    }
+    ctx.toast(`Assigned ${unassignedCount} record(s) to ${activeFirm.companyName}.`, "ok");
+    renderGstBilling(el, ctx);
+  });
 
   el.querySelector("#gst-toggle-biztype").onclick = async () => {
     if (!activeFirm) return;
@@ -315,7 +430,7 @@ export function renderGstBilling(el, ctx) {
 }
 
 function renderDocsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader) {
-  const firmDocs = gst.documents.filter((d) => !activeFirm || !d.firmId || d.firmId === activeFirm.id);
+  const firmDocs = gst.documents.filter((d) => !activeFirm || d.firmId === activeFirm.id);
   const filtered = firmDocs.filter((d) => {
     if (docTypeFilter !== "ALL" && d.docType !== docTypeFilter) return false;
     const q = docSearch.trim().toLowerCase();
@@ -662,15 +777,35 @@ function openDocEditor(rootEl, ctx, initial = {}) {
   const initFy = financialYearKey(initIssue);
   const initDocType = initial.docType || "TAX_INVOICE";
   let docNumberTouched = Boolean(initial.docNumber);
-  let previewLayout = normalizeLayoutId(initFs.pdfTemplate || "minimal");
+  let previewLayout = normalizeLayoutId(initFs.pdfTemplate || "executive");
   let previewTheme = initFs.invoiceTheme || "warm_stone";
+  let previewZoom = 0.88;
+  let showPreview = true;
+  let showCustomise = false;
+  let showClientMore = Boolean(initial.partyGstin || initial.partyAddress || initial.partyEmail || initial.shippingAddress);
+  let showInvoiceMore = Boolean(initial.poNumber || initial.workDetails || initial.vehicleNumber || initial.dispatchedThrough || initial.destination || initial.notes || initial.customTerms || initial.siteLocation);
+  let showBillDiscount = Boolean(Number(initial.billDiscountValue) > 0);
+  let printDueDate = initFs.showDueDate !== false;
+  let printPos = initFs.showPlaceOfSupply !== false;
+  let invoiceFor = isFirmTrader(gst.settings, defaultFirm?.id) ? "GOODS" : "SERVICES";
+  if ((initial.lines || []).length > 1) {
+    const hasG = initial.lines.some((l) => l.itemType === "GOODS");
+    const hasS = initial.lines.some((l) => l.itemType === "SERVICE");
+    if (hasG && hasS) invoiceFor = "MIXED";
+    else if (hasG) invoiceFor = "GOODS";
+    else invoiceFor = "SERVICES";
+  }
   let receivedNow = 0;
-  let receivedMode = "UPI";
-  let showExtras = Boolean(
-    initial.partyGstin || initial.vehicleNumber || initial.transportMode || initial.dispatchFrom ||
-    initial.buyerOrderDate || initial.destination || initial.billDiscountValue ||
-    (initial.lines || []).some((l) => (Number(l.gstRate) || 0) > 0 || (Number(l.discountPct) || 0) > 0 || String(l.hsnSac || "").trim())
-  );
+  let receivedMode = "OTHER";
+  const openDescLines = new Set((initial.lines || []).map((l, i) => (l.description ? i : -1)).filter((i) => i >= 0));
+  const openDiscLines = new Set((initial.lines || []).map((l, i) => ((Number(l.discountPct) || 0) > 0 ? i : -1)).filter((i) => i >= 0));
+
+  const addDaysIso = (baseIso, days) => {
+    const dt = new Date((baseIso || today) + "T00:00:00");
+    if (Number.isNaN(dt.getTime())) return today;
+    dt.setDate(dt.getDate() + days);
+    return dt.toISOString().slice(0, 10);
+  };
 
   const working = {
     id: initial.id || "",
@@ -691,7 +826,7 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     shippingAddress: initial.shippingAddress || "",
     placeOfSupplyCode: initial.placeOfSupplyCode || initFs.stateCode || "27",
     issueDate: initIssue,
-    dueDate: initial.dueDate || new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10),
+    dueDate: initial.dueDate || "",
     poNumber: initial.poNumber || "",
     buyerOrderDate: initial.buyerOrderDate || "",
     dispatchedThrough: initial.dispatchedThrough || initial.transportMode || "",
@@ -704,51 +839,80 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     billDiscountValue: Number(initial.billDiscountValue) || 0,
     billDiscountBeforeGst: Boolean(initial.billDiscountBeforeGst),
     roundOffMode: initial.roundOffMode || initFs.roundOffMode || "nearest",
-    copyLabel: initial.copyLabel !== undefined ? initial.copyLabel : "ORIGINAL FOR RECIPIENT",
+    copyLabel: initial.copyLabel !== undefined ? initial.copyLabel : "",
     notes: initial.notes || "",
     customTerms: initial.customTerms || "",
-    status: initial.status || "SENT",
+    status: initial.status || "DRAFT",
     paidAmount: Number(initial.paidAmount) || 0,
     linkedDocId: initial.linkedDocId || "",
     linkedDocNumber: initial.linkedDocNumber || "",
     lines: (initial.lines && initial.lines.length)
       ? initial.lines.map((l) => ({ ...l, description: l.description || "", gstRate: Number(l.gstRate) || 0, discountPct: Number(l.discountPct) || 0, freeQty: Number(l.freeQty) || 0, unitFactor: Number(l.unitFactor) || 1, returnCondition: l.returnCondition || "Good" }))
-      : [{ itemId: "", name: "", description: "", itemType: isFirmTrader(gst.settings, defaultFirm?.id) ? "GOODS" : "SERVICE", hsnSac: "", quantity: 1, freeQty: 0, unit: "", baseUnit: "", altUnit: "", altUnitUsed: false, unitFactor: 1, rate: 0, purchaseRate: 0, discountPct: 0, gstRate: 18, serialNo: "", returnCondition: "Good" }]
+      : [{ itemId: "", name: "", description: "", itemType: isFirmTrader(gst.settings, defaultFirm?.id) ? "GOODS" : "SERVICE", hsnSac: "", quantity: 1, freeQty: 0, unit: "Nos", baseUnit: "Nos", altUnit: "", altUnitUsed: false, unitFactor: 1, rate: 0, purchaseRate: 0, discountPct: 0, gstRate: 18, serialNo: "", returnCondition: "Good" }]
   };
 
-  const { modal, close } = openModalShell(
-    working.id ? `Edit ${working.docNumber || GST_DOC_TYPE_MAP[working.docType]?.label}` : `New ${GST_DOC_TYPE_MAP[working.docType]?.label}`,
-    "Live A4 multi-layout preview — pick any design or color theme without losing your draft.",
-    `<div id="ged-content"></div>`,
-    1340
-  );
+  const back = document.createElement("div");
+  back.className = "modal-backdrop";
+  back.style.padding = "10px";
+  back.innerHTML = `<div class="modal-panel" style="max-width:1520px;width:98vw;padding:0;background:transparent;box-shadow:none;max-height:95vh;overflow:visible"><div id="ged-content" class="fg-studio"></div></div>`;
+  document.body.appendChild(back);
+  const close = () => back.remove();
+  back.addEventListener("click", (e) => { if (e.target === back) close(); });
+
+  const gstDocNoHint = (val) => {
+    const clean = String(val || "");
+    const ok = /^[A-Za-z0-9\-\/]*$/.test(clean);
+    const len = clean.length;
+    if (!ok) return `<span style="color:#dc2626">${len}/16 · Invalid char — GST allows letters, digits, - and /</span>`;
+    if (len > 16) return `<span style="color:#dc2626">${len}/16 · Exceeds 16-char GST rule</span>`;
+    return `${len}/16 · GST allows letters, digits, - and /`;
+  };
 
   const refreshLivePreview = () => {
     const firm = firms.find((f) => f.id === working.firmId) || firms[0];
-    const fs = getFirmSettings(gst.settings, firm?.id, firm?.gstNumber);
+    const baseFs = getFirmSettings(gst.settings, firm?.id, firm?.gstNumber);
+    const effFs = { ...baseFs, showDueDate: printDueDate, showPlaceOfSupply: printPos };
     working.firmGstin = firm?.gstNumber || "";
-    working.firmStateCode = inferStateCode(firm?.gstNumber, fs.stateCode);
+    working.firmStateCode = inferStateCode(firm?.gstNumber, baseFs.stateCode);
     const preview = computeDocumentTotals(working);
     preview.lines.forEach((pl, i) => {
-      const cell = modal.querySelector(`[data-ltotal="${i}"]`);
+      const cell = back.querySelector(`[data-ltotal="${i}"]`);
       if (cell) cell.textContent = fmtInr((preview.cgstTotal + preview.sgstTotal + preview.utgstTotal + preview.igstTotal) > 0 ? pl.lineTotal : pl.taxableValue);
     });
-    const prevHost = modal.querySelector("#ged-live-preview");
-    if (prevHost) {
-      prevHost.innerHTML = buildGstDocumentInnerHtml(preview, firm, fs, {
+    const pvHost = back.querySelector("#ged-live-preview");
+    if (pvHost) {
+      pvHost.style.transform = `scale(${previewZoom})`;
+      pvHost.innerHTML = buildGstDocumentInnerHtml(preview, firm, effFs, {
         isPreview: true,
         layoutOverride: previewLayout,
-        themeOverride: previewTheme
+        themeOverride: previewTheme,
+        copyLabelOverride: working.copyLabel
       });
     }
-    const totalEl = modal.querySelector("#ged-grand-live");
-    if (totalEl) totalEl.textContent = fmtInr(preview.grandTotal);
-    const gstat = modal.querySelector("#ged-gstin-msg");
+    const zLbl = back.querySelector("#ged-zoom-lbl");
+    if (zLbl) zLbl.textContent = `${Math.round(previewZoom * 100)}%`;
+    const totEl = back.querySelector("#ged-grand-live");
+    if (totEl) totEl.textContent = fmtInr(preview.grandTotal);
+    const noHint = back.querySelector("#ged-no-hint");
+    if (noHint) noHint.innerHTML = gstDocNoHint(working.docNumber);
+    const gstat = back.querySelector("#ged-gstin-msg");
     if (gstat) {
       const v = validateGstin(working.partyGstin);
-      gstat.className = v.message ? (v.valid ? "gst-field-ok" : "gst-field-err") : "";
+      gstat.style.color = v.valid ? "#059669" : "#dc2626";
       gstat.textContent = v.message;
     }
+  };
+
+  const docTypeHint = (dt, mode) => {
+    const label = GST_DOC_TYPE_MAP[dt]?.label || dt;
+    const codeTip = mode === "SERVICES" ? "Use a <b>SAC code</b> (services accounting code) in the HSN/SAC field" : mode === "GOODS" ? "Use an <b>HSN code</b> for traded/supplied goods" : "Use <b>HSN</b> for goods and <b>SAC</b> for services";
+    return `Standard ${label} · 💡 ${codeTip}`;
+  };
+
+  const computeFitZoom = () => {
+    const rightEl = back.querySelector(".fg-studio-right");
+    const w = rightEl ? rightEl.clientWidth - 40 : 620;
+    return Math.max(0.5, Math.min(1.15, Math.floor((w / 794) * 100) / 100));
   };
 
   const rerender = () => {
@@ -758,192 +922,285 @@ function openDocEditor(rootEl, ctx, initial = {}) {
     const docMeta = GST_DOC_TYPE_MAP[working.docType] || {};
     const preview = computeDocumentTotals(working);
     const gVal = validateGstin(working.partyGstin);
+    const firmParties = gst.parties.filter((p) => !working.firmId || p.firmId === working.firmId);
+    const isDraft = working.status === "DRAFT";
+    const host = back.querySelector("#ged-content");
 
-    const host = modal.querySelector("#ged-content");
     host.innerHTML = `
-      <div class="fg-split">
-        <div class="fg-split-form">
-          <div class="grid-3" style="gap:8px;margin-bottom:8px">
-            <label class="field">Document Type
-              <select class="input" id="ged-type">${GST_DOC_TYPES.map((t) => `<option value="${t.id}" ${working.docType === t.id ? "selected" : ""}>${escHtml(t.label)}</option>`).join("")}</select>
-            </label>
-            <label class="field">Number
-              <input class="input mono" id="ged-no" value="${escHtml(working.docNumber)}" />
-            </label>
-            <label class="field">Billing Firm
-              <select class="input" id="ged-firm">${firms.map((f) => `<option value="${f.id}" ${working.firmId === f.id ? "selected" : ""}>${escHtml(f.companyName)}</option>`).join("")}</select>
-            </label>
-          </div>
-
-          <div class="grid-2" style="gap:8px;margin-bottom:8px">
-            <label class="field">Saved Party
-              <select class="input" id="ged-party-pick">
-                <option value="">— Choose or type below —</option>
-                ${gst.parties.map((p) => `<option value="${p.id}" ${working.partyId === p.id ? "selected" : ""}>${escHtml(p.name)}</option>`).join("")}
-              </select>
-            </label>
-            <label class="field">Party Name *
-              <input class="input" id="ged-pname" value="${escHtml(working.partyName)}" />
-            </label>
-          </div>
-
-          <div class="grid-3" style="gap:8px;margin-bottom:8px">
-            <label class="field">Issue Date<input class="input" type="date" id="ged-idate" value="${escHtml(working.issueDate)}" /></label>
-            <label class="field">Due Date<input class="input" type="date" id="ged-ddate" value="${escHtml(working.dueDate)}" /></label>
-            <label class="field">PO / Ref No.<input class="input" id="ged-po" value="${escHtml(working.poNumber)}" /></label>
-          </div>
-
-          <label class="field" style="margin-bottom:10px">Work Details / Subject
-            <input class="input" id="ged-work" value="${escHtml(working.workDetails)}" placeholder="Optional scope or supply summary" />
-          </label>
-
-          <div style="display:flex;justify-content:space-between;align-items:center;margin:10px 0 8px;flex-wrap:wrap;gap:6px">
-            <b style="font-size:12.5px">Line Items ${trader ? "(Material / Service)" : "(Services)"}</b>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-              ${trader ? `<input class="input" id="ged-barcode" placeholder="Scan Barcode / SKU" style="width:140px;padding:4px 7px;font-size:11.5px" />` : `<button type="button" class="btn btn-sm" id="ged-prefill">⚡ Salary Sheet</button>`}
-              <select class="input" id="ged-cat-add" style="width:auto;padding:4px 8px;font-size:12px">
-                <option value="">+ From Catalog…</option>
-                ${gst.items.filter((i) => trader || i.type === "SERVICE").map((i) => `<option value="${i.id}">${escHtml(i.name)} (${fmtInr(i.salePrice)})</option>`).join("")}
-              </select>
-              <button type="button" class="btn btn-sm btn-primary" id="ged-add-line">+ Line</button>
-            </div>
-          </div>
-
-          <div id="ged-lines-wrap">
-            ${working.lines.map((l, idx) => {
-              const estProfit = trader && Number(l.purchaseRate) > 0 ? round2((Number(l.rate) - Number(l.purchaseRate)) * (Number(l.quantity) || 0)) : null;
-              return `<div class="fg-line-card">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px">
-                  <span class="muted" style="font-size:11px;font-weight:700">ITEM #${idx + 1}${estProfit !== null ? ` · <span style="color:${estProfit >= 0 ? "#059669" : "#dc2626"}">Est. Profit ${fmtInr(estProfit)}</span>` : ""}</span>
-                  <div style="display:flex;align-items:center;gap:8px">
-                    <b class="mono" style="font-size:12.5px" data-ltotal="${idx}">${fmtInr(preview.lines[idx]?.lineTotal || 0)}</b>
-                    ${working.lines.length > 1 ? `<button type="button" class="btn btn-sm btn-danger" data-lrm="${idx}" style="padding:2px 8px">×</button>` : ""}
-                  </div>
-                </div>
-                <input class="input" data-lf="name" data-li="${idx}" value="${escHtml(l.name)}" placeholder="Item / Service name *" style="margin-bottom:6px;font-weight:600" />
-                <textarea class="input" data-lf="description" data-li="${idx}" rows="1" placeholder="Description (optional)" style="margin-bottom:6px;font-size:12px">${escHtml(l.description || "")}</textarea>
-                <div class="grid-4" style="gap:6px">
-                  <label class="field" style="font-size:11px">Qty<input class="input mono" type="number" step="any" data-lf="quantity" data-li="${idx}" value="${l.quantity}" /></label>
-                  <label class="field" style="font-size:11px">Unit<input class="input" data-lf="unit" data-li="${idx}" value="${escHtml(l.unit || "")}" placeholder="Nos" /></label>
-                  <label class="field" style="font-size:11px">Rate ₹<input class="input mono" type="number" step="any" data-lf="rate" data-li="${idx}" value="${l.rate}" /></label>
-                  <label class="field" style="font-size:11px">GST %<select class="input mono" data-lf="gstRate" data-li="${idx}">${GST_SLABS.map((g) => `<option value="${g}" ${Number(l.gstRate) === g ? "selected" : ""}>${g}%</option>`).join("")}</select></label>
-                </div>
-                ${showExtras || trader ? `
-                  <div class="grid-3" style="gap:6px;margin-top:6px">
-                    <label class="field" style="font-size:11px">HSN/SAC<input class="input mono" data-lf="hsnSac" data-li="${idx}" value="${escHtml(l.hsnSac || "")}" /></label>
-                    <label class="field" style="font-size:11px">Disc %<input class="input mono" type="number" step="any" data-lf="discountPct" data-li="${idx}" value="${l.discountPct || 0}" /></label>
-                    ${trader ? `<label class="field" style="font-size:11px">Free Qty<input class="input mono" type="number" step="any" data-lf="freeQty" data-li="${idx}" value="${l.freeQty || 0}" /></label>` : `<div></div>`}
-                  </div>
-                ` : ""}
-                ${trader && (l.altUnit || working.docType === "CREDIT_NOTE" || l.serialNo) ? `
-                  <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
-                    ${l.altUnit ? `<label class="fg-check"><input type="checkbox" data-lalt="${idx}" ${l.altUnitUsed ? "checked" : ""} /> Use Alt Unit (${escHtml(l.altUnit)} × ${l.unitFactor})</label>` : ""}
-                    ${working.docType === "CREDIT_NOTE" ? `<label class="field" style="font-size:10.5px;flex-direction:row;align-items:center;gap:4px">Return:<select class="input" style="padding:2px 6px" data-lf="returnCondition" data-li="${idx}"><option value="Good" ${l.returnCondition !== "Damaged" ? "selected" : ""}>Good (Restock)</option><option value="Damaged" ${l.returnCondition === "Damaged" ? "selected" : ""}>Damaged (No Restock)</option></select></label>` : ""}
-                    <input class="input" data-lf="serialNo" data-li="${idx}" value="${escHtml(l.serialNo || "")}" placeholder="Serial / Batch (opt)" style="max-width:160px;padding:3px 7px;font-size:11px" />
-                  </div>
-                ` : ""}
-              </div>`;
-            }).join("")}
-          </div>
-
-          <button type="button" class="btn btn-sm" id="ged-toggle-extras" style="width:100%;margin:4px 0 10px">
-            ${showExtras ? "▾ Hide Discount, GSTIN, Round-Off & Dispatch Details" : "▸ Bill Discount, GSTIN, Copy Stamp, Round-Off & Dispatch"}
+      <div class="fg-studio-bar">
+        <div class="fg-studio-bar-l">
+          <button type="button" class="fg-sbtn" id="ged-cancel">← Back</button>
+          <button type="button" class="fg-draft-pill ${isDraft ? "" : "ready"}" id="ged-draft-toggle" title="Click to toggle Draft / Final">
+            <span class="fg-draft-dot"></span> ${isDraft ? "Draft" : "Ready"}
           </button>
+          <button type="button" class="fg-sbtn primary" id="ged-save">✓ Save</button>
+          <button type="button" class="fg-sbtn" id="ged-save-print">↓ Save PDF</button>
+          <button type="button" class="fg-sbtn" id="ged-quick-print">🖨 Print</button>
+          <button type="button" class="fg-sbtn wa" id="ged-wa">WhatsApp</button>
+          <button type="button" class="fg-sbtn" id="ged-copy-summary">Copy / Email</button>
+          <button type="button" class="fg-sbtn" id="ged-customise-btn">⚙ Customise</button>
+          <button type="button" class="fg-sbtn" id="ged-toggle-preview">${showPreview ? "Hide Preview" : "Show Preview"}</button>
+        </div>
+        <div class="fg-total-pill">Total <span id="ged-grand-live">${fmtInr(preview.grandTotal)}</span></div>
 
-          ${showExtras ? `
-            <div class="card" style="padding:10px;margin-bottom:10px">
-              <div class="grid-3" style="gap:8px;margin-bottom:8px">
-                <label class="field" style="font-size:11px">Bill Discount
-                  <div style="display:flex;gap:4px">
-                    <input class="input mono" type="number" step="any" id="ged-bdisc" value="${working.billDiscountValue || 0}" style="flex:1" />
-                    <select class="input" id="ged-bdisct" style="width:54px"><option value="percent" ${working.billDiscountType === "percent" ? "selected" : ""}>%</option><option value="fixed" ${working.billDiscountType === "fixed" ? "selected" : ""}>₹</option></select>
+        ${showCustomise ? `<div class="fg-popover" id="ged-customise-pop">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+            <b style="font-size:13px">Customise Invoice Design</b>
+            <button type="button" class="fg-chip-btn" id="ged-cust-close">Done</button>
+          </div>
+          <div class="fg-lbl-sm">Layout Template</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-bottom:12px">
+            ${INVOICE_LAYOUTS.map((ly) => `<button type="button" class="fg-sbtn ${previewLayout === ly.id ? "primary" : ""}" style="justify-content:center;padding:6px 8px;font-size:11px" data-pvlayout="${ly.id}">${escHtml(ly.label)}</button>`).join("")}
+          </div>
+          <div class="fg-lbl-sm">Color Theme</div>
+          <div class="fg-swatch-row" style="margin-bottom:12px">
+            ${INVOICE_THEMES.map((th) => `<button type="button" class="fg-swatch ${previewTheme === th.id ? "active" : ""}" style="background:${th.primary}" title="${escHtml(th.label)}" data-pvtheme="${th.id}"></button>`).join("")}
+          </div>
+          ${docMeta.showsCopyStamp !== false ? `<div class="fg-lbl-sm">Copy Stamp</div>
+          <select class="fg-in" id="ged-copy" style="margin-bottom:10px">
+            ${COPY_STAMP_OPTIONS.map((c) => `<option value="${c}" ${working.copyLabel === c ? "selected" : ""}>${c || "None (Clean Header)"}</option>`).join("")}
+          </select>` : ""}
+          <div class="fg-lbl-sm">Rounding Rule</div>
+          <select class="fg-in" id="ged-round">
+            ${[["nearest", "Nearest ₹1"], ["up", "Round Up"], ["down", "Round Down"], ["none", "Exact Paise"]].map(([k, l]) => `<option value="${k}" ${working.roundOffMode === k ? "selected" : ""}>${l}</option>`).join("")}
+          </select>
+        </div>` : ""}
+      </div>
+
+      <div class="fg-studio-body ${showPreview ? "" : "no-preview"}">
+        <div class="fg-studio-left">
+          <!-- Card 1: Document type -->
+          <div class="fg-card">
+            <div class="fg-card-hd">
+              <div class="fg-card-title">Document type</div>
+              <div style="font-size:11px;color:#64748b;font-weight:600">${escHtml(firm?.companyName || "")} · <span style="color:${trader ? "#059669" : "#2563eb"}">${trader ? "Trader" : "Service Provider"}</span></div>
+            </div>
+            <div style="display:grid;grid-template-columns:1.1fr auto;gap:14px;align-items:end;flex-wrap:wrap">
+              <div>
+                <label class="fg-lbl-sm">Type</label>
+                <select class="fg-in" id="ged-type">${GST_DOC_TYPES.map((t) => `<option value="${t.id}" ${working.docType === t.id ? "selected" : ""}>${escHtml(t.label)}</option>`).join("")}</select>
+              </div>
+              <div>
+                <label class="fg-lbl-sm">This invoice is for</label>
+                <div class="fg-seg">
+                  ${[["GOODS", "Goods"], ["SERVICES", "Services"], ["MIXED", "Mixed"]].map(([id, lbl]) =>
+                    `<button type="button" data-invfor="${id}" class="${invoiceFor === id ? "active" : ""}">${lbl}</button>`
+                  ).join("")}
+                </div>
+              </div>
+            </div>
+            <div class="fg-hint">${docTypeHint(working.docType, invoiceFor)}</div>
+          </div>
+
+          <!-- Card 2: Billed To -->
+          <div class="fg-card">
+            <div class="fg-card-hd">
+              <div class="fg-card-title">Billed To</div>
+              <div style="display:flex;gap:6px;align-items:center">
+                ${firmParties.length ? `<select class="fg-in" id="ged-party-pick" style="width:auto;padding:4px 8px;font-size:11.5px;max-width:190px">
+                  <option value="">Saved clients (${firmParties.length})…</option>
+                  ${firmParties.map((p) => `<option value="${p.id}" ${working.partyId === p.id ? "selected" : ""}>${escHtml(p.name)}</option>`).join("")}
+                </select>` : ""}
+                <button type="button" class="fg-sbtn primary" id="ged-new-client" style="padding:5px 10px;font-size:11.5px">+ New client</button>
+              </div>
+            </div>
+            <div style="display:grid;gap:10px">
+              <div>
+                <label class="fg-lbl-sm">Customer Phone</label>
+                <input class="fg-in mono" id="ged-pphone" value="${escHtml(working.partyPhone)}" placeholder="Type phone number: finds saved client, or adds with New client" />
+              </div>
+              <div>
+                <label class="fg-lbl-sm">Client Name *</label>
+                <input class="fg-in" id="ged-pname" value="${escHtml(working.partyName)}" placeholder="e.g. Everest Industries Ltd or Cash Sale" style="font-weight:600" />
+              </div>
+            </div>
+            <div style="margin-top:10px">
+              <button type="button" class="fg-collapse-btn" id="ged-toggle-client">${showClientMore ? "▾" : "▸"} More client details</button>
+              ${!showClientMore ? `<div style="font-size:10.5px;color:#94a3b8;margin-left:14px">address, state, GSTIN, email, ship-to</div>` : `
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid #f1f5f9">
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Billing Address</label><textarea class="fg-in" id="ged-paddr" rows="2" placeholder="Street, city, pincode, state">${escHtml(working.partyAddress)}</textarea></div>
+                  <div>
+                    <label class="fg-lbl-sm">Buyer GSTIN</label>
+                    <input class="fg-in mono" id="ged-pgst" maxlength="15" value="${escHtml(working.partyGstin)}" placeholder="27AAAAA0000A1Z5" />
+                    <div id="ged-gstin-msg" style="font-size:10px;margin-top:2px;color:${gVal.valid ? "#059669" : "#dc2626"}">${escHtml(gVal.message)}</div>
                   </div>
-                </label>
-                <label class="field" style="font-size:11px">Round-Off
-                  <select class="input" id="ged-round">
-                    ${[["nearest", "Nearest ₹"], ["up", "Round Up"], ["down", "Round Down"], ["none", "Exact Paise"]].map(([k, l]) => `<option value="${k}" ${working.roundOffMode === k ? "selected" : ""}>${l}</option>`).join("")}
-                  </select>
-                </label>
-                ${docMeta.showsCopyStamp !== false ? `<label class="field" style="font-size:11px">Copy Stamp
-                  <select class="input" id="ged-copy">${COPY_STAMP_OPTIONS.map((c) => `<option value="${c}" ${working.copyLabel === c ? "selected" : ""}>${c || "None"}</option>`).join("")}</select>
-                </label>` : `<div></div>`}
-              </div>
-              <div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px">
-                <label class="fg-check"><input type="checkbox" id="ged-bdisc-pre" ${working.billDiscountBeforeGst ? "checked" : ""} /> Bill discount before GST</label>
-                <label class="fg-check"><input type="checkbox" id="ged-inclusive" ${working.isTaxInclusive ? "checked" : ""} /> Rates are tax-inclusive</label>
-              </div>
-              <div class="grid-2" style="gap:8px;margin-bottom:8px">
-                <label class="field" style="font-size:11px">Buyer GSTIN
-                  <input class="input mono" id="ged-pgst" maxlength="15" value="${escHtml(working.partyGstin)}" />
-                  <small id="ged-gstin-msg" class="${gVal.message ? (gVal.valid ? "gst-field-ok" : "gst-field-err") : ""}">${escHtml(gVal.message)}</small>
-                </label>
-                <label class="field" style="font-size:11px">Place of Supply
-                  <select class="input" id="ged-pos">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${working.placeOfSupplyCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select>
-                </label>
-                <label class="field" style="font-size:11px">Buyer Order Date<input class="input" type="date" id="ged-bodate" value="${escHtml(working.buyerOrderDate)}" /></label>
-                <label class="field" style="font-size:11px">Site / Location<input class="input" id="ged-site" value="${escHtml(working.siteLocation)}" /></label>
-                <label class="field" style="font-size:11px">Vehicle No.<input class="input mono" id="ged-veh" value="${escHtml(working.vehicleNumber)}" /></label>
-                <label class="field" style="font-size:11px">Dispatched Through<input class="input" id="ged-tmode" value="${escHtml(working.dispatchedThrough)}" /></label>
-                <label class="field" style="font-size:11px">Destination<input class="input" id="ged-dest" value="${escHtml(working.destination)}" /></label>
-                <label class="field" style="font-size:11px">Email (for sharing)<input class="input" id="ged-pemail" value="${escHtml(working.partyEmail)}" /></label>
-              </div>
+                  <div><label class="fg-lbl-sm">Email (for sharing)</label><input class="fg-in" id="ged-pemail" value="${escHtml(working.partyEmail)}" placeholder="billing@client.com" /></div>
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Shipping Address (if different)</label><input class="fg-in" id="ged-shipaddr" value="${escHtml(working.shippingAddress)}" placeholder="Leave blank if same as billing address" /></div>
+                </div>
+              `}
             </div>
-          ` : ""}
-
-          ${!working.id && docMeta.tracksPayment ? `
-            <div class="card" style="padding:10px;margin-bottom:10px;border-color:rgba(16,185,129,.35)">
-              <div class="grid-2" style="gap:8px">
-                <label class="field" style="font-size:11px">Received Now ₹ (instant receipt)
-                  <input class="input mono" type="number" step="any" id="ged-recnow" value="${receivedNow || ""}" placeholder="0.00" />
-                </label>
-                <label class="field" style="font-size:11px">Payment Mode
-                  <select class="input" id="ged-recmode">
-                    <option value="UPI" ${receivedMode === "UPI" ? "selected" : ""}>UPI</option>
-                    <option value="BANK_NEFT" ${receivedMode === "BANK_NEFT" ? "selected" : ""}>Bank / NEFT</option>
-                    <option value="CASH" ${receivedMode === "CASH" ? "selected" : ""}>Cash</option>
-                    <option value="CHEQUE" ${receivedMode === "CHEQUE" ? "selected" : ""}>Cheque</option>
-                  </select>
-                </label>
-              </div>
-            </div>
-          ` : ""}
-
-          <label class="field" style="margin-bottom:8px">Notes<textarea class="input" id="ged-notes" rows="2">${escHtml(working.notes)}</textarea></label>
-          <label class="field" style="margin-bottom:8px">Terms &amp; Conditions (blank uses firm default)<textarea class="input" id="ged-terms" rows="2" placeholder="${escHtml(fs.terms || "")}">${escHtml(working.customTerms)}</textarea></label>
-
-          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding-top:10px;border-top:1px solid var(--border)">
-            <label class="fg-check"><input type="checkbox" id="ged-draft" ${working.status === "DRAFT" ? "checked" : ""} /> Save as Draft</label>
-            <div style="font-size:13px">Total: <b class="mono" id="ged-grand-live" style="font-size:15px">${fmtInr(preview.grandTotal)}</b></div>
           </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;flex-wrap:wrap">
-            <button type="button" class="btn" id="ged-cancel">Cancel</button>
-            <button type="button" class="btn" id="ged-save">Save</button>
-            <button type="button" class="btn btn-primary" id="ged-save-print">Save &amp; PDF</button>
+
+          <!-- Card 3: Line Items -->
+          <div class="fg-card">
+            <div class="fg-card-hd" style="flex-wrap:wrap">
+              <div class="fg-card-title">Line Items</div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                ${trader ? `<input class="fg-in" id="ged-barcode" placeholder="Scan Barcode / SKU" style="width:140px;padding:4px 8px;font-size:11px" />` : `<button type="button" class="fg-chip-btn" id="ged-prefill">⚡ Salary Sheet</button>`}
+                <select class="fg-in" id="ged-cat-add" style="width:auto;padding:4px 8px;font-size:11px;max-width:170px">
+                  <option value="">+ From Catalog…</option>
+                  ${gst.items.filter((i) => (!working.firmId || i.firmId === working.firmId) && (trader || i.type === "SERVICE")).map((i) => `<option value="${i.id}">${escHtml(i.name)} (${fmtInr(i.salePrice)})</option>`).join("")}
+                </select>
+              </div>
+            </div>
+            <label class="fg-check" style="margin-bottom:10px">
+              <input type="checkbox" id="ged-inclusive" ${working.isTaxInclusive ? "checked" : ""} /> Prices include tax
+            </label>
+
+            <div id="ged-lines-wrap">
+              ${working.lines.map((l, idx) => {
+                const descOpen = openDescLines.has(idx) || Boolean(l.description);
+                const discOpen = openDiscLines.has(idx) || Number(l.discountPct) > 0;
+                const codeLbl = invoiceFor === "SERVICES" ? "SAC" : "HSN/SAC";
+                const estProfit = trader && Number(l.purchaseRate) > 0 ? round2((Number(l.rate) - Number(l.purchaseRate)) * (Number(l.quantity) || 0)) : null;
+                return `<div class="fg-line-box">
+                  <div class="fg-line-grid">
+                    <div>
+                      <label class="fg-lbl-sm">Item</label>
+                      <input class="fg-in" data-lf="name" data-li="${idx}" value="${escHtml(l.name)}" placeholder="Item or service name" style="font-weight:600" />
+                    </div>
+                    <div>
+                      <label class="fg-lbl-sm">${codeLbl}</label>
+                      <input class="fg-in mono" data-lf="hsnSac" data-li="${idx}" value="${escHtml(l.hsnSac || "")}" placeholder="${invoiceFor === "SERVICES" ? "998519" : "HSN"}" />
+                    </div>
+                    <div>
+                      <label class="fg-lbl-sm">Qty</label>
+                      <input class="fg-in mono" type="number" step="any" data-lf="quantity" data-li="${idx}" value="${l.quantity}" />
+                    </div>
+                    <div>
+                      <label class="fg-lbl-sm">Unit</label>
+                      <input class="fg-in" data-lf="unit" data-li="${idx}" value="${escHtml(l.unit || "")}" placeholder="Nos" list="fg-unit-list" />
+                    </div>
+                    <div>
+                      <label class="fg-lbl-sm">Rate</label>
+                      <input class="fg-in mono" type="number" step="any" data-lf="rate" data-li="${idx}" value="${l.rate}" />
+                    </div>
+                    <div>
+                      <label class="fg-lbl-sm">GST %</label>
+                      <select class="fg-in mono" data-lf="gstRate" data-li="${idx}">${GST_SLABS.map((g) => `<option value="${g}" ${Number(l.gstRate) === g ? "selected" : ""}>${g}%</option>`).join("")}</select>
+                    </div>
+                  </div>
+                  ${descOpen ? `<textarea class="fg-in" data-lf="description" data-li="${idx}" rows="2" placeholder="Additional description printed below item…" style="margin-top:6px;font-size:11.5px">${escHtml(l.description || "")}</textarea>` : ""}
+                  ${discOpen ? `<div style="display:flex;gap:8px;align-items:center;margin-top:6px"><label class="fg-lbl-sm" style="margin:0">Line Disc %</label><input class="fg-in mono" type="number" step="any" data-lf="discountPct" data-li="${idx}" value="${l.discountPct || 0}" style="width:90px;padding:4px 8px" /></div>` : ""}
+                  <div class="fg-line-foot">
+                    <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap">
+                      <button type="button" class="fg-chip-btn ${descOpen ? "active" : ""}" data-ldesc="${idx}">+ ${descOpen ? "Description" : "Add description"}</button>
+                      <button type="button" class="fg-chip-btn ${discOpen ? "active" : ""}" data-ldisc="${idx}">+ Discount</button>
+                      ${trader && l.altUnit ? `<label class="fg-check" style="font-size:10.5px"><input type="checkbox" data-lalt="${idx}" ${l.altUnitUsed ? "checked" : ""} /> ${escHtml(l.altUnit)} (×${l.unitFactor})</label>` : ""}
+                      ${trader && working.docType === "CREDIT_NOTE" ? `<select class="fg-in" style="width:auto;padding:2px 6px;font-size:10.5px" data-lf="returnCondition" data-li="${idx}"><option value="Good" ${l.returnCondition !== "Damaged" ? "selected" : ""}>Good (Restock)</option><option value="Damaged" ${l.returnCondition === "Damaged" ? "selected" : ""}>Damaged</option></select>` : ""}
+                      ${estProfit !== null ? `<span style="font-size:10.5px;font-weight:700;color:${estProfit >= 0 ? "#059669" : "#dc2626"}">Est. Profit ${fmtInr(estProfit)}</span>` : ""}
+                    </div>
+                    <div style="display:flex;gap:10px;align-items:center">
+                      <span style="font-size:11.5px;color:#64748b">Amount <b class="mono" style="color:#0f172a;font-size:12.5px" data-ltotal="${idx}">${fmtInr(preview.lines[idx]?.lineTotal || 0)}</b></span>
+                      ${working.lines.length > 1 ? `<button type="button" class="fg-chip-btn" style="color:#dc2626;border-color:#fecaca" data-lrm="${idx}" title="Remove line">🗑</button>` : ""}
+                    </div>
+                  </div>
+                </div>`;
+              }).join("")}
+            </div>
+            <datalist id="fg-unit-list"><option value="Nos"><option value="Month"><option value="Day"><option value="Hrs"><option value="Kg"><option value="Box"><option value="Set"><option value="Pcs"><option value="Ltr"><option value="Mtr"><option value="Service"></datalist>
+
+            <div style="margin-top:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+              <button type="button" class="fg-add-dashed" id="ged-add-line">+ Add Item</button>
+              <button type="button" class="fg-collapse-btn" id="ged-toggle-bdisc" style="color:#1d4ed8;font-size:11.5px">${showBillDiscount ? "− Hide bill discount" : "+ Discount on the whole bill"}</button>
+            </div>
+            ${showBillDiscount ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px;padding:10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px">
+              <span class="fg-lbl-sm" style="margin:0">Whole-bill discount</span>
+              <input class="fg-in mono" type="number" step="any" id="ged-bdisc" value="${working.billDiscountValue || 0}" style="width:100px" />
+              <select class="fg-in" id="ged-bdisct" style="width:60px"><option value="percent" ${working.billDiscountType === "percent" ? "selected" : ""}>%</option><option value="fixed" ${working.billDiscountType === "fixed" ? "selected" : ""}>₹</option></select>
+              <label class="fg-check"><input type="checkbox" id="ged-bdisc-pre" ${working.billDiscountBeforeGst ? "checked" : ""} /> Apply before GST</label>
+            </div>` : ""}
+
+            ${!working.id && docMeta.tracksPayment ? `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid #f1f5f9">
+              <span style="font-size:12px;font-weight:600;color:#475569">Received now</span>
+              <input class="fg-in mono" type="number" step="any" id="ged-recnow" value="${receivedNow || ""}" placeholder="0" style="width:100px" />
+              <button type="button" class="fg-sbtn" id="ged-recfull" style="padding:6px 10px">Full</button>
+              <select class="fg-in" id="ged-recmode" style="width:125px">
+                <option value="OTHER" ${receivedMode === "OTHER" ? "selected" : ""}>Other</option>
+                <option value="UPI" ${receivedMode === "UPI" ? "selected" : ""}>UPI</option>
+                <option value="BANK_NEFT" ${receivedMode === "BANK_NEFT" ? "selected" : ""}>Bank / NEFT</option>
+                <option value="CASH" ${receivedMode === "CASH" ? "selected" : ""}>Cash</option>
+                <option value="CHEQUE" ${receivedMode === "CHEQUE" ? "selected" : ""}>Cheque</option>
+              </select>
+              <div class="fg-hint" style="width:100%;margin-top:0">Saved as a payment receipt alongside this invoice.</div>
+            </div>` : ""}
+          </div>
+
+          <!-- Card 4: Invoice Details -->
+          <div class="fg-card">
+            <div class="fg-card-hd">
+              <div class="fg-card-title">Invoice Details</div>
+              <div style="font-size:11px;color:#64748b">${preview.isInterState ? "Interstate · IGST" : preview.isIntraUt ? "Intra-UT · CGST+UTGST" : "Intrastate · CGST+SGST"}</div>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
+              <div>
+                <label class="fg-lbl-sm">Invoice Number</label>
+                <input class="fg-in mono" id="ged-no" value="${escHtml(working.docNumber)}" style="font-weight:700" />
+                <div id="ged-no-hint" style="font-size:10px;color:#64748b;margin-top:3px">${gstDocNoHint(working.docNumber)}</div>
+              </div>
+              <div>
+                <label class="fg-lbl-sm">Invoice Date</label>
+                <input class="fg-in" type="date" id="ged-idate" value="${escHtml(working.issueDate)}" />
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+                  <label class="fg-lbl-sm" style="margin:0">Due Date</label>
+                  <label style="font-size:10.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="ged-print-due" ${printDueDate ? "checked" : ""} /> Print</label>
+                </div>
+                <input class="fg-in" type="date" id="ged-ddate" value="${escHtml(working.dueDate)}" />
+                <div style="display:flex;gap:5px;align-items:center;margin-top:5px">
+                  <span style="font-size:10.5px;color:#64748b">Due in</span>
+                  <button type="button" class="fg-day-pill" data-duedays="7">7 days</button>
+                  <button type="button" class="fg-day-pill" data-duedays="15">15 days</button>
+                  <button type="button" class="fg-day-pill" data-duedays="30">30 days</button>
+                </div>
+              </div>
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px">
+                  <label class="fg-lbl-sm" style="margin:0">Place of Supply</label>
+                  <label style="font-size:10.5px;color:#475569;display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" id="ged-print-pos" ${printPos ? "checked" : ""} /> Print</label>
+                </div>
+                <select class="fg-in" id="ged-pos">${INDIAN_STATES.map(([c, n]) => `<option value="${c}" ${working.placeOfSupplyCode === c ? "selected" : ""}>${c} - ${n}</option>`).join("")}</select>
+              </div>
+            </div>
+
+            <div style="margin-top:12px;padding-top:10px;border-top:1px solid #f1f5f9">
+              <button type="button" class="fg-collapse-btn" id="ged-toggle-more">${showInvoiceMore ? "▾" : "▸"} More invoice details</button>
+              ${!showInvoiceMore ? `<div style="font-size:10.5px;color:#94a3b8;margin-left:14px">Billing firm, work summary, PO #, dispatch, notes &amp; terms</div>` : `
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px">
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Billing Firm</label><select class="fg-in" id="ged-firm">${firms.map((f) => `<option value="${f.id}" ${working.firmId === f.id ? "selected" : ""}>${escHtml(f.companyName)}</option>`).join("")}</select></div>
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Work Details / Subject</label><input class="fg-in" id="ged-work" value="${escHtml(working.workDetails)}" placeholder="Optional scope or supply summary" /></div>
+                  <div><label class="fg-lbl-sm">PO / Order No.</label><input class="fg-in" id="ged-po" value="${escHtml(working.poNumber)}" /></div>
+                  <div><label class="fg-lbl-sm">PO Date</label><input class="fg-in" type="date" id="ged-bodate" value="${escHtml(working.buyerOrderDate)}" /></div>
+                  <div><label class="fg-lbl-sm">Site / Location</label><input class="fg-in" id="ged-site" value="${escHtml(working.siteLocation)}" /></div>
+                  <div><label class="fg-lbl-sm">Vehicle No.</label><input class="fg-in mono" id="ged-veh" value="${escHtml(working.vehicleNumber)}" /></div>
+                  <div><label class="fg-lbl-sm">Dispatched Through</label><input class="fg-in" id="ged-tmode" value="${escHtml(working.dispatchedThrough)}" /></div>
+                  <div><label class="fg-lbl-sm">Destination</label><input class="fg-in" id="ged-dest" value="${escHtml(working.destination)}" /></div>
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Notes</label><textarea class="fg-in" id="ged-notes" rows="2">${escHtml(working.notes)}</textarea></div>
+                  <div style="grid-column:1/-1"><label class="fg-lbl-sm">Terms &amp; Conditions (blank uses firm default)</label><textarea class="fg-in" id="ged-terms" rows="2" placeholder="${escHtml(fs.terms || "")}">${escHtml(working.customTerms)}</textarea></div>
+                </div>
+              `}
+            </div>
           </div>
         </div>
 
-        <div class="fg-split-preview">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
-            <div style="display:flex;gap:4px;flex-wrap:wrap">
-              ${INVOICE_LAYOUTS.map((ly) => `<button type="button" class="btn btn-sm ${previewLayout === ly.id ? "btn-primary" : ""}" style="padding:3px 8px;font-size:11px" data-pvlayout="${ly.id}">${escHtml(ly.label)}</button>`).join("")}
-            </div>
-            <div class="fg-swatch-row">
-              ${INVOICE_THEMES.map((th) => `<button type="button" class="fg-swatch ${previewTheme === th.id ? "active" : ""}" style="background:${th.primary}" title="${escHtml(th.label)}" data-pvtheme="${th.id}"></button>`).join("")}
-            </div>
+        ${showPreview ? `<div class="fg-studio-right">
+          <div class="fg-pv-toolbar">
+            <span style="display:inline-flex;align-items:center;gap:5px;font-weight:700;letter-spacing:.05em;font-size:10.5px;color:#475569"><span style="width:7px;height:7px;border-radius:50%;background:#10b981;display:inline-block"></span> LIVE PREVIEW</span>
+            <button type="button" id="ged-zoom-out">−</button>
+            <span class="mono" id="ged-zoom-lbl" style="font-weight:700;min-width:36px;text-align:center">${Math.round(previewZoom * 100)}%</span>
+            <button type="button" id="ged-zoom-in">+</button>
+            <button type="button" id="ged-zoom-fit" class="active">Fit</button>
+            <button type="button" id="ged-fullview">⤢ Full view</button>
           </div>
-          <div id="ged-live-preview" class="fg-preview-scale"></div>
-        </div>
+          <div class="fg-pv-stage">
+            <div id="ged-live-preview" class="fg-preview-scale"></div>
+          </div>
+        </div>` : ""}
       </div>
     `;
 
     refreshLivePreview();
-
-    host.querySelectorAll("[data-pvlayout]").forEach((b) => {
-      b.onclick = () => { previewLayout = b.dataset.pvlayout; rerender(); };
-    });
-    host.querySelectorAll("[data-pvtheme]").forEach((b) => {
-      b.onclick = () => { previewTheme = b.dataset.pvtheme; rerender(); };
-    });
 
     const syncAutoNumber = () => {
       if (!working.id && !docNumberTouched) {
@@ -954,60 +1211,111 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       }
     };
 
-    host.querySelector("#ged-type").onchange = (e) => { working.docType = e.target.value; syncAutoNumber(); rerender(); };
-    host.querySelector("#ged-firm").onchange = (e) => {
-      working.firmId = e.target.value;
-      const f = firms.find((x) => x.id === working.firmId) || firms[0];
-      const fSet = getFirmSettings(gst.settings, f?.id, f?.gstNumber);
-      previewLayout = normalizeLayoutId(fSet.pdfTemplate || "minimal");
-      previewTheme = fSet.invoiceTheme || "warm_stone";
-      syncAutoNumber(); rerender();
-    };
-    host.querySelector("#ged-no").oninput = (e) => { working.docNumber = e.target.value; docNumberTouched = true; refreshLivePreview(); };
-    host.querySelector("#ged-party-pick").onchange = (e) => {
-      const p = gst.parties.find((x) => x.id === e.target.value);
-      if (!p) return;
-      working.partyId = p.id; working.partyName = p.name; working.partyGstin = p.gstin || "";
-      working.partyPhone = p.phone || ""; working.partyEmail = p.email || ""; working.partyAddress = p.address || "";
-      working.placeOfSupplyCode = inferStateCode(p.gstin, p.stateCode);
-      rerender();
-    };
-    host.querySelector("#ged-pname").oninput = (e) => { working.partyName = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-idate").onchange = (e) => { working.issueDate = e.target.value; syncAutoNumber(); refreshLivePreview(); };
-    host.querySelector("#ged-ddate").onchange = (e) => { working.dueDate = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-po").oninput = (e) => { working.poNumber = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-work").oninput = (e) => { working.workDetails = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-notes").oninput = (e) => { working.notes = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-terms").oninput = (e) => { working.customTerms = e.target.value; refreshLivePreview(); };
-    host.querySelector("#ged-draft").onchange = (e) => { working.status = e.target.checked ? "DRAFT" : "SENT"; };
-    host.querySelector("#ged-toggle-extras").onclick = () => { showExtras = !showExtras; rerender(); };
-
-    const bindVal = (sel, key, upper = false, rer = false) => {
+    const bindVal = (sel, key, upper = false) => {
       const elx = host.querySelector(sel);
       if (!elx) return;
       const fn = (e) => {
         working[key] = upper ? e.target.value.toUpperCase() : e.target.value;
         if (upper) e.target.value = working[key];
-        if (rer) rerender(); else refreshLivePreview();
+        refreshLivePreview();
       };
       elx.oninput = fn; elx.onchange = fn;
     };
-    bindVal("#ged-pos", "placeOfSupplyCode");
-    bindVal("#ged-bodate", "buyerOrderDate");
-    bindVal("#ged-site", "siteLocation");
-    bindVal("#ged-veh", "vehicleNumber", true);
-    bindVal("#ged-tmode", "dispatchedThrough");
-    bindVal("#ged-dest", "destination");
-    bindVal("#ged-pemail", "partyEmail");
-    bindVal("#ged-round", "roundOffMode");
-    bindVal("#ged-copy", "copyLabel");
 
-    const bd = host.querySelector("#ged-bdisc"); if (bd) bd.oninput = (e) => { working.billDiscountValue = Number(e.target.value) || 0; refreshLivePreview(); };
-    const bdt = host.querySelector("#ged-bdisct"); if (bdt) bdt.onchange = (e) => { working.billDiscountType = e.target.value; refreshLivePreview(); };
-    const bdp = host.querySelector("#ged-bdisc-pre"); if (bdp) bdp.onchange = (e) => { working.billDiscountBeforeGst = e.target.checked; refreshLivePreview(); };
-    const inc = host.querySelector("#ged-inclusive"); if (inc) inc.onchange = (e) => { working.isTaxInclusive = e.target.checked; refreshLivePreview(); };
-    const rn = host.querySelector("#ged-recnow"); if (rn) rn.oninput = (e) => { receivedNow = Number(e.target.value) || 0; };
-    const rm = host.querySelector("#ged-recmode"); if (rm) rm.onchange = (e) => { receivedMode = e.target.value; };
+    // Top bar actions
+    host.querySelector("#ged-cancel").onclick = close;
+    host.querySelector("#ged-draft-toggle").onclick = () => {
+      working.status = working.status === "DRAFT" ? "SENT" : "DRAFT";
+      rerender();
+    };
+    host.querySelector("#ged-customise-btn").onclick = () => { showCustomise = !showCustomise; rerender(); };
+    const custClose = host.querySelector("#ged-cust-close");
+    if (custClose) custClose.onclick = () => { showCustomise = false; rerender(); };
+    host.querySelector("#ged-toggle-preview").onclick = () => { showPreview = !showPreview; rerender(); };
+    host.querySelectorAll("[data-pvlayout]").forEach((b) => { b.onclick = () => { previewLayout = b.dataset.pvlayout; rerender(); }; });
+    host.querySelectorAll("[data-pvtheme]").forEach((b) => { b.onclick = () => { previewTheme = b.dataset.pvtheme; rerender(); }; });
+    bindVal("#ged-copy", "copyLabel");
+    bindVal("#ged-round", "roundOffMode");
+
+    // Preview toolbar
+    const zOut = host.querySelector("#ged-zoom-out");
+    if (zOut) zOut.onclick = () => { previewZoom = Math.max(0.45, Math.round((previewZoom - 0.08) * 100) / 100); refreshLivePreview(); };
+    const zIn = host.querySelector("#ged-zoom-in");
+    if (zIn) zIn.onclick = () => { previewZoom = Math.min(1.4, Math.round((previewZoom + 0.08) * 100) / 100); refreshLivePreview(); };
+    const zFit = host.querySelector("#ged-zoom-fit");
+    if (zFit) zFit.onclick = () => { previewZoom = computeFitZoom(); refreshLivePreview(); };
+    const fvBtn = host.querySelector("#ged-fullview");
+    if (fvBtn) fvBtn.onclick = () => {
+      const f = firms.find((x) => x.id === working.firmId) || firms[0];
+      const fSet = { ...getFirmSettings(gst.settings, f?.id, f?.gstNumber), showDueDate: printDueDate, showPlaceOfSupply: printPos };
+      const pv = computeDocumentTotals(working);
+      openModalShell(`${pv.docNumber || "Invoice"} — Full Preview`, "A4 Print Layout", `<div style="background:#e8edf2;padding:14px;border-radius:8px;overflow:auto">${buildGstDocumentInnerHtml(pv, f, fSet, { isPreview: true, layoutOverride: previewLayout, themeOverride: previewTheme, copyLabelOverride: working.copyLabel })}</div>`, 860);
+    };
+
+    // Quick share / print from top bar
+    host.querySelector("#ged-quick-print").onclick = () => {
+      const f = firms.find((x) => x.id === working.firmId) || firms[0];
+      const fSet = { ...getFirmSettings(gst.settings, f?.id, f?.gstNumber), showDueDate: printDueDate, showPlaceOfSupply: printPos };
+      const pv = computeDocumentTotals(working);
+      ctx.printHtml(buildGstDocumentPrintHtml(pv, f, fSet, { layoutOverride: previewLayout, themeOverride: previewTheme, copyLabelOverride: working.copyLabel }), pv.docNumber || "Invoice");
+    };
+    host.querySelector("#ged-wa").onclick = () => {
+      const pv = computeDocumentTotals(working);
+      const phone = String(working.partyPhone || "").replace(/\D/g, "").slice(-10);
+      const msg = `${GST_DOC_TYPE_MAP[pv.docType]?.label || "Invoice"} ${pv.docNumber}\nFrom: ${firm?.companyName || ""}\nBilled To: ${pv.partyName || "Client"}\nDate: ${pv.issueDate}\nAmount: ${fmtInr(pv.grandTotal)}`;
+      window.open(`https://wa.me/${phone ? "91" + phone : ""}?text=${encodeURIComponent(msg)}`, "_blank", "noopener,noreferrer");
+    };
+    host.querySelector("#ged-copy-summary").onclick = async () => {
+      const pv = computeDocumentTotals(working);
+      const summary = `${GST_DOC_TYPE_MAP[pv.docType]?.label || "Invoice"} ${pv.docNumber} | ${firm?.companyName || ""} | Client: ${pv.partyName || "Client"} | Total: ${fmtInr(pv.grandTotal)}${pv.dueDate ? ` | Due: ${pv.dueDate}` : ""}`;
+      try { await navigator.clipboard.writeText(summary); ctx.toast("Payment summary copied!", "ok"); } catch { ctx.toast("Summary ready — copy from preview.", "info"); }
+    };
+
+    // Card 1: Doc type & Goods/Services/Mixed
+    host.querySelector("#ged-type").onchange = (e) => { working.docType = e.target.value; syncAutoNumber(); rerender(); };
+    host.querySelectorAll("[data-invfor]").forEach((b) => {
+      b.onclick = () => {
+        invoiceFor = b.dataset.invfor;
+        working.lines.forEach((l) => { if (invoiceFor === "SERVICES") l.itemType = "SERVICE"; else if (invoiceFor === "GOODS") l.itemType = "GOODS"; });
+        rerender();
+      };
+    });
+
+    // Card 2: Billed To
+    const pPick = host.querySelector("#ged-party-pick");
+    if (pPick) pPick.onchange = (e) => {
+      const p = gst.parties.find((x) => x.id === e.target.value && (!working.firmId || x.firmId === working.firmId));
+      if (!p) return;
+      working.partyId = p.id; working.partyName = p.name; working.partyGstin = p.gstin || "";
+      working.partyPhone = p.phone || ""; working.partyEmail = p.email || ""; working.partyAddress = p.address || "";
+      working.shippingAddress = p.shippingAddress || "";
+      working.placeOfSupplyCode = inferStateCode(p.gstin, p.stateCode);
+      rerender();
+    };
+    host.querySelector("#ged-new-client").onclick = () => openPartyModal(rootEl, ctx, null, working.firmId);
+    const pPhone = host.querySelector("#ged-pphone");
+    pPhone.oninput = (e) => {
+      working.partyPhone = e.target.value;
+      const digits = working.partyPhone.replace(/\D/g, "").slice(-10);
+      if (digits.length === 10) {
+        const hit = firmParties.find((p) => String(p.phone || "").replace(/\D/g, "").slice(-10) === digits);
+        if (hit && hit.id !== working.partyId) {
+          working.partyId = hit.id; working.partyName = hit.name; working.partyGstin = hit.gstin || "";
+          working.partyEmail = hit.email || ""; working.partyAddress = hit.address || "";
+          working.shippingAddress = hit.shippingAddress || "";
+          working.placeOfSupplyCode = inferStateCode(hit.gstin, hit.stateCode);
+          ctx.toast(`Matched saved client: ${hit.name}`, "ok");
+          rerender();
+          return;
+        }
+      }
+      refreshLivePreview();
+    };
+    bindVal("#ged-pname", "partyName");
+    host.querySelector("#ged-toggle-client").onclick = () => { showClientMore = !showClientMore; rerender(); };
+    bindVal("#ged-paddr", "partyAddress");
+    bindVal("#ged-pemail", "partyEmail");
+    bindVal("#ged-shipaddr", "shippingAddress");
     const pgst = host.querySelector("#ged-pgst");
     if (pgst) {
       pgst.oninput = (e) => {
@@ -1022,62 +1330,75 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       };
     }
 
+    // Card 3: Line Items
+    host.querySelector("#ged-inclusive").onchange = (e) => { working.isTaxInclusive = e.target.checked; refreshLivePreview(); };
+    host.querySelector("#ged-toggle-bdisc").onclick = () => { showBillDiscount = !showBillDiscount; rerender(); };
+    const bd = host.querySelector("#ged-bdisc"); if (bd) bd.oninput = (e) => { working.billDiscountValue = Number(e.target.value) || 0; refreshLivePreview(); };
+    const bdt = host.querySelector("#ged-bdisct"); if (bdt) bdt.onchange = (e) => { working.billDiscountType = e.target.value; refreshLivePreview(); };
+    const bdp = host.querySelector("#ged-bdisc-pre"); if (bdp) bdp.onchange = (e) => { working.billDiscountBeforeGst = e.target.checked; refreshLivePreview(); };
+    const rn = host.querySelector("#ged-recnow"); if (rn) rn.oninput = (e) => { receivedNow = Number(e.target.value) || 0; };
+    const rf = host.querySelector("#ged-recfull");
+    if (rf) rf.onclick = () => {
+      receivedNow = computeDocumentTotals(working).grandTotal;
+      if (rn) rn.value = String(receivedNow);
+    };
+    const rm = host.querySelector("#ged-recmode"); if (rm) rm.onchange = (e) => { receivedMode = e.target.value; };
+
     const bc = host.querySelector("#ged-barcode");
-    if (bc) {
-      bc.onkeydown = (e) => {
-        if (e.key !== "Enter") return;
-        e.preventDefault();
-        const q = e.target.value.trim().toLowerCase();
-        const it = gst.items.find((x) => String(x.barcode || "").toLowerCase() === q || String(x.sku || "").toLowerCase() === q);
-        if (!it) { ctx.toast(`No item matches "${q}".`, "warn"); return; }
-        working.lines.push({ itemId: it.id, name: it.name, description: it.description || "", itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "", baseUnit: it.unit || "", altUnit: it.altUnit || "", altUnitUsed: false, unitFactor: Number(it.unitFactor) || 1, rate: it.salePrice || 0, purchaseRate: it.purchasePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, serialNo: "", returnCondition: "Good" });
-        rerender();
-      };
-    }
+    if (bc) bc.onkeydown = (e) => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const q = e.target.value.trim().toLowerCase();
+      const it = gst.items.find((x) => (!working.firmId || x.firmId === working.firmId) && (String(x.barcode || "").toLowerCase() === q || String(x.sku || "").toLowerCase() === q));
+      if (!it) { ctx.toast(`No item matches "${q}".`, "warn"); return; }
+      working.lines.push({ itemId: it.id, name: it.name, description: it.description || "", itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "Nos", baseUnit: it.unit || "Nos", altUnit: it.altUnit || "", altUnitUsed: false, unitFactor: Number(it.unitFactor) || 1, rate: it.salePrice || 0, purchaseRate: it.purchasePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, serialNo: "", returnCondition: "Good" });
+      rerender();
+    };
     const pfBtn = host.querySelector("#ged-prefill");
-    if (pfBtn) {
-      pfBtn.onclick = () => {
-        const pf = openModalShell("Pre-fill from Salary Sheet", "Choose month, site filter, and agency service charge %", `
-          <div class="grid-3" style="gap:10px">
-            <label class="field">Month<input class="input" type="month" id="pf-mo" value="${escHtml(ctx.month)}" /></label>
-            <label class="field">Site (blank = all)<input class="input" id="pf-site" value="${escHtml(working.siteLocation)}" /></label>
-            <label class="field">Service Charge %<input class="input mono" type="number" step="0.5" min="0" max="100" id="pf-pct" value="10" /></label>
-          </div>
-          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
-            <button type="button" class="btn" id="pf-cancel">Cancel</button>
-            <button type="button" class="btn btn-primary" id="pf-apply">Pre-fill Lines</button>
-          </div>
-        `, 500);
-        pf.modal.querySelector("#pf-cancel").onclick = pf.close;
-        pf.modal.querySelector("#pf-apply").onclick = () => {
-          const mo = pf.modal.querySelector("#pf-mo").value || ctx.month;
-          const st = pf.modal.querySelector("#pf-site").value.trim();
-          const pct = Math.max(0, Number(pf.modal.querySelector("#pf-pct").value) || 0);
-          const slips = (ctx.state.salary_slips || []).filter((s) =>
-            s.firmId === working.firmId && s.monthYear === mo && s.sheetType === "ACTUAL" &&
-            (!st || String(s.siteLocation || "").toLowerCase() === st.toLowerCase())
-          );
-          const gross = round2(slips.reduce((sum, s) => sum + (Number(s.grossEarnings) || 0), 0));
-          if (gross <= 0) { ctx.toast(`No Actual salary slips found for ${mo}.`, "warn"); return; }
-          working.siteLocation = st || working.siteLocation;
-          working.workDetails = `MANPOWER SUPPLY — ${st || "ALL SITES"} (${mo})`;
-          working.lines = [{ itemId: "", name: "Manpower Supply Services", description: `${st || "All Sites"} · ${mo} · ${slips.length} workers`, itemType: "SERVICE", hsnSac: "9985", quantity: 1, unit: "Month", rate: gross, discountPct: 0, gstRate: 18 }];
-          if (pct > 0) working.lines.push({ itemId: "", name: `Agency Service Charge (${round2(pct)}%)`, description: "", itemType: "SERVICE", hsnSac: "9985", quantity: 1, unit: "Month", rate: round2(gross * pct / 100), discountPct: 0, gstRate: 18 });
-          pf.close(); rerender();
-        };
+    if (pfBtn) pfBtn.onclick = () => {
+      const pf = openModalShell("Pre-fill from Salary Sheet", "Choose month, site filter, and agency service charge %", `
+        <div class="grid-3" style="gap:10px">
+          <label class="field">Month<input class="input" type="month" id="pf-mo" value="${escHtml(ctx.month)}" /></label>
+          <label class="field">Site (blank = all)<input class="input" id="pf-site" value="${escHtml(working.siteLocation)}" /></label>
+          <label class="field">Service Charge %<input class="input mono" type="number" step="0.5" min="0" max="100" id="pf-pct" value="10" /></label>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+          <button type="button" class="btn" id="pf-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="pf-apply">Pre-fill Lines</button>
+        </div>
+      `, 500);
+      pf.modal.querySelector("#pf-cancel").onclick = pf.close;
+      pf.modal.querySelector("#pf-apply").onclick = () => {
+        const mo = pf.modal.querySelector("#pf-mo").value || ctx.month;
+        const st = pf.modal.querySelector("#pf-site").value.trim();
+        const pct = Math.max(0, Number(pf.modal.querySelector("#pf-pct").value) || 0);
+        const slips = (ctx.state.salary_slips || []).filter((s) =>
+          s.firmId === working.firmId && s.monthYear === mo && s.sheetType === "ACTUAL" &&
+          (!st || String(s.siteLocation || "").toLowerCase() === st.toLowerCase())
+        );
+        const gross = round2(slips.reduce((sum, s) => sum + (Number(s.grossEarnings) || 0), 0));
+        if (gross <= 0) { ctx.toast(`No Actual salary slips found for ${mo}.`, "warn"); return; }
+        working.siteLocation = st || working.siteLocation;
+        working.workDetails = `MANPOWER SUPPLY — ${st || "ALL SITES"} (${mo})`;
+        working.lines = [{ itemId: "", name: "Manpower Supply Services", description: `${st || "All Sites"} · ${mo} · ${slips.length} workers`, itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: gross, discountPct: 0, gstRate: 18 }];
+        if (pct > 0) working.lines.push({ itemId: "", name: `Agency Service Charge (${round2(pct)}%)`, description: "", itemType: "SERVICE", hsnSac: "998519", quantity: 1, unit: "Month", rate: round2(gross * pct / 100), discountPct: 0, gstRate: 18 });
+        openDescLines.add(0);
+        pf.close(); rerender();
       };
-    }
+    };
 
     host.querySelector("#ged-cat-add").onchange = (e) => {
-      const it = gst.items.find((x) => x.id === e.target.value);
+      const it = gst.items.find((x) => x.id === e.target.value && (!working.firmId || x.firmId === working.firmId));
       if (!it) return;
-      working.lines.push({ itemId: it.id, name: it.name, description: it.description || "", itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "", baseUnit: it.unit || "", altUnit: it.altUnit || "", altUnitUsed: false, unitFactor: Number(it.unitFactor) || 1, rate: it.salePrice || 0, purchaseRate: it.purchasePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, serialNo: "", returnCondition: "Good" });
+      working.lines.push({ itemId: it.id, name: it.name, description: it.description || "", itemType: it.type, hsnSac: it.hsnSac || "", quantity: 1, freeQty: 0, unit: it.unit || "Nos", baseUnit: it.unit || "Nos", altUnit: it.altUnit || "", altUnitUsed: false, unitFactor: Number(it.unitFactor) || 1, rate: it.salePrice || 0, purchaseRate: it.purchasePrice || 0, discountPct: 0, gstRate: Number(it.gstRate) || 0, serialNo: "", returnCondition: "Good" });
       rerender();
     };
     host.querySelector("#ged-add-line").onclick = () => {
-      working.lines.push({ itemId: "", name: "", description: "", itemType: trader ? "GOODS" : "SERVICE", hsnSac: "", quantity: 1, freeQty: 0, unit: "", unitFactor: 1, rate: 0, discountPct: 0, gstRate: 18, returnCondition: "Good" });
+      working.lines.push({ itemId: "", name: "", description: "", itemType: invoiceFor === "GOODS" ? "GOODS" : "SERVICE", hsnSac: "", quantity: 1, freeQty: 0, unit: "Nos", unitFactor: 1, rate: 0, discountPct: 0, gstRate: 18, returnCondition: "Good" });
       rerender();
     };
+    host.querySelectorAll("[data-ldesc]").forEach((b) => { b.onclick = () => { const i = Number(b.dataset.ldesc); if (openDescLines.has(i)) openDescLines.delete(i); else openDescLines.add(i); rerender(); }; });
+    host.querySelectorAll("[data-ldisc]").forEach((b) => { b.onclick = () => { const i = Number(b.dataset.ldisc); if (openDiscLines.has(i)) openDiscLines.delete(i); else openDiscLines.add(i); rerender(); }; });
     host.querySelectorAll("[data-lalt]").forEach((cb) => {
       cb.onchange = () => {
         const l = working.lines[Number(cb.dataset.lalt)];
@@ -1096,12 +1417,41 @@ function openDocEditor(rootEl, ctx, initial = {}) {
       inp.oninput = handler;
       if (inp.tagName === "SELECT") inp.onchange = handler;
     });
-    host.querySelectorAll("[data-lrm]").forEach((btn) => {
-      btn.onclick = () => { working.lines.splice(Number(btn.dataset.lrm), 1); rerender(); };
+    host.querySelectorAll("[data-lrm]").forEach((btn) => { btn.onclick = () => { working.lines.splice(Number(btn.dataset.lrm), 1); rerender(); }; });
+
+    // Card 4: Invoice Details
+    host.querySelector("#ged-no").oninput = (e) => { working.docNumber = e.target.value; docNumberTouched = true; refreshLivePreview(); };
+    host.querySelector("#ged-idate").onchange = (e) => { working.issueDate = e.target.value; syncAutoNumber(); refreshLivePreview(); };
+    host.querySelector("#ged-ddate").onchange = (e) => { working.dueDate = e.target.value; refreshLivePreview(); };
+    host.querySelectorAll("[data-duedays]").forEach((b) => {
+      b.onclick = () => { working.dueDate = addDaysIso(working.issueDate, Number(b.dataset.duedays)); rerender(); };
     });
+    host.querySelector("#ged-print-due").onchange = (e) => { printDueDate = e.target.checked; refreshLivePreview(); };
+    host.querySelector("#ged-print-pos").onchange = (e) => { printPos = e.target.checked; refreshLivePreview(); };
+    bindVal("#ged-pos", "placeOfSupplyCode");
+    host.querySelector("#ged-toggle-more").onclick = () => { showInvoiceMore = !showInvoiceMore; rerender(); };
+    const firmSel = host.querySelector("#ged-firm");
+    if (firmSel) firmSel.onchange = (e) => {
+      working.firmId = e.target.value;
+      const f = firms.find((x) => x.id === working.firmId) || firms[0];
+      const fSet = getFirmSettings(gst.settings, f?.id, f?.gstNumber);
+      previewLayout = normalizeLayoutId(fSet.pdfTemplate || "executive");
+      previewTheme = fSet.invoiceTheme || "warm_stone";
+      invoiceFor = isFirmTrader(gst.settings, f?.id) ? "GOODS" : "SERVICES";
+      syncAutoNumber(); rerender();
+    };
+    bindVal("#ged-work", "workDetails");
+    bindVal("#ged-po", "poNumber");
+    bindVal("#ged-bodate", "buyerOrderDate");
+    bindVal("#ged-site", "siteLocation");
+    bindVal("#ged-veh", "vehicleNumber", true);
+    bindVal("#ged-tmode", "dispatchedThrough");
+    bindVal("#ged-dest", "destination");
+    bindVal("#ged-notes", "notes");
+    bindVal("#ged-terms", "customTerms");
 
     const saveAndMaybePrint = async (printAfter) => {
-      if (!working.partyName.trim()) { ctx.toast("Party name is required.", "err"); return; }
+      if (!working.partyName.trim()) { ctx.toast("Client name is required.", "err"); return; }
       const gCheck = validateGstin(working.partyGstin);
       if (!gCheck.valid) { ctx.toast(gCheck.message, "err"); return; }
       const validLines = working.lines.filter((l) => l.name.trim() || Number(l.rate) > 0);
@@ -1113,38 +1463,47 @@ function openDocEditor(rootEl, ctx, initial = {}) {
         renderGstBilling(rootEl, ctx);
         if (printAfter) {
           const f = firms.find((x) => x.id === saved.firmId) || firms[0];
-          const fSet = getFirmSettings(ctx.getGstState().settings, saved.firmId, f?.gstNumber);
-          ctx.printHtml(buildGstDocumentPrintHtml(saved, f, fSet, { layoutOverride: previewLayout, themeOverride: previewTheme }), saved.docNumber || "Invoice");
+          const fSet = { ...getFirmSettings(ctx.getGstState().settings, saved.firmId, f?.gstNumber), showDueDate: printDueDate, showPlaceOfSupply: printPos };
+          ctx.printHtml(buildGstDocumentPrintHtml(saved, f, fSet, { layoutOverride: previewLayout, themeOverride: previewTheme, copyLabelOverride: working.copyLabel }), saved.docNumber || "Invoice");
         }
       } catch (err) {
         ctx.toast(err.message || "Save failed.", "err");
       }
     };
-    host.querySelector("#ged-cancel").onclick = close;
     host.querySelector("#ged-save").onclick = () => saveAndMaybePrint(false);
     host.querySelector("#ged-save-print").onclick = () => saveAndMaybePrint(true);
   };
   rerender();
+  requestAnimationFrame(() => {
+    const fz = computeFitZoom();
+    if (fz !== previewZoom) { previewZoom = fz; refreshLivePreview(); }
+  });
 }
 
 function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
-  const list = gst.parties.filter((p) => partyTypeFilter === "ALL" || p.type === partyTypeFilter);
+  const firmId = activeFirm?.id || "";
+  const firmParties = gst.parties.filter((p) => !firmId || p.firmId === firmId);
+  const firmDocs = gst.documents.filter((d) => !firmId || d.firmId === firmId);
+  const firmPayments = gst.payments.filter((p) => !firmId || p.firmId === firmId);
+  const firmPurchases = (gst.purchases || []).filter((b) => !firmId || b.firmId === firmId);
+  const firmDebitNotes = (gst.debitNotes || []).filter((d) => !firmId || d.firmId === firmId);
+  const list = firmParties.filter((p) => partyTypeFilter === "ALL" || p.type === partyTypeFilter);
   body.innerHTML = `
     <div class="toolbar" style="margin-bottom:12px">
       <div style="display:flex;gap:6px">
-        ${[["ALL", `All (${gst.parties.length})`], ["CUSTOMER", "Customers"], ["VENDOR", "Suppliers"]].map(([id, lbl]) =>
+        ${[["ALL", `All (${firmParties.length})`], ["CUSTOMER", "Customers"], ["VENDOR", "Suppliers"]].map(([id, lbl]) =>
           `<button class="btn btn-sm ${partyTypeFilter === id ? "btn-primary" : ""}" data-ptf="${id}">${lbl}</button>`
         ).join("")}
       </div>
       <button class="btn btn-primary btn-sm" id="gst-add-party">+ Add Party</button>
     </div>
-    ${list.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No customers or suppliers yet</div><button class="btn btn-primary" id="gst-empty-party">+ Add First Party</button></div>` : `
+    ${list.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No customers or suppliers for this firm yet</div><button class="btn btn-primary" id="gst-empty-party">+ Add First Party</button></div>` : `
       <div class="card" style="padding:0;overflow:auto">
         <table class="table compact">
           <thead><tr><th>Name</th><th>Type</th><th>Phone</th><th>State</th><th>GSTIN</th><th class="r">Ledger Balance</th><th>Actions</th></tr></thead>
           <tbody>
             ${list.map((p) => {
-              const ldg = computePartyLedger(p, gst.documents, gst.payments, gst.purchases, gst.debitNotes);
+              const ldg = computePartyLedger(p, firmDocs, firmPayments, firmPurchases, firmDebitNotes);
               const bal = ldg.closingBalance;
               return `<tr>
                 <td><b>${escHtml(p.name)}</b></td>
@@ -1166,10 +1525,10 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
     `}
   `;
   body.querySelectorAll("[data-ptf]").forEach((b) => { b.onclick = () => { partyTypeFilter = b.dataset.ptf; renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm); }; });
-  const openAdd = () => openPartyModal(rootEl, ctx, null);
+  const openAdd = () => openPartyModal(rootEl, ctx, null, firmId);
   body.querySelector("#gst-add-party").onclick = openAdd;
   const ep = body.querySelector("#gst-empty-party"); if (ep) ep.onclick = openAdd;
-  body.querySelectorAll("[data-pedit]").forEach((b) => { b.onclick = () => openPartyModal(rootEl, ctx, gst.parties.find((x) => x.id === b.dataset.pedit)); });
+  body.querySelectorAll("[data-pedit]").forEach((b) => { b.onclick = () => openPartyModal(rootEl, ctx, firmParties.find((x) => x.id === b.dataset.pedit), firmId); });
   body.querySelectorAll("[data-pdel]").forEach((b) => {
     b.onclick = async () => {
       const p = gst.parties.find((x) => x.id === b.dataset.pdel);
@@ -1183,9 +1542,9 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
   });
   body.querySelectorAll("[data-pldg]").forEach((b) => {
     b.onclick = () => {
-      const p = gst.parties.find((x) => x.id === b.dataset.pldg);
+      const p = firmParties.find((x) => x.id === b.dataset.pldg);
       if (!p) return;
-      const ldg = computePartyLedger(p, gst.documents, gst.payments, gst.purchases, gst.debitNotes);
+      const ldg = computePartyLedger(p, firmDocs, firmPayments, firmPurchases, firmDebitNotes);
       const firmName = activeFirm?.companyName || "CrewBook";
       const dFmt = getEffectiveDateFmt(gst, firms, activeFirm?.id);
       const { modal } = openModalShell(
@@ -1206,9 +1565,9 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
   });
 }
 
-function openPartyModal(rootEl, ctx, existing) {
+function openPartyModal(rootEl, ctx, existing, defaultFirmId = "") {
   const gst = ctx.getGstState();
-  const p = existing || { type: "CUSTOMER", name: "", gstin: "", stateCode: "27", phone: "", email: "", address: "", openingBalance: 0, openingIsDebit: true };
+  const p = existing || { firmId: defaultFirmId || ctx.firmId || "", type: "CUSTOMER", name: "", gstin: "", stateCode: "27", phone: "", email: "", address: "", openingBalance: 0, openingIsDebit: true };
   const initCheck = validateGstin(p.gstin);
   const { modal, close } = openModalShell(existing ? "Edit Party" : "Add Customer / Supplier", "", `
     <div class="grid-2" style="gap:10px">
@@ -1242,7 +1601,9 @@ function openPartyModal(rootEl, ctx, existing) {
     const chk = validateGstin(gstin);
     if (!chk.valid) { ctx.toast(chk.message, "err"); return; }
     const saved = {
-      ...p, id: existing?.id || mkId("pty"), type: modal.querySelector("#pm-type").value,
+      ...p, id: existing?.id || mkId("pty"),
+      firmId: existing?.firmId || defaultFirmId || ctx.firmId || "",
+      type: modal.querySelector("#pm-type").value,
       name, gstin, stateCode: inferStateCode(gstin, sSel.value),
       phone: modal.querySelector("#pm-phone").value.trim(), email: modal.querySelector("#pm-email").value.trim(),
       address: modal.querySelector("#pm-addr").value.trim(),
@@ -1256,11 +1617,15 @@ function openPartyModal(rootEl, ctx, existing) {
 }
 
 function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader) {
+  const firmId = activeFirm?.id || "";
+  const firmItems = gst.items.filter((i) => !firmId || i.firmId === firmId);
+  const firmPurchases = (gst.purchases || []).filter((b) => !firmId || b.firmId === firmId);
+  const firmDebitNotes = (gst.debitNotes || []).filter((d) => !firmId || d.firmId === firmId);
   const dFmt = getEffectiveDateFmt(gst, firms, activeFirm?.id);
   const helpers = { saveGstShard, openModalShell, rerenderAll: () => renderGstBilling(rootEl, ctx), dFmt };
 
   if (!trader) {
-    const services = gst.items.filter((i) => i.type === "SERVICE");
+    const services = firmItems.filter((i) => i.type === "SERVICE");
     const q = itemSearch.trim().toLowerCase();
     const shown = services.filter((i) => !q || String(i.name || "").toLowerCase().includes(q) || String(i.hsnSac || "").toLowerCase().includes(q));
     body.innerHTML = `
@@ -1271,7 +1636,7 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
           <button class="btn btn-primary btn-sm" id="gst-add-svc">+ Add Service</button>
         </div>
       </div>
-      ${shown.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No services in catalog yet</div><button class="btn btn-primary" id="gst-empty-svc">+ Add First Service</button></div>` : `
+      ${shown.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No services in catalog for this firm yet</div><button class="btn btn-primary" id="gst-empty-svc">+ Add First Service</button></div>` : `
         <div class="card" style="padding:0;overflow:auto">
           <table class="table compact">
             <thead><tr><th>Service Name</th><th>SAC</th><th class="r">Rate</th><th class="r">Default GST</th><th>Actions</th></tr></thead>
@@ -1293,16 +1658,16 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
     `;
     const sEl = body.querySelector("#svc-search");
     sEl.oninput = () => { itemSearch = sEl.value; renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader); };
-    const addSvc = () => openItemModal(rootEl, ctx, null, false);
+    const addSvc = () => openItemModal(rootEl, ctx, null, false, firmId);
     body.querySelector("#gst-add-svc").onclick = addSvc;
     const es = body.querySelector("#gst-empty-svc"); if (es) es.onclick = addSvc;
-    bindCatalogActions(body, rootEl, ctx, gst, false, dFmt);
+    bindCatalogActions(body, rootEl, ctx, gst, false, dFmt, firmId);
     return;
   }
 
   body.innerHTML = `
     <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
-      ${[["catalog", `Catalog & Stock (${gst.items.length})`], ["purchases", `Purchases & POs (${(gst.purchases || []).length})`], ["debit_notes", `Debit Notes (${(gst.debitNotes || []).length})`]].map(([id, lbl]) =>
+      ${[["catalog", `Catalog & Stock (${firmItems.length})`], ["purchases", `Purchases & POs (${firmPurchases.length})`], ["debit_notes", `Debit Notes (${firmDebitNotes.length})`]].map(([id, lbl]) =>
         `<button class="btn btn-sm ${itemsSubView === id ? "btn-primary" : ""}" data-isub="${id}">${escHtml(lbl)}</button>`
       ).join("")}
     </div>
@@ -1315,9 +1680,9 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
   if (itemsSubView === "purchases") { renderPurchasesPanel(subHost, rootEl, ctx, gst, firms, activeFirm, activeFs, helpers); return; }
   if (itemsSubView === "debit_notes") { renderDebitNotesPanel(subHost, rootEl, ctx, gst, firms, activeFirm, activeFs, helpers); return; }
 
-  const val = computeStockValuation(gst.items);
+  const val = computeStockValuation(firmItems);
   const q = itemSearch.trim().toLowerCase();
-  const shown = gst.items.filter((i) => {
+  const shown = firmItems.filter((i) => {
     if (lowStockOnly && !(i.type === "GOODS" && Number(i.currentStock) <= Number(i.lowStockThreshold || 5))) return false;
     if (!q) return true;
     return String(i.name || "").toLowerCase().includes(q) || String(i.barcode || "").toLowerCase().includes(q) || String(i.sku || "").toLowerCase().includes(q) || String(i.hsnSac || "").toLowerCase().includes(q);
@@ -1365,15 +1730,15 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
   subHost.querySelector("#gst-low-stock-toggle").onclick = () => { lowStockOnly = !lowStockOnly; renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader); };
   const sEl = subHost.querySelector("#itm-search");
   sEl.oninput = () => { itemSearch = sEl.value; renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader); };
-  const addItem = () => openItemModal(rootEl, ctx, null, true);
+  const addItem = () => openItemModal(rootEl, ctx, null, true, firmId);
   subHost.querySelector("#gst-add-item").onclick = addItem;
   const ei = subHost.querySelector("#gst-empty-item"); if (ei) ei.onclick = addItem;
-  bindCatalogActions(subHost, rootEl, ctx, gst, true, dFmt);
+  bindCatalogActions(subHost, rootEl, ctx, gst, true, dFmt, firmId);
 }
 
-function bindCatalogActions(scope, rootEl, ctx, gst, trader, dFmt) {
+function bindCatalogActions(scope, rootEl, ctx, gst, trader, dFmt, firmId = "") {
   scope.querySelectorAll("[data-iedit]").forEach((b) => {
-    b.onclick = () => openItemModal(rootEl, ctx, gst.items.find((x) => x.id === b.dataset.iedit), trader);
+    b.onclick = () => openItemModal(rootEl, ctx, gst.items.find((x) => x.id === b.dataset.iedit), trader, firmId);
   });
   scope.querySelectorAll("[data-ihist]").forEach((b) => {
     b.onclick = () => {
@@ -1412,7 +1777,7 @@ function bindCatalogActions(scope, rootEl, ctx, gst, trader, dFmt) {
         const delta = round2(dir * mag);
         const reason = modal.querySelector("#sa-reason").value;
         const items = gst.items.map((x) => (x.id === it.id ? { ...x, currentStock: round2((x.currentStock || 0) + delta), updatedAtMs: Date.now() } : x));
-        const moves = [{ id: mkId("stk"), firmId: ctx.firmId || "", itemId: it.id, itemName: it.name, moveType: "ADJUSTMENT", qtyDelta: delta, refDocId: "", refDocNumber: "", reason, date: new Date().toISOString().slice(0, 10), note: modal.querySelector("#sa-note").value.trim(), timestampMs: Date.now() }, ...(gst.stockMovements || [])];
+        const moves = [{ id: mkId("stk"), firmId: it.firmId || firmId || ctx.firmId || "", itemId: it.id, itemName: it.name, moveType: "ADJUSTMENT", qtyDelta: delta, refDocId: "", refDocNumber: "", reason, date: new Date().toISOString().slice(0, 10), note: modal.querySelector("#sa-note").value.trim(), timestampMs: Date.now() }, ...(gst.stockMovements || [])];
         await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items });
         await saveGstShard(ctx, GST_DOC_ID_STOCK_LOG, "GST Stock Log", "STK", { v: 1, moves: moves.slice(0, 500) });
         ctx.toast("Stock updated.", "ok"); close(); renderGstBilling(rootEl, ctx);
@@ -1421,9 +1786,9 @@ function bindCatalogActions(scope, rootEl, ctx, gst, trader, dFmt) {
   });
 }
 
-function openItemModal(rootEl, ctx, existing, trader) {
+function openItemModal(rootEl, ctx, existing, trader, defaultFirmId = "") {
   const gst = ctx.getGstState();
-  const it = existing || { type: trader ? "GOODS" : "SERVICE", name: "", description: "", hsnSac: "", unit: trader ? "Nos" : "Service", altUnit: "", unitFactor: 1, sku: "", barcode: "", salePrice: 0, purchasePrice: 0, gstRate: 18, openingStock: 0, currentStock: 0, lowStockThreshold: 5 };
+  const it = existing || { firmId: defaultFirmId || ctx.firmId || "", type: trader ? "GOODS" : "SERVICE", name: "", description: "", hsnSac: "", unit: trader ? "Nos" : "Service", altUnit: "", unitFactor: 1, sku: "", barcode: "", salePrice: 0, purchasePrice: 0, gstRate: 18, openingStock: 0, currentStock: 0, lowStockThreshold: 5 };
   const { modal, close } = openModalShell(existing ? "Edit Catalog Entry" : (trader ? "Add Item / Material" : "Add Service"), "", `
     <div class="grid-3" style="gap:10px">
       ${trader ? `<label class="field">Type<select class="input" id="im-type"><option value="GOODS" ${it.type === "GOODS" ? "selected" : ""}>Goods (Stocked)</option><option value="SERVICE" ${it.type === "SERVICE" ? "selected" : ""}>Service</option></select></label>` : `<input type="hidden" id="im-type" value="SERVICE" />`}
@@ -1452,6 +1817,7 @@ function openItemModal(rootEl, ctx, existing, trader) {
     const opening = trader ? (Number(modal.querySelector("#im-open")?.value) || 0) : 0;
     const saved = {
       ...it, id: existing?.id || mkId("itm"),
+      firmId: existing?.firmId || defaultFirmId || ctx.firmId || "",
       type: trader ? modal.querySelector("#im-type").value : "SERVICE",
       name, description: modal.querySelector("#im-desc").value.trim(),
       hsnSac: modal.querySelector("#im-hsn").value.trim(), unit: modal.querySelector("#im-unit").value,
@@ -1471,9 +1837,12 @@ function openItemModal(rootEl, ctx, existing, trader) {
 }
 
 function renderBooksTab(body, rootEl, ctx, gst, firms, activeFirm) {
-  const opening = getCombinedOpeningBalances(gst, firms, activeFirm?.id || "");
+  const firmId = activeFirm?.id || "";
+  const firmDocs = gst.documents.filter((d) => !firmId || d.firmId === firmId);
+  const firmPayments = gst.payments.filter((p) => !firmId || p.firmId === firmId);
+  const opening = getCombinedOpeningBalances(gst, firms, firmId);
   let bankIn = 0, bankOut = 0, cashIn = 0, cashOut = 0;
-  for (const p of gst.payments) {
+  for (const p of firmPayments) {
     const isCash = String(p.mode || "").toUpperCase() === "CASH";
     const amt = Number(p.amount) || 0;
     if (p.direction === "RECEIPT_IN") { if (isCash) cashIn += amt; else bankIn += amt; }
@@ -1497,12 +1866,12 @@ function renderBooksTab(body, rootEl, ctx, gst, firms, activeFirm) {
         <button class="btn btn-primary btn-sm" id="gst-rec-pay">+ Record Receipt / Payment</button>
       </div>
     </div>
-    ${gst.payments.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No receipts or payments yet</div><button class="btn btn-primary" id="gst-empty-pay">+ Record First Entry</button></div>` : `
+    ${firmPayments.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No receipts or payments for this firm yet</div><button class="btn btn-primary" id="gst-empty-pay">+ Record First Entry</button></div>` : `
       <div class="card" style="padding:0;overflow:auto">
         <table class="table compact">
           <thead><tr><th>Date</th><th>Party</th><th>Type</th><th>Mode / Ref</th><th>Linked Doc</th><th class="r">Amount</th><th></th></tr></thead>
           <tbody>
-            ${gst.payments.map((p) => {
+            ${firmPayments.map((p) => {
               const isIn = p.direction === "RECEIPT_IN";
               return `<tr>
                 <td class="mono">${escHtml(formatDisplayDate(p.paymentDate, dFmt))}</td>
@@ -1519,12 +1888,12 @@ function renderBooksTab(body, rootEl, ctx, gst, firms, activeFirm) {
       </div>
     `}
   `;
-  const openPay = () => openPaymentModal(rootEl, ctx, null);
+  const openPay = () => openPaymentModal(rootEl, ctx, null, firmId);
   body.querySelector("#gst-rec-pay").onclick = openPay;
   const ep = body.querySelector("#gst-empty-pay"); if (ep) ep.onclick = openPay;
   body.querySelector("#gst-books-csv").onclick = () => {
     const fs = getFirmSettings(gst.settings, activeFirm?.id, activeFirm?.gstNumber);
-    downloadBlob(`CrewBook_Books_${new Date().toISOString().slice(0, 10)}.csv`, buildBooksCsv(gst.documents, gst.payments, fs), "text/csv");
+    downloadBlob(`CrewBook_Books_${(activeFirm?.shortCode || "Firm").replace(/\s+/g, "_")}_${new Date().toISOString().slice(0, 10)}.csv`, buildBooksCsv(firmDocs, firmPayments, fs), "text/csv");
     ctx.toast("Books CSV downloaded.", "ok");
   };
   body.querySelectorAll("[data-paydel]").forEach((b) => {
@@ -1551,13 +1920,15 @@ function renderBooksTab(body, rootEl, ctx, gst, firms, activeFirm) {
   });
 }
 
-function openPaymentModal(rootEl, ctx, prefillDoc) {
+function openPaymentModal(rootEl, ctx, prefillDoc, defaultFirmId = "") {
   const gst = ctx.getGstState();
+  const targetFirmId = prefillDoc?.firmId || defaultFirmId || ctx.firmId || "";
+  const firmParties = gst.parties.filter((p) => !targetFirmId || p.firmId === targetFirmId);
   const due = prefillDoc ? Math.max(0, round2((prefillDoc.grandTotal || 0) - (prefillDoc.paidAmount || 0))) : 0;
   const { modal, close } = openModalShell("Record Receipt / Payment", prefillDoc ? `Linked to ${prefillDoc.docNumber}` : "On-account or linked entry", `
     <div class="grid-2" style="gap:10px">
       <label class="field">Direction<select class="input" id="py-dir"><option value="RECEIPT_IN">Receipt In (Customer)</option><option value="PAYMENT_OUT">Payment Out (Supplier)</option></select></label>
-      <label class="field">Party *<input class="input" id="py-party" list="py-parties" value="${escHtml(prefillDoc?.partyName || "")}" /><datalist id="py-parties">${gst.parties.map((p) => `<option value="${escHtml(p.name)}">`).join("")}</datalist></label>
+      <label class="field">Party *<input class="input" id="py-party" list="py-parties" value="${escHtml(prefillDoc?.partyName || "")}" /><datalist id="py-parties">${firmParties.map((p) => `<option value="${escHtml(p.name)}">`).join("")}</datalist></label>
       <label class="field">Amount ₹ *<input class="input mono" type="number" step="any" id="py-amt" value="${due > 0 ? due : ""}" /></label>
       <label class="field">Date<input class="input" type="date" id="py-date" value="${new Date().toISOString().slice(0, 10)}" /></label>
       <label class="field">Mode<select class="input" id="py-mode"><option value="BANK_NEFT">Bank / NEFT</option><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="CHEQUE">Cheque</option></select></label>
@@ -1571,10 +1942,10 @@ function openPaymentModal(rootEl, ctx, prefillDoc) {
     const partyName = modal.querySelector("#py-party").value.trim();
     const dir = modal.querySelector("#py-dir").value;
     if (amt <= 0 || !partyName) { ctx.toast("Enter party and positive amount.", "err"); return; }
-    const matchedParty = gst.parties.find((p) => p.name.toLowerCase() === partyName.toLowerCase());
+    const matchedParty = firmParties.find((p) => p.name.toLowerCase() === partyName.toLowerCase());
     const pay = {
       id: mkId("pay"), partyId: prefillDoc?.partyId || matchedParty?.id || "", partyName,
-      docId: prefillDoc?.id || "", docNumber: prefillDoc?.docNumber || "", firmId: prefillDoc?.firmId || ctx.firmId,
+      docId: prefillDoc?.id || "", docNumber: prefillDoc?.docNumber || "", firmId: targetFirmId,
       direction: dir, amount: amt, mode: modal.querySelector("#py-mode").value,
       referenceNo: modal.querySelector("#py-ref").value.trim(), paymentDate: modal.querySelector("#py-date").value,
       note: "", updatedAtMs: Date.now()
@@ -1602,15 +1973,18 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
   const trader = String(fs.businessType || "SERVICE_PROVIDER").toUpperCase() === "TRADER";
   const fyNow = financialYearKey(new Date().toISOString().slice(0, 10));
   const shardPct = Math.min(100, Math.round(((gst.maxShardBytes || 0) / GST_MAX_SHARD_BYTES) * 100));
-  let chosenLayout = normalizeLayoutId(fs.pdfTemplate || "minimal");
+  let chosenLayout = normalizeLayoutId(fs.pdfTemplate || "executive");
   let chosenTheme = fs.invoiceTheme || "warm_stone";
 
   body.innerHTML = `
     <div class="toolbar" style="margin-bottom:12px;flex-wrap:wrap;gap:8px">
-      <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:0">
-        <span style="font-weight:700">Firm</span>
-        <select class="input" id="gs-firm" style="min-width:220px">${firms.map((f) => `<option value="${f.id}" ${f.id === firm?.id ? "selected" : ""}>${escHtml(f.companyName)}</option>`).join("")}</select>
-      </label>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:0">
+          <span style="font-weight:700">Firm</span>
+          <select class="input" id="gs-firm" style="min-width:220px">${firms.map((f) => `<option value="${f.id}" ${f.id === firm?.id ? "selected" : ""}>${escHtml(f.companyName)}</option>`).join("")}</select>
+        </label>
+        <button type="button" class="btn btn-sm btn-primary" id="gs-add-firm">+ Add New Firm</button>
+      </div>
       <label class="field" style="flex-direction:row;align-items:center;gap:8px;margin:0">
         <span style="font-weight:700">Business Type</span>
         <select class="input" id="gs-biztype">
@@ -1621,7 +1995,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
     </div>
 
     <div class="card" style="margin-bottom:14px">
-      <h4 style="margin:0 0 8px">Invoice Design Studio — 5 Layouts × 8 Color Themes</h4>
+      <h4 style="margin:0 0 8px">Invoice Design Studio — 6 Layouts × 8 Color Themes</h4>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
         ${INVOICE_LAYOUTS.map((ly) => `<button type="button" class="btn btn-sm ${chosenLayout === ly.id ? "btn-primary" : ""}" data-gslayout="${ly.id}">${escHtml(ly.label)}</button>`).join("")}
       </div>
@@ -1668,6 +2042,8 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
         <div class="grid-2" style="gap:8px;margin-bottom:8px">
           <label class="field">Default Round-Off<select class="input" id="gs-round">${[["nearest", "Nearest ₹"], ["up", "Round Up"], ["down", "Round Down"], ["none", "Exact Paise"]].map(([k, l]) => `<option value="${k}" ${(fs.roundOffMode || "nearest") === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
           ${trader ? `<label class="field">Low-Stock Default Alert<input class="input mono" type="number" id="gs-lowt" value="${Number(fs.lowStockThreshold) || 5}" /></label>` : `<div></div>`}
+          <label class="field">A/C Name (defaults to Firm Name)<input class="input" id="gs-acname" value="${escHtml(fs.bankAccountName || "")}" placeholder="${escHtml(firm?.companyName || "")}" /></label>
+          <label class="field">A/C Type<select class="input" id="gs-actype"><option value="CURRENT" ${(fs.bankAccountType || "CURRENT") === "CURRENT" ? "selected" : ""}>CURRENT</option><option value="SAVINGS" ${fs.bankAccountType === "SAVINGS" ? "selected" : ""}>SAVINGS</option></select></label>
           <label class="field">Bank Name<input class="input" id="gs-bank" value="${escHtml(fs.bankName)}" /></label>
           <label class="field">UPI ID<input class="input mono" id="gs-upi" value="${escHtml(fs.upiId)}" placeholder="business@upi" /></label>
           <label class="field">Account Number<input class="input mono" id="gs-ac" value="${escHtml(fs.bankAccountNumber)}" /></label>
@@ -1694,7 +2070,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
         <label class="fg-check"><input type="checkbox" id="gs-t-sysn" ${fs.showSystemGeneratedNote ? "checked" : ""} /> Computer-Gen Note</label>
       </div>
       <div class="grid-2" style="gap:10px;margin-top:10px">
-        <label class="field">Signature Label<input class="input" id="gs-siglbl" value="${escHtml(fs.signatureLabel || "Authorised Signatory")}" /></label>
+        <label class="field">Signature Label<input class="input" id="gs-siglbl" value="${escHtml(fs.signatureLabel || "AUTHORIZED SIGNATORY")}" /></label>
         <label class="field">Declaration Text<input class="input" id="gs-decl" value="${escHtml(fs.declaration || "")}" placeholder="We declare that this invoice shows actual price..." /></label>
       </div>
       <label class="field" style="margin-top:10px">Default Terms &amp; Conditions<textarea class="input" id="gs-terms" rows="3">${escHtml(fs.terms)}</textarea></label>
@@ -1723,7 +2099,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
         <div style="display:flex;gap:8px">
           <input type="file" id="gs-import-file" accept=".json,application/json" style="display:none" />
           <button class="btn btn-sm" id="gs-import-json">Import JSON</button>
-          <button class="btn btn-sm" id="gs-export-json">Export JSON (v5.0)</button>
+          <button class="btn btn-sm" id="gs-export-json">Export JSON (v5.1)</button>
         </div>
       </div>
     </div>
@@ -1761,6 +2137,12 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
   });
 
   body.querySelector("#gs-firm").onchange = (e) => { settingsFirmId = e.target.value; renderSettingsTab(body, rootEl, ctx, gst, firms); };
+  body.querySelector("#gs-add-firm").onclick = () => {
+    openAddFirmModal(ctx, (newFirm) => {
+      settingsFirmId = newFirm.id;
+      renderGstBilling(rootEl, ctx);
+    });
+  };
   body.querySelector("#gs-save").onclick = async () => {
     const nextFs = {
       ...fs, firmId: firm.id,
@@ -1786,6 +2168,8 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
       openingBankBalance: round2(Number(body.querySelector("#gs-opbank").value) || 0),
       openingCashBalance: round2(Number(body.querySelector("#gs-opcash").value) || 0),
       openingBalanceDate: body.querySelector("#gs-opdate").value,
+      bankAccountName: body.querySelector("#gs-acname").value.trim(),
+      bankAccountType: body.querySelector("#gs-actype").value || "CURRENT",
       bankName: body.querySelector("#gs-bank").value.trim(),
       bankAccountNumber: body.querySelector("#gs-ac").value.trim(),
       bankIfsc: body.querySelector("#gs-ifsc").value.trim().toUpperCase(),
@@ -1803,7 +2187,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
       showDeclaration: body.querySelector("#gs-t-decl").checked,
       showCustomerSeal: body.querySelector("#gs-t-seal").checked,
       showSystemGeneratedNote: body.querySelector("#gs-t-sysn").checked,
-      signatureLabel: body.querySelector("#gs-siglbl").value.trim() || "Authorised Signatory",
+      signatureLabel: body.querySelector("#gs-siglbl").value.trim() || "AUTHORIZED SIGNATORY",
       declaration: body.querySelector("#gs-decl").value.trim(),
       terms: body.querySelector("#gs-terms").value.trim()
     };
@@ -1815,7 +2199,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
 
   body.querySelector("#gs-export-json").onclick = () => {
     const backup = JSON.stringify({
-      app: "CrewBook Invoices & Books", version: "5.0", exportedAt: new Date().toISOString().slice(0, 10),
+      app: "CrewBook Invoices & Books", version: "5.1", exportedAt: new Date().toISOString().slice(0, 10),
       settings: { v: 1, ...gst.settings }, parties: { v: 1, parties: gst.parties },
       items: { v: 1, items: gst.items }, documents: { v: 1, docs: gst.documents },
       payments: { v: 1, payments: gst.payments }, stockMovements: { v: 1, moves: gst.stockMovements },
@@ -1824,7 +2208,7 @@ function renderSettingsTab(body, rootEl, ctx, gst, firms) {
       debitNotes: { v: 1, notes: gst.debitNotes || [] }
     }, null, 2);
     downloadBlob(`CrewBook_Books_Backup_${new Date().toISOString().slice(0, 10)}.json`, backup, "application/json");
-    ctx.toast("v5.0 Backup JSON downloaded.", "ok");
+    ctx.toast("v5.1 Backup JSON downloaded.", "ok");
   };
 
   const runFreeGstImport = async (parsed) => {

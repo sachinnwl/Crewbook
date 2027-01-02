@@ -170,6 +170,82 @@ data class BusinessProfile(
 
 @Keep
 @IgnoreExtraProperties
+data class CustomWageComponent(
+    val id: String = "",
+    val label: String = "",
+    val includeInPf: Boolean = false,
+    val includeInEsi: Boolean = true
+) {
+    companion object {
+        fun slugify(label: String, existingIds: Set<String> = emptySet()): String {
+            val base = label.trim().lowercase(Locale.US)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .ifBlank { "custom" }
+                .take(24)
+            var candidate = if (base.startsWith("c_")) base else "c_$base"
+            var n = 2
+            while (existingIds.contains(candidate)) {
+                candidate = "${base.take(18)}_$n"
+                n++
+            }
+            return candidate
+        }
+
+        // Pure-Kotlin serializer (safe on both Android & plain JVM tests without org.json stubs)
+        fun serializeList(list: List<CustomWageComponent>): String {
+            val clean = list.filter { it.id.isNotBlank() && it.label.isNotBlank() }
+            if (clean.isEmpty()) return ""
+            return clean.joinToString(";;") { c ->
+                val safeLabel = c.label.trim().replace("||", " ").replace(";;", " ")
+                "${c.id.trim()}||$safeLabel||${if (c.includeInPf) "1" else "0"}||${if (c.includeInEsi) "1" else "0"}"
+            }
+        }
+
+        fun parseList(raw: String): List<CustomWageComponent> {
+            val s = raw.trim()
+            if (s.isEmpty()) return emptyList()
+            // Support JSON array format too if written by Desktop web
+            if (s.startsWith("[")) {
+                val objRegex = Regex("\\{[^}]+}")
+                val idRx = Regex("\"id\"\\s*:\\s*\"([^\"]+)\"")
+                val lblRx = Regex("\"label\"\\s*:\\s*\"([^\"]+)\"")
+                val pfRx = Regex("\"includeInPf\"\\s*:\\s*(true|false)")
+                val esiRx = Regex("\"includeInEsi\"\\s*:\\s*(true|false)")
+                return objRegex.findAll(s).mapNotNull { m ->
+                    val chunk = m.value
+                    val id = idRx.find(chunk)?.groupValues?.get(1)?.trim().orEmpty()
+                    val label = lblRx.find(chunk)?.groupValues?.get(1)?.trim().orEmpty()
+                    if (id.isEmpty() || label.isEmpty()) null
+                    else CustomWageComponent(
+                        id = id,
+                        label = label,
+                        includeInPf = pfRx.find(chunk)?.groupValues?.get(1) == "true",
+                        includeInEsi = esiRx.find(chunk)?.groupValues?.get(1) != "false"
+                    )
+                }.toList()
+            }
+            return s.split(";;").mapNotNull { row ->
+                val parts = row.split("||")
+                if (parts.size < 2) null
+                else {
+                    val id = parts[0].trim()
+                    val label = parts[1].trim()
+                    if (id.isEmpty() || label.isEmpty()) null
+                    else CustomWageComponent(
+                        id = id,
+                        label = label,
+                        includeInPf = parts.getOrNull(2) == "1" || parts.getOrNull(2).equals("true", true),
+                        includeInEsi = parts.getOrNull(3) != "0" && !parts.getOrNull(3).equals("false", true)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
 data class ComplianceWageBreakup(
     val basic: Double = 0.0,
     val da: Double = 0.0,
@@ -177,24 +253,45 @@ data class ComplianceWageBreakup(
     val teaCanteen: Double = 0.0,
     val conveyance: Double = 0.0,
     val washing: Double = 0.0,
-    val leaveWithWages: Double = 0.0
+    val leaveWithWages: Double = 0.0,
+    val customAmounts: Map<String, Double> = emptyMap()
 ) {
+    val customTotal: Double
+        get() = customAmounts.values.sumOf { if (it.isFinite() && it > 0.0) it else 0.0 }
+
     val total: Double
         get() = listOf(basic, da, hra, teaCanteen, conveyance, washing, leaveWithWages)
-            .sumOf { if (it.isFinite() && it > 0.0) it else 0.0 }
+            .sumOf { if (it.isFinite() && it > 0.0) it else 0.0 } + customTotal
 
     val isConfigured: Boolean
         get() = total > 0.0
 
-    fun sanitized(): ComplianceWageBreakup = ComplianceWageBreakup(
-        basic = if (basic.isFinite()) basic.coerceIn(0.0, 500_000.0) else 0.0,
-        da = if (da.isFinite()) da.coerceIn(0.0, 500_000.0) else 0.0,
-        hra = if (hra.isFinite()) hra.coerceIn(0.0, 500_000.0) else 0.0,
-        teaCanteen = if (teaCanteen.isFinite()) teaCanteen.coerceIn(0.0, 500_000.0) else 0.0,
-        conveyance = if (conveyance.isFinite()) conveyance.coerceIn(0.0, 500_000.0) else 0.0,
-        washing = if (washing.isFinite()) washing.coerceIn(0.0, 500_000.0) else 0.0,
-        leaveWithWages = if (leaveWithWages.isFinite()) leaveWithWages.coerceIn(0.0, 500_000.0) else 0.0
-    )
+    fun valueForKey(key: String): Double = when (key) {
+        "basic" -> basic
+        "da" -> da
+        "hra" -> hra
+        "teaCanteen" -> teaCanteen
+        "conveyance" -> conveyance
+        "washing" -> washing
+        "leaveWithWages" -> leaveWithWages
+        else -> customAmounts[key] ?: 0.0
+    }.let { if (it.isFinite() && it > 0.0) it else 0.0 }
+
+    fun sanitized(): ComplianceWageBreakup {
+        val cleanCustom = customAmounts
+            .filter { (k, v) -> k.isNotBlank() && v.isFinite() && v > 0.0 }
+            .mapValues { (_, v) -> v.coerceIn(0.0, 500_000.0) }
+        return ComplianceWageBreakup(
+            basic = if (basic.isFinite()) basic.coerceIn(0.0, 500_000.0) else 0.0,
+            da = if (da.isFinite()) da.coerceIn(0.0, 500_000.0) else 0.0,
+            hra = if (hra.isFinite()) hra.coerceIn(0.0, 500_000.0) else 0.0,
+            teaCanteen = if (teaCanteen.isFinite()) teaCanteen.coerceIn(0.0, 500_000.0) else 0.0,
+            conveyance = if (conveyance.isFinite()) conveyance.coerceIn(0.0, 500_000.0) else 0.0,
+            washing = if (washing.isFinite()) washing.coerceIn(0.0, 500_000.0) else 0.0,
+            leaveWithWages = if (leaveWithWages.isFinite()) leaveWithWages.coerceIn(0.0, 500_000.0) else 0.0,
+            customAmounts = cleanCustom
+        )
+    }
 
     fun proRated(days: Double): ComplianceWageBreakup {
         val d = if (days.isFinite()) days.coerceAtLeast(0.0) else 0.0
@@ -206,23 +303,40 @@ data class ComplianceWageBreakup(
             teaCanteen = r(teaCanteen),
             conveyance = r(conveyance),
             washing = r(washing),
-            leaveWithWages = r(leaveWithWages)
+            leaveWithWages = r(leaveWithWages),
+            customAmounts = customAmounts.mapValues { (_, v) -> r(v) }.filterValues { it > 0.0 }
         )
     }
 
     fun toCompactTag(): String {
         fun f(v: Double): String = if (v % 1.0 == 0.0) v.toLong().toString() else String.format(Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
-        return "[CB:${f(basic)}|${f(da)}|${f(hra)}|${f(teaCanteen)}|${f(conveyance)}|${f(washing)}|${f(leaveWithWages)}]"
+        val cTag = if (customAmounts.isNotEmpty()) {
+            ";" + customAmounts.entries.filter { it.value > 0.0 }.joinToString(",") { "${it.key}=${f(it.value)}" }
+        } else ""
+        return "[CB:${f(basic)}|${f(da)}|${f(hra)}|${f(teaCanteen)}|${f(conveyance)}|${f(washing)}|${f(leaveWithWages)}$cTag]"
     }
 
     companion object {
-        private val TAG_REGEX = Regex("\\[CB:([0-9.|]+)]")
+        private val TAG_REGEX = Regex("\\[CB:([0-9.|a-zA-Z_,;=\\-]+)]")
 
         fun parseCompactTag(rawRemarks: String): ComplianceWageBreakup? {
             val match = TAG_REGEX.find(rawRemarks) ?: return null
-            val parts = match.groupValues[1].split("|")
+            val body = match.groupValues[1]
+            val sections = body.split(";")
+            val parts = sections[0].split("|")
             if (parts.size < 7) return null
             val vals = parts.map { it.toDoubleOrNull()?.takeIf { n -> n.isFinite() && n >= 0.0 } ?: 0.0 }
+            val customMap = mutableMapOf<String, Double>()
+            if (sections.size >= 2 && sections[1].isNotBlank()) {
+                sections[1].split(",").forEach { pair ->
+                    val kv = pair.split("=")
+                    if (kv.size == 2) {
+                        val k = kv[0].trim()
+                        val v = kv[1].toDoubleOrNull()?.takeIf { it.isFinite() && it > 0.0 } ?: 0.0
+                        if (k.isNotEmpty() && v > 0.0) customMap[k] = v
+                    }
+                }
+            }
             val bk = ComplianceWageBreakup(
                 basic = vals[0],
                 da = vals[1],
@@ -230,7 +344,8 @@ data class ComplianceWageBreakup(
                 teaCanteen = vals[3],
                 conveyance = vals[4],
                 washing = vals[5],
-                leaveWithWages = vals[6]
+                leaveWithWages = vals[6],
+                customAmounts = customMap
             )
             return if (bk.isConfigured) bk else null
         }
@@ -398,11 +513,16 @@ data class DeductionConfig(
     val pfPercent: Double = 12.0,
     val pfEmployerPercent: Double = 12.0,
     val pfWageCap: Double = 25000.0,
+    val pfStrictComplianceOnly: Boolean = true,
+    val pfComponentsCsv: String = DEFAULT_PF_COMPONENTS,
     val esicEnabled: Boolean = true,
     val esicPercent: Double = 0.75,
     val esicEmployerPercent: Double = 3.25,
     val esicWageCap: Double = 21000.0,
     val esicDailyExemptWage: Double = 176.0,
+    val esiComponentsCsv: String = DEFAULT_ESI_COMPONENTS,
+    val applyFiftyPctWageRule: Boolean = false,
+    val customComponentsJson: String = "",
     val ptrcEnabled: Boolean = true,
     val ptrcMode: String = "SLAB", // SLAB or FIXED
     val ptrcFixedAmount: Double = 200.0,
@@ -424,6 +544,23 @@ data class DeductionConfig(
     val sheetTypeEnum: SalarySheetType
         get() = SalarySheetType.fromRaw(sheetType)
 
+    fun pfComponentSet(): Set<String> = pfComponentsCsv
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+        .ifEmpty { setOf("basic", "da") }
+
+    fun esiComponentSet(): Set<String> = esiComponentsCsv
+        .split(",")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .toSet()
+        .ifEmpty { DEFAULT_ESI_COMPONENT_LIST.map { it.first }.toSet() }
+
+    fun customComponentsList(): List<CustomWageComponent> =
+        CustomWageComponent.parseList(customComponentsJson)
+
     companion object {
         const val DEFAULT_PF_WAGE_CAP_2026 = 25000.0
         const val DEFAULT_ESIC_WAGE_CAP = 21000.0
@@ -433,12 +570,27 @@ data class DeductionConfig(
         const val DEFAULT_MLWF_EMPLOYEE = 25.0
         const val DEFAULT_MLWF_EMPLOYER = 75.0
 
+        val STANDARD_WAGE_COMPONENTS: List<Pair<String, String>> = listOf(
+            "basic" to "Basic",
+            "da" to "DA",
+            "hra" to "HRA",
+            "teaCanteen" to "Tea / Canteen",
+            "conveyance" to "Conveyance",
+            "washing" to "Washing Allowance",
+            "leaveWithWages" to "Leave with Wages",
+            "otPay" to "OT Pay",
+            "otherEarnings" to "Other / Piece Pay"
+        )
+        val DEFAULT_ESI_COMPONENT_LIST: List<Pair<String, String>> = STANDARD_WAGE_COMPONENTS
+        const val DEFAULT_PF_COMPONENTS = "basic,da"
+        const val DEFAULT_ESI_COMPONENTS = "basic,da,hra,teaCanteen,conveyance,washing,leaveWithWages,otPay,otherEarnings"
+
         fun docIdFor(firmId: String, sheetType: SalarySheetType): String =
             "${firmId.ifBlank { DefaultFirms.UTILITY_ID }}_${sheetType.name}"
 
         /**
-         * 2026 Indian & Maharashtra statutory defaults applied to BOTH Actual and Compliance
-         * sheets unless the owner toggles them off or sets per-employee overrides.
+         * 2026 Indian & Maharashtra statutory defaults.
+         * PF defaults strictly to Compliance sheets (Basic + DA) with optional 50% rule & custom components.
          */
         fun defaultFor(firmId: String, sheetType: SalarySheetType, userId: String = ""): DeductionConfig =
             DeductionConfig(
@@ -446,16 +598,21 @@ data class DeductionConfig(
                 userId = userId,
                 firmId = firmId,
                 sheetType = sheetType.name,
-                pfEnabled = true,
+                pfEnabled = sheetType == SalarySheetType.COMPLIANCE,
                 pfPercent = 12.0,
                 pfEmployerPercent = 12.0,
                 pfWageCap = DEFAULT_PF_WAGE_CAP_2026,
-                esicEnabled = true,
+                pfStrictComplianceOnly = true,
+                pfComponentsCsv = DEFAULT_PF_COMPONENTS,
+                esicEnabled = sheetType == SalarySheetType.COMPLIANCE,
                 esicPercent = 0.75,
                 esicEmployerPercent = 3.25,
                 esicWageCap = DEFAULT_ESIC_WAGE_CAP,
                 esicDailyExemptWage = DEFAULT_ESIC_DAILY_EXEMPT,
-                ptrcEnabled = true,
+                esiComponentsCsv = DEFAULT_ESI_COMPONENTS,
+                applyFiftyPctWageRule = false,
+                customComponentsJson = "",
+                ptrcEnabled = sheetType == SalarySheetType.COMPLIANCE,
                 ptrcMode = "SLAB",
                 ptrcFixedAmount = 200.0,
                 ptrcSlabLow = 7500.0,
@@ -464,7 +621,7 @@ data class DeductionConfig(
                 ptrcSlabHighAmt = 200.0,
                 ptrcFebAmount = DEFAULT_PTRC_FEB_AMOUNT,
                 ptrcFemaleExemption = DEFAULT_PTRC_FEMALE_EXEMPT,
-                mlwfEnabled = true,
+                mlwfEnabled = sheetType == SalarySheetType.COMPLIANCE,
                 mlwfEmployeeAmount = DEFAULT_MLWF_EMPLOYEE,
                 mlwfEmployerAmount = DEFAULT_MLWF_EMPLOYER,
                 hoursPerDay = 8.0,

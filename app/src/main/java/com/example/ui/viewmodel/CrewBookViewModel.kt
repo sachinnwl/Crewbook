@@ -996,7 +996,7 @@ class CrewBookViewModel(
         }
     }
 
-    fun saveBusinessProfile(firmId: String, profile: BusinessProfile) {
+    fun saveBusinessProfile(firmId: String, profile: BusinessProfile, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
             _isSaving.value = true
             val result = repository.saveBusinessProfile(currentUserId, firmId, profile)
@@ -1004,9 +1004,27 @@ class CrewBookViewModel(
             result.fold(
                 onSuccess = {
                     _events.emit(CrewBookEvent.ShowMessage("${profile.companyName} details saved"))
+                    onSaved()
                 },
                 onFailure = { error ->
                     _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to save firm details"))
+                }
+            )
+        }
+    }
+
+    fun deleteBusinessProfile(firmId: String, companyName: String, onDeleted: () -> Unit = {}) {
+        viewModelScope.launch {
+            _isSaving.value = true
+            val result = repository.deleteBusinessProfile(currentUserId, firmId)
+            _isSaving.value = false
+            result.fold(
+                onSuccess = {
+                    _events.emit(CrewBookEvent.ShowMessage("$companyName removed"))
+                    onDeleted()
+                },
+                onFailure = { error ->
+                    _events.emit(CrewBookEvent.ShowError(error.message ?: "Failed to delete firm"))
                 }
             )
         }
