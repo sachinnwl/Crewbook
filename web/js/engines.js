@@ -263,6 +263,14 @@ export const resolveComplianceBreakupForSlip = (slip, fallbackBreakup = null) =>
 
 export const CHANGELOG = [
   {
+    versionName: "5.6", versionCode: 42, date: "02 Jan 2027",
+    changes: [
+      "Auto-Sync Parties & Services from Invoices: Existing and newly saved invoices automatically populate missing Parties and Service/Item catalog entries per firm with zero duplicates (plus 1-tap Sync from Invoices on both Android and Desktop).",
+      "24th–23rd Service Cycle & System-Sound Reminders: Removed TDS deposit (auto-deducted by clients) and aligned the monthly calendar & Android high-priority sound alarms to 23rd cycle close, 1st & 3rd PF/ESIC consultant + CA GSTR-1 handoffs, 5th client payment follow-up, 7th salary payout, 11th GSTR-1, 15th EPF/ESIC, and 20th GSTR-3B.",
+      "Daily Business Tasks & Billing UI Fixes: Added a synced Tasks & Sound Alerts hub (with Test Sound alert, Today/Upcoming/Done, repeating tasks, and smart alerts), fixed the Billing Hub hero gradient contrast behind 'Paid', and prevented clipping on empty-state buttons."
+    ]
+  },
+  {
     versionName: "5.5", versionCode: 41, date: "02 Jan 2027",
     changes: [
       "Future-Proof GST & Statutory Rule Engine: Editable GST 2.0 slabs (0/5/18/40%, optional legacy 12%/28%, custom rates), configurable E-Way Bill threshold (₹50,000 default) & TDS Sec 194C rates (1%/2%), plus 1-tap state presets (MH, KA, GJ, TN, WB) and live What-If & 50% Wage Code preview — historical invoices and closed payroll remain locked.",

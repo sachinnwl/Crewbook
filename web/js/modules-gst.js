@@ -14,7 +14,8 @@ import {
   resolveActiveGstSlabs,
   parseSlabsCsv,
   computeGstrSummaryAndItc,
-  buildCaPackCsv
+  buildCaPackCsv,
+  reconcilePartiesAndItemsFromDocs
 } from "./v55-rules.js";
 import {
   GST_DOC_ID_SETTINGS,
@@ -1516,9 +1517,12 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
           `<button class="btn btn-sm ${partyTypeFilter === id ? "btn-primary" : ""}" data-ptf="${id}">${lbl}</button>`
         ).join("")}
       </div>
-      <button class="btn btn-primary btn-sm" id="gst-add-party">+ Add Party</button>
+      <div style="display:flex;gap:8px">
+        ${firmDocs.length > 0 ? `<button class="btn btn-sm" id="gst-sync-parties">Sync from Invoices</button>` : ""}
+        <button class="btn btn-primary btn-sm" id="gst-add-party">+ Add Party</button>
+      </div>
     </div>
-    ${list.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No customers or suppliers for this firm yet</div><button class="btn btn-primary" id="gst-empty-party">+ Add First Party</button></div>` : `
+    ${list.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">${firmDocs.length > 0 ? `Found ${firmDocs.length} invoice(s) — sync missing parties automatically` : "No customers or suppliers for this firm yet"}</div><button class="btn btn-primary" id="gst-empty-party">${firmDocs.length > 0 ? "Sync Parties from Invoices" : "+ Add First Party"}</button></div>` : `
       <div class="card" style="padding:0;overflow:auto">
         <table class="table compact">
           <thead><tr><th>Name</th><th>Type</th><th>Phone</th><th>State</th><th>GSTIN</th><th class="r">Ledger Balance</th><th>Actions</th></tr></thead>
@@ -1547,8 +1551,17 @@ function renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm) {
   `;
   body.querySelectorAll("[data-ptf]").forEach((b) => { b.onclick = () => { partyTypeFilter = b.dataset.ptf; renderPartiesTab(body, rootEl, ctx, gst, firms, activeFirm); }; });
   const openAdd = () => openPartyModal(rootEl, ctx, null, firmId);
+  const runSync = async () => {
+    const res = reconcilePartiesAndItemsFromDocs(gst.documents || [], gst.parties || [], gst.items || [], gst.settings?.byFirm || {}, Date.now(), firmId);
+    if (!res.hasChanges) { ctx.toast("All parties & services from invoices are already synced.", "ok"); return; }
+    if (res.newParties.length) await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: res.mergedParties });
+    if (res.newItems.length) await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: res.mergedItems });
+    ctx.toast(`Synced ${res.newParties.length} party & ${res.newItems.length} service/item(s) from invoices.`, "ok");
+    renderGstBilling(rootEl, ctx);
+  };
   body.querySelector("#gst-add-party").onclick = openAdd;
-  const ep = body.querySelector("#gst-empty-party"); if (ep) ep.onclick = openAdd;
+  const sp = body.querySelector("#gst-sync-parties"); if (sp) sp.onclick = runSync;
+  const ep = body.querySelector("#gst-empty-party"); if (ep) ep.onclick = firmDocs.length > 0 ? runSync : openAdd;
   body.querySelectorAll("[data-pedit]").forEach((b) => { b.onclick = () => openPartyModal(rootEl, ctx, firmParties.find((x) => x.id === b.dataset.pedit), firmId); });
   body.querySelectorAll("[data-pdel]").forEach((b) => {
     b.onclick = async () => {
@@ -1662,10 +1675,11 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
         <span class="muted" style="font-size:12px">Service Provider mode — inventory, POs &amp; stock tracking are hidden to keep billing clean.</span>
         <div style="display:flex;gap:8px">
           <input class="input" id="svc-search" placeholder="Search service or SAC…" value="${escHtml(itemSearch)}" style="min-width:190px" />
+          ${(gst.documents || []).some((d) => !firmId || d.firmId === firmId) ? `<button class="btn btn-sm" id="gst-sync-svc">Sync from Invoices</button>` : ""}
           <button class="btn btn-primary btn-sm" id="gst-add-svc">+ Add Service</button>
         </div>
       </div>
-      ${shown.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">No services in catalog for this firm yet</div><button class="btn btn-primary" id="gst-empty-svc">+ Add First Service</button></div>` : `
+      ${shown.length === 0 ? `<div class="card empty-state"><div style="font-weight:700;margin-bottom:6px">${(gst.documents || []).some((d) => !firmId || d.firmId === firmId) ? "Existing invoices found — sync services automatically" : "No services in catalog for this firm yet"}</div><button class="btn btn-primary" id="gst-empty-svc">${(gst.documents || []).some((d) => !firmId || d.firmId === firmId) ? "Sync Services from Invoices" : "+ Add First Service"}</button></div>` : `
         <div class="card" style="padding:0;overflow:auto">
           <table class="table compact">
             <thead><tr><th>Service Name</th><th>SAC</th><th class="r">Rate</th><th class="r">Default GST</th><th>Actions</th></tr></thead>
@@ -1688,8 +1702,18 @@ function renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, tra
     const sEl = body.querySelector("#svc-search");
     sEl.oninput = () => { itemSearch = sEl.value; renderItemsTab(body, rootEl, ctx, gst, firms, activeFirm, activeFs, trader); };
     const addSvc = () => openItemModal(rootEl, ctx, null, false, firmId);
+    const hasDocsHere = (gst.documents || []).some((d) => !firmId || d.firmId === firmId);
+    const runSvcSync = async () => {
+      const res = reconcilePartiesAndItemsFromDocs(gst.documents || [], gst.parties || [], gst.items || [], gst.settings?.byFirm || {}, Date.now(), firmId);
+      if (!res.hasChanges) { ctx.toast("All services & parties from invoices are already synced.", "ok"); return; }
+      if (res.newParties.length) await saveGstShard(ctx, GST_DOC_ID_PARTIES, "GST Parties", "PTY", { v: 1, parties: res.mergedParties });
+      if (res.newItems.length) await saveGstShard(ctx, GST_DOC_ID_ITEMS, "GST Items", "ITM", { v: 1, items: res.mergedItems });
+      ctx.toast(`Synced ${res.newParties.length} party & ${res.newItems.length} service/item(s) from invoices.`, "ok");
+      renderGstBilling(rootEl, ctx);
+    };
     body.querySelector("#gst-add-svc").onclick = addSvc;
-    const es = body.querySelector("#gst-empty-svc"); if (es) es.onclick = addSvc;
+    const ss = body.querySelector("#gst-sync-svc"); if (ss) ss.onclick = runSvcSync;
+    const es = body.querySelector("#gst-empty-svc"); if (es) es.onclick = hasDocsHere ? runSvcSync : addSvc;
     bindCatalogActions(body, rootEl, ctx, gst, false, dFmt, firmId);
     return;
   }

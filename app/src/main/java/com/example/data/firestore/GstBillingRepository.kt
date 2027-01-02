@@ -382,7 +382,168 @@ class GstBillingRepository(
         if (deltas.isNotEmpty()) {
             applyStockDeltas(uid, deltas, finalDoc.id, finalDoc.docNumber, finalDoc.firmId, finalDoc.docType)
         }
+
+        // Auto-populate missing Party & Service/Item catalog entries from the saved invoice
+        runCatching {
+            val curParties = GstTaxEngine.parseParties(readRaw(uid, GstTaxEngine.DOC_ID_PARTIES))
+            val curItems = GstTaxEngine.parseItems(readRaw(uid, GstTaxEngine.DOC_ID_ITEMS))
+            val backfill = com.example.util.CrewBookRuleEngine.reconcilePartiesAndItemsFromDocs(
+                docs = listOf(finalDoc),
+                existingParties = curParties,
+                existingItems = curItems,
+                settingsByFirm = settings.byFirm
+            )
+            if (backfill.newParties.isNotEmpty()) {
+                writeShard(uid, GstTaxEngine.DOC_ID_PARTIES, "GST Parties", "PTY", GstTaxEngine.serializeParties(backfill.mergedParties))
+            }
+            if (backfill.newItems.isNotEmpty()) {
+                writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(backfill.mergedItems))
+            }
+        }
         finalDoc
+    }
+
+    /** Idempotent backfill: extracts missing Parties and Services/Items from existing invoices and persists them. */
+    suspend fun syncPartiesAndItemsFromDocs(
+        userId: String,
+        targetFirmId: String = ""
+    ): Result<Pair<Int, Int>> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val snap = profileCol(uid).get().await()
+        var settings = GstSettings()
+        var curParties = emptyList<GstParty>()
+        var curItems = emptyList<GstItem>()
+        val allDocs = mutableListOf<GstDocument>()
+        snap.documents.filter { GstTaxEngine.isGstInternalDocId(it.id) }.forEach { d ->
+            val raw = d.getString("defaultSlipFooter").orEmpty()
+            when {
+                d.id == GstTaxEngine.DOC_ID_SETTINGS -> settings = GstTaxEngine.parseSettings(raw)
+                d.id == GstTaxEngine.DOC_ID_PARTIES -> curParties = GstTaxEngine.parseParties(raw)
+                d.id == GstTaxEngine.DOC_ID_ITEMS -> curItems = GstTaxEngine.parseItems(raw)
+                d.id.startsWith(GstTaxEngine.DOC_PREFIX_DOCS) -> allDocs.addAll(GstTaxEngine.parseDocuments(raw))
+            }
+        }
+        val res = com.example.util.CrewBookRuleEngine.reconcilePartiesAndItemsFromDocs(
+            docs = allDocs,
+            existingParties = curParties,
+            existingItems = curItems,
+            settingsByFirm = settings.byFirm,
+            targetFirmId = targetFirmId
+        )
+        if (res.newParties.isNotEmpty()) {
+            writeShard(uid, GstTaxEngine.DOC_ID_PARTIES, "GST Parties", "PTY", GstTaxEngine.serializeParties(res.mergedParties))
+        }
+        if (res.newItems.isNotEmpty()) {
+            writeShard(uid, GstTaxEngine.DOC_ID_ITEMS, "GST Items", "ITM", GstTaxEngine.serializeItems(res.mergedItems))
+        }
+        res.newParties.size to res.newItems.size
+    }
+
+    /** Cloud-synced Business Tasks & Reminder Config stored inside `cb_gst_tasks` (hidden from firm lists). */
+    fun observeTasksAndConfig(userId: String): Flow<Pair<List<com.example.util.BusinessTask>, com.example.util.OwnerReminderConfig>> =
+        profileCol(userId).document(DOC_ID_TASKS).snapshots()
+            .map { snap ->
+                val raw = if (snap.exists()) snap.getString("defaultSlipFooter").orEmpty() else ""
+                parseTasksPayload(raw)
+            }
+            .catch { emit(emptyList<com.example.util.BusinessTask>() to com.example.util.OwnerReminderConfig()) }
+
+    suspend fun saveTasksAndConfig(
+        userId: String,
+        tasks: List<com.example.util.BusinessTask>,
+        config: com.example.util.OwnerReminderConfig
+    ): Result<Unit> = runCatchingSafe {
+        val uid = requireMatchingUid(userId)
+        val json = serializeTasksPayload(tasks, config)
+        writeShard(uid, DOC_ID_TASKS, "Owner Tasks & Reminders", "TSK", json)
+    }
+
+    private fun parseTasksPayload(raw: String): Pair<List<com.example.util.BusinessTask>, com.example.util.OwnerReminderConfig> {
+        if (raw.isBlank()) return emptyList<com.example.util.BusinessTask>() to com.example.util.OwnerReminderConfig()
+        return runCatching {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray("tasks")
+            val list = mutableListOf<com.example.util.BusinessTask>()
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    list.add(
+                        com.example.util.BusinessTask(
+                            id = o.optString("id"),
+                            title = o.optString("title"),
+                            firmId = o.optString("firmId"),
+                            dueDate = o.optString("dueDate"),
+                            dueTime = o.optString("dueTime", "09:00"),
+                            repeatMode = o.optString("repeatMode", "NONE"),
+                            priority = o.optString("priority", "NORMAL"),
+                            soundEnabled = o.optBoolean("soundEnabled", true),
+                            completed = o.optBoolean("completed", false),
+                            completedAtMs = o.optLong("completedAtMs", 0L),
+                            notes = o.optString("notes"),
+                            updatedAtMs = o.optLong("updatedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+            val cfgObj = root.optJSONObject("config")
+            val cfg = if (cfgObj != null) {
+                com.example.util.OwnerReminderConfig(
+                    soundEnabled = cfgObj.optBoolean("soundEnabled", true),
+                    cycleRemindersEnabled = cfgObj.optBoolean("cycleRemindersEnabled", true),
+                    morningDigestEnabled = cfgObj.optBoolean("morningDigestEnabled", true),
+                    digestHour = cfgObj.optInt("digestHour", 9),
+                    digestMinute = cfgObj.optInt("digestMinute", 0),
+                    quietHoursStart = cfgObj.optInt("quietHoursStart", 21),
+                    quietHoursEnd = cfgObj.optInt("quietHoursEnd", 8),
+                    billingCycleStartDay = cfgObj.optInt("billingCycleStartDay", 24),
+                    billingCycleEndDay = cfgObj.optInt("billingCycleEndDay", 23),
+                    salaryPayoutDay = cfgObj.optInt("salaryPayoutDay", 7)
+                )
+            } else com.example.util.OwnerReminderConfig()
+            list to cfg
+        }.getOrDefault(emptyList<com.example.util.BusinessTask>() to com.example.util.OwnerReminderConfig())
+    }
+
+    private fun serializeTasksPayload(
+        tasks: List<com.example.util.BusinessTask>,
+        cfg: com.example.util.OwnerReminderConfig
+    ): String {
+        val arr = org.json.JSONArray()
+        tasks.forEach { t ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", t.id)
+                    put("title", t.title)
+                    put("firmId", t.firmId)
+                    put("dueDate", t.dueDate)
+                    put("dueTime", t.dueTime)
+                    put("repeatMode", t.repeatMode)
+                    put("priority", t.priority)
+                    put("soundEnabled", t.soundEnabled)
+                    put("completed", t.completed)
+                    put("completedAtMs", t.completedAtMs)
+                    put("notes", t.notes)
+                    put("updatedAtMs", t.updatedAtMs)
+                }
+            )
+        }
+        val cfgObj = JSONObject().apply {
+            put("soundEnabled", cfg.soundEnabled)
+            put("cycleRemindersEnabled", cfg.cycleRemindersEnabled)
+            put("morningDigestEnabled", cfg.morningDigestEnabled)
+            put("digestHour", cfg.digestHour)
+            put("digestMinute", cfg.digestMinute)
+            put("quietHoursStart", cfg.quietHoursStart)
+            put("quietHoursEnd", cfg.quietHoursEnd)
+            put("billingCycleStartDay", cfg.billingCycleStartDay)
+            put("billingCycleEndDay", cfg.billingCycleEndDay)
+            put("salaryPayoutDay", cfg.salaryPayoutDay)
+        }
+        return JSONObject().apply {
+            put("tasks", arr)
+            put("config", cfgObj)
+            put("updatedAtMs", System.currentTimeMillis())
+        }.toString()
     }
 
     suspend fun cancelDocument(userId: String, doc: GstDocument): Result<GstDocument> = runCatchingSafe {
@@ -899,5 +1060,6 @@ class GstBillingRepository(
 
     companion object {
         const val MAX_SHARD_BYTES = 950_000
+        const val DOC_ID_TASKS = "cb_gst_tasks"
     }
 }

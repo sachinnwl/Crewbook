@@ -159,12 +159,15 @@ private fun GroupMiniMetric(label: String, value: String, modifier: Modifier = M
     }
 }
 
-/** Smart Monthly Owner Statutory Calendar (7th TDS, 11th GSTR-1, 15th EPF/ESI, 20th GSTR-3B). */
+/** Smart Monthly Workflow & Statutory Calendar (24th–23rd cycle, 1st/3rd consultant handoff, 5th client pay, 7th salary, 11th/15th/20th returns — no TDS deposit). */
 @Composable
 fun MonthlyOwnerCalendarCard(
     monthLabel: String,
     items: List<OwnerCalendarItem>,
     onToggleDone: (String) -> Unit,
+    cycleLabel: String = "",
+    openTasksCount: Int = 0,
+    onOpenTasks: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (items.isEmpty()) return
@@ -177,8 +180,21 @@ fun MonthlyOwnerCalendarCard(
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text("Monthly Statutory Calendar · $monthLabel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Monthly Cycle & Filing · $monthLabel", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (cycleLabel.isNotBlank()) {
+                        Text("Service cycle: $cycleLabel · Payout: 7th", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 Text("$doneCount/${items.size} done", style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMono, fontWeight = FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+            }
+            if (onOpenTasks != null) {
+                OutlinedButton(
+                    onClick = onOpenTasks,
+                    modifier = Modifier.fillMaxWidth().testTag("open_owner_tasks_btn")
+                ) {
+                    Text(if (openTasksCount > 0) "Tasks & Sound Alerts ($openTasksCount open)" else "Tasks & Sound Alerts")
+                }
             }
             items.forEach { it ->
                 val isDone = it.status == "DONE"
@@ -189,9 +205,9 @@ fun MonthlyOwnerCalendarCard(
                     else -> MaterialTheme.colorScheme.surfaceContainerHigh
                 }
                 val badgeText = when (it.status) {
-                    "DONE" -> "Filed"
+                    "DONE" -> "Done"
                     "OVERDUE" -> "${-it.daysLeft}d late"
-                    "DUE_SOON" -> "In ${it.daysLeft}d"
+                    "DUE_SOON" -> if (it.daysLeft == 0L) "Today" else "In ${it.daysLeft}d"
                     else -> "${it.dayOfMonth}th"
                 }
                 Row(
@@ -201,7 +217,7 @@ fun MonthlyOwnerCalendarCard(
                 ) {
                     Icon(
                         imageVector = if (isDone) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                        contentDescription = if (isDone) "Filed" else "Mark filed",
+                        contentDescription = if (isDone) "Done" else "Mark done",
                         tint = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )

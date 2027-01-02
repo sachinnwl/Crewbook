@@ -9,11 +9,14 @@ import com.example.data.model.GstDocument
 import com.example.data.model.GstFirmSettings
 import com.example.data.model.GstItem
 import com.example.data.model.GstItemType
+import com.example.data.model.GstParty
+import com.example.data.model.GstPartyType
 import com.example.data.model.GstPayment
 import com.example.data.model.GstPaymentDirection
 import com.example.data.model.GstPurchaseBill
 import com.example.data.model.SalarySlip
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
@@ -180,6 +183,50 @@ data class WorkerDocExpiryAlert(
     val employeeName: String,
     val issueLabel: String,
     val severity: String // "CRITICAL" | "WARNING"
+)
+
+data class BillingCycleWindow(
+    val monthKey: String,
+    val startIso: String,
+    val endIso: String,
+    val label: String // e.g., "24 Nov – 23 Dec"
+)
+
+data class DocBackfillResult(
+    val newParties: List<GstParty>,
+    val newItems: List<GstItem>,
+    val mergedParties: List<GstParty>,
+    val mergedItems: List<GstItem>
+) {
+    val hasChanges: Boolean get() = newParties.isNotEmpty() || newItems.isNotEmpty()
+}
+
+data class BusinessTask(
+    val id: String = "",
+    val title: String = "",
+    val firmId: String = "", // "" = All / Personal
+    val dueDate: String = "", // YYYY-MM-DD
+    val dueTime: String = "09:00", // HH:mm
+    val repeatMode: String = "NONE", // NONE | DAILY | WEEKLY | MONTHLY_DAY
+    val priority: String = "NORMAL", // NORMAL | HIGH
+    val soundEnabled: Boolean = true,
+    val completed: Boolean = false,
+    val completedAtMs: Long = 0L,
+    val notes: String = "",
+    val updatedAtMs: Long = 0L
+)
+
+data class OwnerReminderConfig(
+    val soundEnabled: Boolean = true,
+    val cycleRemindersEnabled: Boolean = true,
+    val morningDigestEnabled: Boolean = true,
+    val digestHour: Int = 9,
+    val digestMinute: Int = 0,
+    val quietHoursStart: Int = 21,
+    val quietHoursEnd: Int = 8,
+    val billingCycleStartDay: Int = 24,
+    val billingCycleEndDay: Int = 23,
+    val salaryPayoutDay: Int = 7
 )
 
 /**
@@ -602,37 +649,187 @@ object CrewBookRuleEngine {
         return PoUtilizationStatus(po, consumed, pct, daysLeft, level)
     }
 
-    /** India's monthly owner statutory compliance calendar (7th, 11th, 15th, 20th). */
+    /** Service firms billing cycle window: 24th of previous month through 23rd of [monthKey]. */
+    fun computeBillingCycleWindow(
+        monthKey: String,
+        startDay: Int = 24,
+        endDay: Int = 23
+    ): BillingCycleWindow {
+        val parts = monthKey.trim().split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: 12
+        val prevY = if (m == 1) y - 1 else y
+        val prevM = if (m == 1) 12 else m - 1
+        val months = listOf("", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        val safeStart = startDay.coerceIn(1, 28)
+        val safeEnd = endDay.coerceIn(1, 28)
+        val startIso = String.format(Locale.US, "%04d-%02d-%02d", prevY, prevM, safeStart)
+        val endIso = String.format(Locale.US, "%04d-%02d-%02d", y, m, safeEnd)
+        val label = "$safeStart ${months.getOrElse(prevM) { "" }} – $safeEnd ${months.getOrElse(m) { "" }}"
+        return BillingCycleWindow(monthKey.trim().take(7), startIso, endIso, label)
+    }
+
+    /**
+     * Owner monthly workflow & statutory calendar (TDS deposit intentionally removed — auto-deducted by clients).
+     * Aligned to Service firms' 24th–23rd billing cycle, client payment before 5th, salary payout on 7th,
+     * and PF/ESIC consultant + CA GSTR-1 handoff reminders on the 1st and 3rd.
+     */
     fun buildMonthlyOwnerCalendar(
         monthKey: String,
         completedKeys: Set<String>,
         todayIso: String
     ): List<OwnerCalendarItem> {
         val parts = monthKey.trim().split("-")
-        val y = parts.getOrNull(0)?.toIntOrNull() ?: 2027
-        val m = parts.getOrNull(1)?.toIntOrNull() ?: 1
-        // Statutory returns for monthKey are due in the following month
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: 2026
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: 12
         val dueYear = if (m == 12) y + 1 else y
         val dueMonth = if (m == 12) 1 else m + 1
+        data class CalDef(val key: String, val title: String, val year: Int, val month: Int, val day: Int, val route: String)
         val items = listOf(
-            Triple("tds_7", "TDS Deposit (Sec 194C / 192)", 7) to "compliance_hub",
-            Triple("gstr1_11", "GSTR-1 Outward Return", 11) to "billing_hub",
-            Triple("epf_15", "EPF Monthly ECR & Challan", 15) to "compliance_hub",
-            Triple("esi_15", "ESIC Monthly Contribution", 15) to "compliance_hub",
-            Triple("gstr3b_20", "GSTR-3B & ITC Filing", 20) to "billing_hub"
+            CalDef("cycle_close_23", "Close 24th–23rd cycle & draft bills", y, m, 23, "billing_hub"),
+            CalDef("sal_prep_1", "Salary sheet · Send to PF/ESIC & CA (GSTR-1)", dueYear, dueMonth, 1, "payroll_hub"),
+            CalDef("consultant_ca_3", "Final reminder: PF/ESIC & CA GSTR-1 handoff", dueYear, dueMonth, 3, "payroll_hub"),
+            CalDef("client_pay_5", "Confirm client payment received (before 5th)", dueYear, dueMonth, 5, "billing_hub"),
+            CalDef("salary_pay_7", "Disburse employee salaries (7th payout)", dueYear, dueMonth, 7, "payroll_hub"),
+            CalDef("gstr1_11", "GSTR-1 Outward Return", dueYear, dueMonth, 11, "billing_hub"),
+            CalDef("epf_15", "EPF Monthly ECR & Challan", dueYear, dueMonth, 15, "compliance_hub"),
+            CalDef("esi_15", "ESIC Monthly Contribution", dueYear, dueMonth, 15, "compliance_hub"),
+            CalDef("gstr3b_20", "GSTR-3B & ITC Filing", dueYear, dueMonth, 20, "billing_hub")
         )
-        return items.map { (meta, route) ->
-            val (key, title, day) = meta
-            val dueIso = String.format(Locale.US, "%04d-%02d-%02d", dueYear, dueMonth, day)
+        return items.map { d ->
+            val dueIso = String.format(Locale.US, "%04d-%02d-%02d", d.year, d.month, d.day)
             val daysLeft = GstTaxEngine.exactDaysBetween(todayIso, dueIso)
             val status = when {
-                key in completedKeys -> "DONE"
+                d.key in completedKeys -> "DONE"
                 daysLeft < 0L -> "OVERDUE"
-                daysLeft <= 5L -> "DUE_SOON"
+                daysLeft <= 3L -> "DUE_SOON"
                 else -> "UPCOMING"
             }
-            OwnerCalendarItem(key, title, dueIso, day, daysLeft, status, route)
+            OwnerCalendarItem(d.key, d.title, dueIso, d.day, daysLeft, status, d.route)
         }
+    }
+
+    /**
+     * Pure idempotent auto-population: extracts missing Parties and Services/Items from existing
+     * invoices per firm so Parties and Services tabs stay populated without duplicates or cross-firm leakage.
+     */
+    fun reconcilePartiesAndItemsFromDocs(
+        docs: List<GstDocument>,
+        existingParties: List<GstParty>,
+        existingItems: List<GstItem>,
+        settingsByFirm: Map<String, GstFirmSettings>,
+        nowMs: Long = System.currentTimeMillis(),
+        targetFirmId: String = ""
+    ): DocBackfillResult {
+        val partyKeys = existingParties
+            .map { "${it.firmId}|${it.name.trim().lowercase(Locale.US)}" }
+            .toMutableSet()
+        val itemKeys = existingItems
+            .map { "${it.firmId}|${it.name.trim().lowercase(Locale.US)}" }
+            .toMutableSet()
+        val addedParties = mutableListOf<GstParty>()
+        val addedItems = mutableListOf<GstItem>()
+
+        docs.filter { d ->
+            d.firmId.isNotBlank() &&
+                (targetFirmId.isBlank() || d.firmId == targetFirmId) &&
+                d.status != GstDocStatus.CANCELLED
+        }.sortedByDescending { it.updatedAtMs }.forEach { d ->
+            val isTrader = settingsByFirm[d.firmId]?.isTrader == true
+            val pName = d.partyName.trim()
+            if (pName.isNotEmpty()) {
+                val pKey = "${d.firmId}|${pName.lowercase(Locale.US)}"
+                if (partyKeys.add(pKey)) {
+                    val inferredState = GstTaxEngine.inferStateCodeFromGstin(
+                        d.partyGstin,
+                        d.placeOfSupplyCode.ifBlank { d.firmStateCode.ifBlank { "27" } }
+                    )
+                    val partyId = d.partyId.ifBlank { "pty_auto_${UUID.randomUUID().toString().take(8)}" }
+                    addedParties.add(
+                        GstParty(
+                            id = partyId,
+                            firmId = d.firmId,
+                            type = GstPartyType.CUSTOMER,
+                            name = pName,
+                            gstin = d.partyGstin.trim().uppercase(Locale.US),
+                            stateCode = inferredState,
+                            phone = d.partyPhone.trim(),
+                            email = d.partyEmail.trim(),
+                            address = d.partyAddress.trim(),
+                            shippingAddress = d.shippingAddress.trim(),
+                            creditDays = 30,
+                            updatedAtMs = nowMs
+                        )
+                    )
+                }
+            }
+
+            d.lines.forEach { l ->
+                val lName = l.name.trim()
+                if (lName.isEmpty() || l.isDeliveryCharge) return@forEach
+                val iKey = "${d.firmId}|${lName.lowercase(Locale.US)}"
+                if (itemKeys.add(iKey)) {
+                    val resolvedType = if (!isTrader) GstItemType.SERVICE else l.itemType
+                    val itemId = l.itemId.ifBlank { "itm_auto_${UUID.randomUUID().toString().take(8)}" }
+                    addedItems.add(
+                        GstItem(
+                            id = itemId,
+                            firmId = d.firmId,
+                            type = resolvedType,
+                            name = lName,
+                            hsnSac = l.hsnSac.trim().ifBlank { if (resolvedType == GstItemType.SERVICE) "998519" else "" },
+                            unit = l.unit.trim().ifBlank { if (resolvedType == GstItemType.SERVICE) "Service" else "Nos" },
+                            salePrice = round2(l.rate),
+                            gstRate = round2(l.gstRate),
+                            description = l.description.trim(),
+                            updatedAtMs = nowMs
+                        )
+                    )
+                }
+            }
+        }
+
+        return DocBackfillResult(
+            newParties = addedParties,
+            newItems = addedItems,
+            mergedParties = existingParties + addedParties,
+            mergedItems = existingItems + addedItems
+        )
+    }
+
+    /** Computes the next due date (YYYY-MM-DD) for a repeating BusinessTask. */
+    fun computeNextTaskDueDate(currentDueIso: String, repeatMode: String): String {
+        val parts = currentDueIso.trim().split("-")
+        val y = parts.getOrNull(0)?.toIntOrNull() ?: return currentDueIso
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return currentDueIso
+        val d = parts.getOrNull(2)?.toIntOrNull() ?: return currentDueIso
+        return when (repeatMode.uppercase(Locale.US)) {
+            "DAILY" -> addDaysIsoPure(y, m, d, 1)
+            "WEEKLY" -> addDaysIsoPure(y, m, d, 7)
+            "MONTHLY_DAY" -> {
+                val nextY = if (m == 12) y + 1 else y
+                val nextM = if (m == 12) 1 else m + 1
+                val maxD = daysInMonth(nextY, nextM)
+                String.format(Locale.US, "%04d-%02d-%02d", nextY, nextM, d.coerceAtMost(maxD))
+            }
+            else -> currentDueIso
+        }
+    }
+
+    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
+        1, 3, 5, 7, 8, 10, 12 -> 31
+        4, 6, 9, 11 -> 30
+        2 -> if ((year % 4 == 0 && year % 100 != 0) || year % 400 == 0) 29 else 28
+        else -> 30
+    }
+
+    private fun addDaysIsoPure(year: Int, month: Int, day: Int, add: Int): String {
+        var y = year; var m = month; var d = day + add
+        while (d > daysInMonth(y, m)) {
+            d -= daysInMonth(y, m)
+            m++; if (m > 12) { m = 1; y++ }
+        }
+        return String.format(Locale.US, "%04d-%02d-%02d", y, m, d)
     }
 
     /** Guardrail: detects duplicate invoice number within the same firm. */

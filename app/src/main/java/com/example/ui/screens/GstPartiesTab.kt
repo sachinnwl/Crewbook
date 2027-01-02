@@ -75,7 +75,8 @@ fun GstPartiesTab(
     onEditParty: (GstParty) -> Unit,
     onDeleteParty: (GstParty) -> Unit,
     onShareStatementPdf: (GstParty) -> Unit,
-    onWhatsAppReminder: (GstParty, Double) -> Unit
+    onWhatsAppReminder: (GstParty, Double) -> Unit,
+    onSyncFromInvoices: () -> Unit = {}
 ) {
     var typeFilter by remember { mutableStateOf<GstPartyType?>(null) }
     var ledgerParty by remember { mutableStateOf<GstParty?>(null) }
@@ -118,16 +119,28 @@ fun GstPartiesTab(
         }
 
         if (filtered.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
-                CompactEmptyState(
-                    icon = Icons.Rounded.Group,
-                    title = "No customers or vendors yet",
-                    subtitle = "Save client GSTINs, state codes, and opening balances to auto-fill invoices and view live account ledgers.",
-                    tone = CategoryTone.INDIGO,
-                    actionLabel = "Add Party",
-                    actionTestTag = "gst_empty_add_party",
-                    onAction = onAddParty
-                )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CompactEmptyState(
+                        icon = Icons.Rounded.Group,
+                        title = "No customers or vendors yet",
+                        subtitle = if (firmDocs.isNotEmpty()) {
+                            "Found ${firmDocs.size} invoice(s) for this firm. Tap below to auto-populate parties from them."
+                        } else {
+                            "Save client GSTINs, state codes, and opening balances to auto-fill invoices and view live account ledgers."
+                        },
+                        tone = CategoryTone.INDIGO,
+                        actionLabel = if (firmDocs.isNotEmpty()) "Sync Parties from Invoices" else "Add Party",
+                        actionTestTag = "gst_empty_add_party",
+                        onAction = if (firmDocs.isNotEmpty()) onSyncFromInvoices else onAddParty
+                    )
+                }
             }
         } else {
             LazyColumn(

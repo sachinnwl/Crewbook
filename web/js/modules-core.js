@@ -20,7 +20,8 @@ import {
 } from "./v54-bridges.js";
 import {
   computeGroupPnlRollup,
-  buildMonthlyOwnerCalendar
+  buildMonthlyOwnerCalendar,
+  computeBillingCycleWindow
 } from "./v55-rules.js";
 
 function inScope(ctx, item) {
@@ -202,19 +203,23 @@ export function renderHome(el, ctx) {
       try { checksMap = firmSettings.filingChecksJson ? JSON.parse(firmSettings.filingChecksJson) : {}; } catch { checksMap = {}; }
       const doneArr = Array.isArray(checksMap[ctx.month]) ? checksMap[ctx.month] : [];
       const cal = buildMonthlyOwnerCalendar(ctx.month, new Set(doneArr), todayIso());
+      const cycle = computeBillingCycleWindow(ctx.month);
       const doneCount = cal.filter((x) => x.status === "DONE").length;
       return `
       <div class="card" style="padding:14px">
-        <div class="row-between" style="margin-bottom:8px">
-          <h3 class="card-title" style="margin:0">Monthly Statutory Calendar • ${esc(monthLabel(ctx.month))}</h3>
-          <span class="pill info mono">${doneCount}/${cal.length} filed</span>
+        <div class="row-between" style="margin-bottom:8px;flex-wrap:wrap;gap:6px">
+          <div>
+            <h3 class="card-title" style="margin:0">Monthly Cycle &amp; Filing • ${esc(monthLabel(ctx.month))}</h3>
+            <div class="muted" style="font-size:11px;margin-top:2px">Service cycle: <b>${esc(cycle.label)}</b> · Client pay before 5th · Salary payout 7th</div>
+          </div>
+          <span class="pill info mono">${doneCount}/${cal.length} done</span>
         </div>
-        <div class="grid-5" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px">
+        <div class="grid-5" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:8px">
           ${cal.map((c) => {
             const cls = c.status === "DONE" ? "ok" : c.status === "OVERDUE" ? "danger" : c.status === "DUE_SOON" ? "warn" : "";
-            const lbl = c.status === "DONE" ? "Filed ✓" : c.status === "OVERDUE" ? `${-c.daysLeft}d late` : c.status === "DUE_SOON" ? `In ${c.daysLeft}d` : `${c.dayOfMonth}th`;
+            const lbl = c.status === "DONE" ? "Done ✓" : c.status === "OVERDUE" ? `${-c.daysLeft}d late` : c.status === "DUE_SOON" ? (c.daysLeft === 0 ? "Today" : `In ${c.daysLeft}d`) : `${c.dayOfMonth}th`;
             return `<button type="button" class="stat-tile" data-cal-nav="${esc(c.routeHint)}" style="text-align:left;border:1px solid var(--border);cursor:pointer;padding:10px">
-              <div class="row-between"><span class="small bold">${esc(c.title.split(" ")[0])}</span><span class="pill ${cls}">${lbl}</span></div>
+              <div class="row-between"><span class="small bold">${esc(c.dayOfMonth)}th</span><span class="pill ${cls}">${lbl}</span></div>
               <div class="muted" style="font-size:11px;margin-top:4px">${esc(c.title)}</div>
             </button>`;
           }).join("")}

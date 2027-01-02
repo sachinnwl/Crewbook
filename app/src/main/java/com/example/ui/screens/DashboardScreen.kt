@@ -93,6 +93,9 @@ fun DashboardScreen(
     groupPnl: com.example.util.GroupPnlSummary? = null,
     calendarItems: List<com.example.util.OwnerCalendarItem> = emptyList(),
     onToggleCalendarItem: (String) -> Unit = {},
+    cycleLabel: String = "",
+    openTasksCount: Int = 0,
+    onOpenTasks: (() -> Unit)? = null,
     onSelectFirm: (String) -> Unit,
     onAddEmployee: () -> Unit,
     onGenerateSlip: () -> Unit,
@@ -216,13 +219,16 @@ fun DashboardScreen(
                 }
             }
 
-            // 2c. Smart Monthly Owner Statutory Calendar (7th/11th/15th/20th)
+            // 2c. Smart Monthly Workflow & Statutory Calendar (24th–23rd cycle, 1st/3rd consultant handoff, 5th/7th/11th/15th/20th)
             if (calendarItems.isNotEmpty()) {
                 item {
                     MonthlyOwnerCalendarCard(
                         monthLabel = monthLabel,
                         items = calendarItems,
-                        onToggleDone = onToggleCalendarItem
+                        onToggleDone = onToggleCalendarItem,
+                        cycleLabel = cycleLabel,
+                        openTasksCount = openTasksCount,
+                        onOpenTasks = onOpenTasks
                     )
                 }
             }

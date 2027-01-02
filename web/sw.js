@@ -1,4 +1,4 @@
-const CACHE_NAME = "crewbook-shell-v5-5a";
+const CACHE_NAME = "crewbook-shell-v5-6a";
 const SHELL_FILES = [
   "./",
   "./index.html",

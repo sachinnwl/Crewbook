@@ -227,19 +227,78 @@ class CrewBookRuleEngineTest {
     }
 
     @Test
-    fun buildMonthlyOwnerCalendar_rollsDecemberIntoJanuaryAndTracksStatuses() {
+    fun buildMonthlyOwnerCalendar_uses24To23CycleAndRemovesTdsDeposit() {
+        val cycle = CrewBookRuleEngine.computeBillingCycleWindow("2026-12")
+        assertEquals("2026-11-24", cycle.startIso)
+        assertEquals("2026-12-23", cycle.endIso)
+        assertEquals("24 Nov – 23 Dec", cycle.label)
+
         val items = CrewBookRuleEngine.buildMonthlyOwnerCalendar(
             monthKey = "2026-12",
-            completedKeys = setOf("tds_7"),
-            todayIso = "2027-01-12"
+            completedKeys = setOf("cycle_close_23", "sal_prep_1"),
+            todayIso = "2027-01-02"
         )
-        assertEquals(5, items.size)
+        assertEquals(9, items.size)
         val byKey = items.associateBy { it.key }
-        assertEquals("2027-01-07", byKey["tds_7"]?.dueDateIso)
-        assertEquals("DONE", byKey["tds_7"]?.status)
-        assertEquals("OVERDUE", byKey["gstr1_11"]?.status)
-        assertEquals("DUE_SOON", byKey["epf_15"]?.status)
-        assertEquals("UPCOMING", byKey["gstr3b_20"]?.status)
+        assertNull(byKey["tds_7"]) // auto-deducted by clients — must not appear
+        assertEquals("2026-12-23", byKey["cycle_close_23"]?.dueDateIso)
+        assertEquals("DONE", byKey["cycle_close_23"]?.status)
+        assertEquals("2027-01-01", byKey["sal_prep_1"]?.dueDateIso)
+        assertEquals("DONE", byKey["sal_prep_1"]?.status)
+        assertEquals("2027-01-03", byKey["consultant_ca_3"]?.dueDateIso)
+        assertEquals("DUE_SOON", byKey["consultant_ca_3"]?.status) // tomorrow!
+        assertEquals("2027-01-05", byKey["client_pay_5"]?.dueDateIso)
+        assertEquals("DUE_SOON", byKey["client_pay_5"]?.status)
+        assertEquals("2027-01-07", byKey["salary_pay_7"]?.dueDateIso)
+        assertEquals("UPCOMING", byKey["salary_pay_7"]?.status)
+        assertEquals("2027-01-11", byKey["gstr1_11"]?.dueDateIso)
+        assertEquals("2027-01-15", byKey["epf_15"]?.dueDateIso)
+        assertEquals("2027-01-15", byKey["esi_15"]?.dueDateIso)
+        assertEquals("2027-01-20", byKey["gstr3b_20"]?.dueDateIso)
+    }
+
+    @Test
+    fun reconcilePartiesAndItemsFromDocs_populatesEverestWithoutDuplicates() {
+        val docs = listOf(
+            GstDocument(
+                id = "d1", firmId = "vedant_eng", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT,
+                partyName = "Everest Industries Ltd", partyGstin = "27AABCE1234F1Z5",
+                lines = listOf(
+                    GstLineItem(name = "PF and ESIC Reimbursement", hsnSac = "998519", rate = 104248.0, gstRate = 18.0)
+                )
+            ),
+            GstDocument(
+                id = "d2", firmId = "vedant_eng", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.SENT,
+                partyName = "everest industries ltd", partyGstin = "27AABCE1234F1Z5",
+                lines = listOf(
+                    GstLineItem(name = "Manpower Supply Services", hsnSac = "998519", rate = 854743.0, gstRate = 18.0),
+                    GstLineItem(name = "PF and ESIC Reimbursement", hsnSac = "998519", rate = 104248.0, gstRate = 18.0)
+                )
+            ),
+            GstDocument(
+                id = "d3", firmId = "vedant_eng", docType = GstDocType.TAX_INVOICE, status = GstDocStatus.CANCELLED,
+                partyName = "Cancelled Party",
+                lines = listOf(GstLineItem(name = "Ignored Service", rate = 500.0))
+            )
+        )
+        val first = CrewBookRuleEngine.reconcilePartiesAndItemsFromDocs(docs, emptyList(), emptyList(), emptyMap(), nowMs = 1L)
+        assertEquals(1, first.newParties.size)
+        assertEquals("Everest Industries Ltd", first.newParties[0].name, )
+        assertEquals("27", first.newParties[0].stateCode)
+        assertEquals(2, first.newItems.size)
+        assertTrue(first.newItems.all { it.type == GstItemType.SERVICE })
+
+        // Re-running is strictly idempotent (zero duplicates)
+        val second = CrewBookRuleEngine.reconcilePartiesAndItemsFromDocs(docs, first.mergedParties, first.mergedItems, emptyMap(), nowMs = 2L)
+        assertFalse(second.hasChanges)
+    }
+
+    @Test
+    fun computeNextTaskDueDate_advancesDailyWeeklyAndMonthlySafely() {
+        assertEquals("2027-01-03", CrewBookRuleEngine.computeNextTaskDueDate("2027-01-02", "DAILY"))
+        assertEquals("2027-01-09", CrewBookRuleEngine.computeNextTaskDueDate("2027-01-02", "WEEKLY"))
+        assertEquals("2027-02-28", CrewBookRuleEngine.computeNextTaskDueDate("2027-01-31", "MONTHLY_DAY"))
+        assertEquals("2027-01-03", CrewBookRuleEngine.computeNextTaskDueDate("2026-12-03", "MONTHLY_DAY"))
     }
 
     @Test

@@ -319,12 +319,28 @@ fun CrewBookApp(
         }
     )
     val gstSnapshot by gstViewModel.snapshot.collectAsStateWithLifecycle()
+    val tasksAndConfig by gstViewModel.tasksAndConfig.collectAsStateWithLifecycle()
+    val ownerTasks = tasksAndConfig.first
+    val reminderConfig = tasksAndConfig.second
     val gstSelectedTab by gstViewModel.selectedTab.collectAsStateWithLifecycle()
     val gstPendingDraft by gstViewModel.pendingInvoiceDraft.collectAsStateWithLifecycle()
     val gstIsBusy by gstViewModel.isBusy.collectAsStateWithLifecycle()
     val gstKpis = remember(gstSnapshot) { gstViewModel.computeKpis(gstSnapshot) }
+    var showOwnerTasks by remember { mutableStateOf(false) }
     var siteOpsShowPpe by remember { mutableStateOf(false) }
     var siteOpsShowSafety by remember { mutableStateOf(false) }
+
+    // Auto-populate missing Parties & Services from existing invoices (e.g., Everest Industries Ltd for VES)
+    LaunchedEffect(gstSnapshot.isLoaded, gstSnapshot.documents.size) {
+        if (gstSnapshot.isLoaded && gstSnapshot.documents.isNotEmpty()) {
+            gstViewModel.maybeAutoBackfillFromDocs(gstSnapshot)
+        }
+    }
+
+    // Keep Android system-sound monthly reminders & custom task alarms scheduled
+    LaunchedEffect(reminderConfig, ownerTasks) {
+        com.example.util.OwnerReminderScheduler.scheduleAll(context, reminderConfig, ownerTasks)
+    }
 
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -974,6 +990,14 @@ fun CrewBookApp(
                                 todayIso = PayrollFormatters.todayIso()
                             )
                         }
+                        val cycleWindow = remember(currentMonthKey, reminderConfig) {
+                            com.example.util.CrewBookRuleEngine.computeBillingCycleWindow(
+                                currentMonthKey,
+                                reminderConfig.billingCycleStartDay,
+                                reminderConfig.billingCycleEndDay
+                            )
+                        }
+                        val openTasksCount = remember(ownerTasks) { ownerTasks.count { !it.completed } }
                         DashboardScreen(
                             summary = dashboardSummary,
                             firms = firms,
@@ -986,6 +1010,9 @@ fun CrewBookApp(
                             cockpit = cockpit,
                             groupPnl = groupPnl,
                             calendarItems = calendarItems,
+                            cycleLabel = cycleWindow.label,
+                            openTasksCount = openTasksCount,
+                            onOpenTasks = { showOwnerTasks = true },
                             onToggleCalendarItem = { itemKey ->
                                 if (calFirm != null && calFirmSettings != null) {
                                     val nextSet = if (itemKey in calDoneKeys) calDoneKeys - itemKey else calDoneKeys + itemKey
@@ -2942,6 +2969,53 @@ fun CrewBookApp(
             onDismiss = {
                 dismissedPcRequestIds = dismissedPcRequestIds + session.id
             }
+        )
+    }
+
+    if (showOwnerTasks) {
+        val dialogCycle = remember(currentMonthKey, reminderConfig) {
+            com.example.util.CrewBookRuleEngine.computeBillingCycleWindow(
+                currentMonthKey,
+                reminderConfig.billingCycleStartDay,
+                reminderConfig.billingCycleEndDay
+            )
+        }
+        val smartAlerts = remember(gstSnapshot, employeesList) {
+            val today = PayrollFormatters.todayIso()
+            val msgs = mutableListOf<String>()
+            val overdue = com.example.util.GstBridgeAndAging.overdueDocsWithDays(gstSnapshot.documents, today)
+            if (overdue.isNotEmpty()) {
+                msgs.add("${overdue.size} overdue invoice(s) totaling ${PayrollFormatters.formatInr(overdue.sumOf { it.balanceDue })}.")
+            }
+            val lowStock = gstSnapshot.items.count { it.isLowStock }
+            if (lowStock > 0) {
+                msgs.add("$lowStock Trader item(s) at or below low-stock limit.")
+            }
+            val gaps = com.example.util.CrewBookRuleEngine.findWorkerComplianceGaps(employeesList)
+            if (gaps.isNotEmpty()) {
+                msgs.add("${gaps.size} worker compliance/KYC gap(s) (UAN, ESIC, or Bank/IFSC).")
+            }
+            val dayOfMonth = today.takeLast(2).toIntOrNull() ?: 1
+            if (dayOfMonth in 1..3) {
+                msgs.add("Reminder: Finalize salary working, send to PF/ESIC consultant & share invoices to CA for GSTR-1.")
+            } else if (dayOfMonth in 4..7) {
+                msgs.add("Confirm client payments & disburse employee salaries before the 7th.")
+            } else if (dayOfMonth in 21..23) {
+                msgs.add("Service firm 24th–23rd billing cycle closes on the 23rd.")
+            }
+            msgs
+        }
+        com.example.ui.screens.OwnerTasksDialog(
+            tasks = ownerTasks,
+            config = reminderConfig,
+            firms = firms,
+            cycleLabel = dialogCycle.label,
+            smartAlerts = smartAlerts,
+            onSaveTask = { gstViewModel.saveTask(it) },
+            onToggleTask = { gstViewModel.toggleTaskDone(it) },
+            onDeleteTask = { gstViewModel.deleteTask(it) },
+            onSaveConfig = { gstViewModel.saveReminderConfig(it) },
+            onDismiss = { showOwnerTasks = false }
         )
     }
 }

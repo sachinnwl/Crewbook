@@ -1,12 +1,12 @@
 {
-  "versionCode": 41,
-  "versionName": "5.5",
+  "versionCode": 42,
+  "versionName": "5.6",
   "apkUrl": "CrewBook.apk",
-  "releaseNotes": "CrewBook v5.5 (Build 41): Multi-Firm Command & Future-Proof Rule Engine — Editable GST 2.0 slabs (0/5/18/40% + legacy toggle & custom rates) with locked history, effective-dated PF/ESI/PT/MLWF state presets (MH/KA/GJ/TN/WB) with 50% Wage Code live impact preview, read-only 3-firm Group P&L & Cash View, 1-click CA Pack CSV (GSTR-1/3B + ITC + Statutory), configurable E-Way Bill & TDS 194C rates, and Monthly Statutory Owner Calendar.",
+  "releaseNotes": "CrewBook v5.6 (Build 42): Auto-Synced Parties & Services, 24th–23rd Billing Cycle Workflow, System-Sound Reminders & Daily Tasks — Automatically populates missing Parties and Services from existing invoices (e.g., Everest Industries Ltd for VES), removes TDS deposit from the monthly checklist, aligns reminders to your 24th–23rd service billing cycle (1st & 3rd PF/ESIC & CA GSTR-1 handoffs, 5th client receipt, 7th salary payout), adds Android system-sound notifications & synced Business To-Do list, and fixes Billing Hub hero contrast and empty-state button clipping.",
   "changes": [
-    "Future-Proof GST & Statutory Rule Engine: Editable GST 2.0 slabs (0/5/18/40%, optional legacy 12%/28%, custom rates), configurable E-Way Bill threshold (₹50,000 default) & TDS Sec 194C rates (1%/2%), plus 1-tap state presets (MH, KA, GJ, TN, WB) and live What-If & 50% Wage Code preview — historical invoices and closed payroll remain locked.",
-    "Consolidated 3-Firm Group P&L & Cash View: When viewing All Firms, see a read-only rollup across your Trading and Service Provider firms with billed FY, collections, overdue health dots, statutory liability, low-stock alerts, and 1-tap firm switching.",
-    "1-Click CA Pack & Monthly Owner Calendar: Export GSTR-1 outward register + GSTR-3B & Purchase ITC reconciliation + EPF/ESIC/PT/MLWF totals in one CSV, and track India's statutory due dates (7th TDS, 11th GSTR-1, 15th EPF/ESIC, 20th GSTR-3B) with live countdowns."
+    "Auto-Sync Parties & Services from Invoices: Existing and newly saved invoices automatically populate missing Parties and Service/Item catalog entries per firm with zero duplicates (plus 1-tap Sync from Invoices on both Android and Desktop).",
+    "24th–23rd Service Cycle & System-Sound Reminders: Removed TDS deposit (auto-deducted by clients) and aligned the monthly calendar & Android high-priority sound alarms to 23rd cycle close, 1st & 3rd PF/ESIC consultant + CA GSTR-1 handoffs, 5th client payment follow-up, 7th salary payout, 11th GSTR-1, 15th EPF/ESIC, and 20th GSTR-3B.",
+    "Daily Business Tasks & Billing UI Fixes: Added a synced Tasks & Sound Alerts hub (with Test Sound alert, Today/Upcoming/Done, repeating tasks, and smart alerts), fixed the muddy hero card gradient behind 'Paid', and prevented clipping on empty-state buttons."
   ],
   "publishedAt": "2027-01-02"
 }

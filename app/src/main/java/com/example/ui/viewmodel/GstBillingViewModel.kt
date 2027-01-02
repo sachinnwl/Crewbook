@@ -69,6 +69,12 @@ class GstBillingViewModel(
     val snapshot: StateFlow<GstBillingSnapshot> = repo.observeSnapshot(userId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), GstBillingSnapshot())
 
+    val tasksAndConfig: StateFlow<Pair<List<com.example.util.BusinessTask>, com.example.util.OwnerReminderConfig>> =
+        repo.observeTasksAndConfig(userId)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList<com.example.util.BusinessTask>() to com.example.util.OwnerReminderConfig())
+
+    private var didAutoBackfill = false
+
     private val _selectedTab = MutableStateFlow(0)
     val selectedTab: StateFlow<Int> = _selectedTab.asStateFlow()
 
@@ -178,6 +184,99 @@ class GstBillingViewModel(
     fun saveParty(party: GstParty, onSaved: () -> Unit = {}) = runOp("Party saved.") {
         repo.saveParty(userId, party).getOrThrow()
         onSaved()
+    }
+
+    /** Automatically extracts missing Parties & Services from existing invoices (runs once silently on load, or manually with toast). */
+    fun maybeAutoBackfillFromDocs(snap: GstBillingSnapshot) {
+        if (didAutoBackfill || !snap.isLoaded || snap.documents.isEmpty()) return
+        val check = com.example.util.CrewBookRuleEngine.reconcilePartiesAndItemsFromDocs(
+            docs = snap.documents,
+            existingParties = snap.parties,
+            existingItems = snap.items,
+            settingsByFirm = snap.settings.byFirm
+        )
+        if (!check.hasChanges) {
+            didAutoBackfill = true
+            return
+        }
+        didAutoBackfill = true
+        viewModelScope.launch {
+            repo.syncPartiesAndItemsFromDocs(userId).onSuccess { (pCount, iCount) ->
+                if (pCount > 0 || iCount > 0) {
+                    _events.tryEmit(
+                        GstBillingEvent.ShowMessage("Auto-synced $pCount party & $iCount service/item(s) from existing invoices.")
+                    )
+                }
+            }
+        }
+    }
+
+    fun syncPartiesAndItemsFromDocs(firmId: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repo.syncPartiesAndItemsFromDocs(userId, firmId)
+                .onSuccess { (pCount, iCount) ->
+                    val msg = if (pCount == 0 && iCount == 0) {
+                        "All parties & services from invoices are already synced."
+                    } else {
+                        "Synced $pCount party & $iCount service/item(s) from invoices."
+                    }
+                    _events.tryEmit(GstBillingEvent.ShowMessage(msg))
+                }
+                .onFailure { err ->
+                    _events.tryEmit(GstBillingEvent.ShowError(err.message ?: "Sync failed."))
+                }
+            _isBusy.value = false
+        }
+    }
+
+    fun saveTask(task: com.example.util.BusinessTask, onDone: () -> Unit = {}) {
+        val (curTasks, curCfg) = tasksAndConfig.value
+        val id = task.id.ifBlank { "tsk_${UUID.randomUUID().toString().take(8)}" }
+        val saved = task.copy(id = id, title = task.title.trim(), updatedAtMs = System.currentTimeMillis())
+        val next = curTasks.filterNot { it.id == id } + saved
+        runOp("Task saved.") {
+            repo.saveTasksAndConfig(userId, next.sortedBy { it.dueDate + it.dueTime }, curCfg).getOrThrow()
+            onDone()
+        }
+    }
+
+    fun toggleTaskDone(taskId: String) {
+        val (curTasks, curCfg) = tasksAndConfig.value
+        val target = curTasks.firstOrNull { it.id == taskId } ?: return
+        val nextList = if (!target.completed && target.repeatMode != "NONE") {
+            val nextDate = com.example.util.CrewBookRuleEngine.computeNextTaskDueDate(
+                target.dueDate.ifBlank { PayrollFormatters.todayIso() },
+                target.repeatMode
+            )
+            curTasks.map {
+                if (it.id == taskId) it.copy(dueDate = nextDate, completed = false, completedAtMs = System.currentTimeMillis(), updatedAtMs = System.currentTimeMillis())
+                else it
+            }
+        } else {
+            curTasks.map {
+                if (it.id == taskId) it.copy(completed = !it.completed, completedAtMs = if (!it.completed) System.currentTimeMillis() else 0L, updatedAtMs = System.currentTimeMillis())
+                else it
+            }
+        }
+        viewModelScope.launch {
+            repo.saveTasksAndConfig(userId, nextList, curCfg)
+        }
+    }
+
+    fun deleteTask(taskId: String) {
+        val (curTasks, curCfg) = tasksAndConfig.value
+        val next = curTasks.filterNot { it.id == taskId }
+        runOp("Task removed.") {
+            repo.saveTasksAndConfig(userId, next, curCfg).getOrThrow()
+        }
+    }
+
+    fun saveReminderConfig(cfg: com.example.util.OwnerReminderConfig) {
+        val (curTasks, _) = tasksAndConfig.value
+        runOp("Reminder settings saved.") {
+            repo.saveTasksAndConfig(userId, curTasks, cfg).getOrThrow()
+        }
     }
 
     fun deleteParty(partyId: String) {

@@ -287,26 +287,135 @@ export function computePoUtilization(po, docs = [], raBills = [], todayIso = new
   return { po, consumedAmount, utilizationPct, daysToExpiry, alertLevel };
 }
 
+export function computeBillingCycleWindow(monthKey, startDay = 24, endDay = 23) {
+  const [yRaw, mRaw] = String(monthKey || "").split("-").map(Number);
+  const y = yRaw || 2026;
+  const m = mRaw || 12;
+  const prevY = m === 1 ? y - 1 : y;
+  const prevM = m === 1 ? 12 : m - 1;
+  const months = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const s = Math.min(28, Math.max(1, Number(startDay) || 24));
+  const e = Math.min(28, Math.max(1, Number(endDay) || 23));
+  const startIso = `${prevY}-${String(prevM).padStart(2, "0")}-${String(s).padStart(2, "0")}`;
+  const endIso = `${y}-${String(m).padStart(2, "0")}-${String(e).padStart(2, "0")}`;
+  return { monthKey: String(monthKey || "").slice(0, 7), startIso, endIso, label: `${s} ${months[prevM]} – ${e} ${months[m]}` };
+}
+
 export function buildMonthlyOwnerCalendar(monthKey, completedKeys = new Set(), todayIso = new Date().toISOString().slice(0, 10)) {
   const [yRaw, mRaw] = String(monthKey || "").split("-").map(Number);
-  const y = yRaw || 2027;
-  const m = mRaw || 1;
+  const y = yRaw || 2026;
+  const m = mRaw || 12;
   const dueY = m === 12 ? y + 1 : y;
   const dueM = m === 12 ? 1 : m + 1;
   const defs = [
-    ["tds_7", "TDS Deposit (Sec 194C / 192)", 7, "compliance_hub"],
-    ["gstr1_11", "GSTR-1 Outward Return", 11, "billing_hub"],
-    ["epf_15", "EPF Monthly ECR & Challan", 15, "compliance_hub"],
-    ["esi_15", "ESIC Monthly Contribution", 15, "compliance_hub"],
-    ["gstr3b_20", "GSTR-3B & ITC Filing", 20, "billing_hub"]
+    ["cycle_close_23", "Close 24th–23rd cycle & draft bills", y, m, 23, "billing_hub"],
+    ["sal_prep_1", "Salary sheet · Send to PF/ESIC & CA (GSTR-1)", dueY, dueM, 1, "payroll_hub"],
+    ["consultant_ca_3", "Final reminder: PF/ESIC & CA GSTR-1 handoff", dueY, dueM, 3, "payroll_hub"],
+    ["client_pay_5", "Confirm client payment received (before 5th)", dueY, dueM, 5, "billing_hub"],
+    ["salary_pay_7", "Disburse employee salaries (7th payout)", dueY, dueM, 7, "payroll_hub"],
+    ["gstr1_11", "GSTR-1 Outward Return", dueY, dueM, 11, "billing_hub"],
+    ["epf_15", "EPF Monthly ECR & Challan", dueY, dueM, 15, "compliance_hub"],
+    ["esi_15", "ESIC Monthly Contribution", dueY, dueM, 15, "compliance_hub"],
+    ["gstr3b_20", "GSTR-3B & ITC Filing", dueY, dueM, 20, "billing_hub"]
   ];
-  return defs.map(([key, title, dayOfMonth, routeHint]) => {
-    const dueDateIso = `${dueY}-${String(dueM).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
+  return defs.map(([key, title, yy, mm, dayOfMonth, routeHint]) => {
+    const dueDateIso = `${yy}-${String(mm).padStart(2, "0")}-${String(dayOfMonth).padStart(2, "0")}`;
     const daysLeft = exactDaysBetween(todayIso, dueDateIso);
     const done = completedKeys instanceof Set ? completedKeys.has(key) : Boolean(completedKeys?.[key]);
-    const status = done ? "DONE" : (daysLeft < 0 ? "OVERDUE" : (daysLeft <= 5 ? "DUE_SOON" : "UPCOMING"));
+    const status = done ? "DONE" : (daysLeft < 0 ? "OVERDUE" : (daysLeft <= 3 ? "DUE_SOON" : "UPCOMING"));
     return { key, title, dueDateIso, dayOfMonth, daysLeft, status, routeHint };
   });
+}
+
+export function reconcilePartiesAndItemsFromDocs(docs = [], existingParties = [], existingItems = [], settingsByFirm = {}, nowMs = Date.now(), targetFirmId = "") {
+  const partyKeys = new Set(existingParties.map((p) => `${p.firmId}|${String(p.name || "").trim().toLowerCase()}`));
+  const itemKeys = new Set(existingItems.map((i) => `${i.firmId}|${String(i.name || "").trim().toLowerCase()}`));
+  const newParties = [];
+  const newItems = [];
+  const scoped = docs
+    .filter((d) => d.firmId && (!targetFirmId || d.firmId === targetFirmId) && d.status !== "CANCELLED")
+    .sort((a, b) => Number(b.updatedAtMs || 0) - Number(a.updatedAtMs || 0));
+
+  for (const d of scoped) {
+    const fs = settingsByFirm[d.firmId] || {};
+    const isTrader = String(fs.firmType || fs.businessType || "SERVICE_PROVIDER").toUpperCase() === "TRADER";
+    const pName = String(d.partyName || "").trim();
+    if (pName) {
+      const pKey = `${d.firmId}|${pName.toLowerCase()}`;
+      if (!partyKeys.has(pKey)) {
+        partyKeys.add(pKey);
+        const gstin = String(d.partyGstin || "").trim().toUpperCase();
+        const inferredState = /^\d{2}/.test(gstin) ? gstin.slice(0, 2) : String(d.placeOfSupplyCode || d.firmStateCode || "27").padStart(2, "0");
+        newParties.push({
+          id: d.partyId || `pty_auto_${Math.random().toString(36).slice(2, 10)}`,
+          firmId: d.firmId,
+          type: "CUSTOMER",
+          name: pName,
+          gstin,
+          stateCode: inferredState,
+          phone: String(d.partyPhone || "").trim(),
+          email: String(d.partyEmail || "").trim(),
+          address: String(d.partyAddress || "").trim(),
+          shippingAddress: String(d.shippingAddress || "").trim(),
+          creditDays: 30,
+          openingBalance: 0,
+          openingIsDebit: true,
+          updatedAtMs: nowMs
+        });
+      }
+    }
+    for (const l of (d.lines || [])) {
+      const lName = String(l.name || "").trim();
+      if (!lName || l.isDeliveryCharge) continue;
+      const iKey = `${d.firmId}|${lName.toLowerCase()}`;
+      if (!itemKeys.has(iKey)) {
+        itemKeys.add(iKey);
+        const type = !isTrader ? "SERVICE" : (l.itemType || "GOODS");
+        newItems.push({
+          id: l.itemId || `itm_auto_${Math.random().toString(36).slice(2, 10)}`,
+          firmId: d.firmId,
+          type,
+          name: lName,
+          hsnSac: String(l.hsnSac || "").trim() || (type === "SERVICE" ? "998519" : ""),
+          unit: String(l.unit || "").trim() || (type === "SERVICE" ? "Service" : "Nos"),
+          salePrice: round2(Number(l.rate || 0)),
+          purchasePrice: 0,
+          gstRate: round2(Number(l.gstRate || 0)),
+          currentStock: 0,
+          lowStockThreshold: 5,
+          description: String(l.description || "").trim(),
+          updatedAtMs: nowMs
+        });
+      }
+    }
+  }
+  return {
+    newParties,
+    newItems,
+    mergedParties: [...existingParties, ...newParties],
+    mergedItems: [...existingItems, ...newItems],
+    hasChanges: newParties.length > 0 || newItems.length > 0
+  };
+}
+
+export function computeNextTaskDueDate(currentDueIso, repeatMode) {
+  const [y0, m0, d0] = String(currentDueIso || "").trim().split("-").map(Number);
+  if (!y0 || !m0 || !d0) return currentDueIso;
+  const dim = (yy, mm) => ([1, 3, 5, 7, 8, 10, 12].includes(mm) ? 31 : (mm === 2 ? ((yy % 4 === 0 && yy % 100 !== 0) || yy % 400 === 0 ? 29 : 28) : 30));
+  const addDays = (yy, mm, dd, n) => {
+    let y = yy, m = mm, d = dd + n;
+    while (d > dim(y, m)) { d -= dim(y, m); m++; if (m > 12) { m = 1; y++; } }
+    return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  };
+  const rm = String(repeatMode || "").toUpperCase();
+  if (rm === "DAILY") return addDays(y0, m0, d0, 1);
+  if (rm === "WEEKLY") return addDays(y0, m0, d0, 7);
+  if (rm === "MONTHLY_DAY") {
+    const ny = m0 === 12 ? y0 + 1 : y0;
+    const nm = m0 === 12 ? 1 : m0 + 1;
+    return `${ny}-${String(nm).padStart(2, "0")}-${String(Math.min(d0, dim(ny, nm))).padStart(2, "0")}`;
+  }
+  return currentDueIso;
 }
 
 export function findDuplicateDocNumber(existingDocs = [], firmId = "", docNumber = "", excludeDocId = "") {

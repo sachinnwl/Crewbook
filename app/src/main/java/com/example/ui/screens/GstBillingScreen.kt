@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AssignmentReturn
@@ -294,7 +295,8 @@ fun GstBillingScreen(
                         onEditParty = { editingParty = it; showPartyEditor = true },
                         onDeleteParty = { deletingParty = it },
                         onShareStatementPdf = { p -> viewModel.sharePartyStatementPdf(context, p, activeFirm?.companyName ?: "CrewBook") },
-                        onWhatsAppReminder = { p, bal -> viewModel.shareWhatsAppReminder(p, bal, activeFirm?.companyName ?: "CrewBook") }
+                        onWhatsAppReminder = { p, bal -> viewModel.shareWhatsAppReminder(p, bal, activeFirm?.companyName ?: "CrewBook") },
+                        onSyncFromInvoices = { viewModel.syncPartiesAndItemsFromDocs(activeFirmId) }
                     )
                     2 -> GstItemsTab(
                         snapshot = snapshot,
@@ -304,6 +306,7 @@ fun GstBillingScreen(
                         onAddItem = { editingItem = null; showItemEditor = true },
                         onEditItem = { editingItem = it; showItemEditor = true },
                         onDeleteItem = { deletingItem = it },
+                        onSyncFromInvoices = { viewModel.syncPartiesAndItemsFromDocs(activeFirmId) },
                         onAdjustStock = { itemId, delta, moveType, note, reason ->
                             viewModel.adjustStock(itemId, delta, moveType, note, reason, activeFirmId)
                         },
@@ -544,9 +547,9 @@ private fun GstHeroCard(
     var firmMenu by remember { mutableStateOf(false) }
     val gradient = Brush.linearGradient(
         listOf(
-            MaterialTheme.colorScheme.primary,
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-            MaterialTheme.colorScheme.secondary
+            com.example.ui.theme.SlateNavyDark,
+            com.example.ui.theme.SlateNavy,
+            com.example.ui.theme.SlateNavyLight
         )
     )
     Surface(
@@ -663,7 +666,8 @@ private fun GstHeroCard(
                         trackColor = Color.White.copy(alpha = 0.22f),
                         centerText = "${(kpis.collectionRatio * 100).toInt()}%",
                         centerTextColor = Color.White,
-                        subtitle = "Paid"
+                        subtitle = "Paid",
+                        subtitleColor = Color.White.copy(alpha = 0.85f)
                     )
                 }
             }
@@ -746,12 +750,18 @@ private fun GstDocsTab(
         Spacer(Modifier.height(8.dp))
 
         if (filtered.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                contentAlignment = Alignment.TopCenter
+            ) {
                 CompactEmptyState(
                     icon = Icons.Rounded.ReceiptLong,
                     title = "No bills for this firm yet",
                     subtitle = "Create a Tax Invoice, Bill of Supply, Quotation, or Delivery Challan — or import your Free-GST-Billing backup in Settings.",
-                    tone = CategoryTone.AMBER,
+                    tone = CategoryTone.INDIGO,
                     actionLabel = "Create Tax Invoice",
                     actionTestTag = "gst_empty_create_invoice",
                     onAction = { onNewDoc(GstDocType.TAX_INVOICE) }

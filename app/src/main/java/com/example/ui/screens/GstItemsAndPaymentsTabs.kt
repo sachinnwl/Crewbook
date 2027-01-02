@@ -93,7 +93,8 @@ fun GstItemsTab(
     onSavePurchase: (GstPurchaseBill, () -> Unit) -> Unit = { _, done -> done() },
     onDeletePurchase: (GstPurchaseBill) -> Unit = {},
     onSaveDebitNote: (GstDebitNote, () -> Unit) -> Unit = { _, done -> done() },
-    onDeleteDebitNote: (GstDebitNote) -> Unit = {}
+    onDeleteDebitNote: (GstDebitNote) -> Unit = {},
+    onSyncFromInvoices: () -> Unit = {}
 ) {
     var subTab by remember(isTrader) { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
@@ -160,19 +161,28 @@ fun GstItemsTab(
                 onDeleteDebitNote = onDeleteDebitNote
             )
             scopedItems.isEmpty() -> {
-                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.TopCenter) {
+                val hasDocsForFirm = snapshot.documents.any { firmId.isBlank() || it.firmId == firmId }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+                    contentAlignment = Alignment.TopCenter
+                ) {
                     CompactEmptyState(
                         icon = Icons.Rounded.Inventory2,
                         title = if (isTrader) "No products or materials yet" else "No services yet",
-                        subtitle = if (isTrader) {
+                        subtitle = if (hasDocsForFirm) {
+                            "Existing invoices found for this firm. Tap below to auto-populate services/items from invoice lines."
+                        } else if (isTrader) {
                             "Add stocked materials with secondary units, barcode/SKU, cost, and low-stock thresholds."
                         } else {
                             "Save recurring services with default rates and optional SAC codes for 1-tap invoicing."
                         },
                         tone = CategoryTone.SKY,
-                        actionLabel = if (isTrader) "Add Item" else "Add Service",
+                        actionLabel = if (hasDocsForFirm) "Sync from Invoices" else (if (isTrader) "Add Item" else "Add Service"),
                         actionTestTag = "gst_empty_add_item",
-                        onAction = onAddItem
+                        onAction = if (hasDocsForFirm) onSyncFromInvoices else onAddItem
                     )
                 }
             }

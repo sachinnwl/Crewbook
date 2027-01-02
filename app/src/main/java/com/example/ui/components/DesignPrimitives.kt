@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -184,7 +185,8 @@ fun ProgressRing(
     trackColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f),
     centerText: String? = null,
     centerTextColor: Color = MaterialTheme.colorScheme.onSurface,
-    subtitle: String? = null
+    subtitle: String? = null,
+    subtitleColor: Color = MaterialTheme.colorScheme.onSurfaceVariant
 ) {
     val clamped = progress.coerceIn(0f, 1f)
     val animatedSweep by animateFloatAsState(
@@ -252,7 +254,7 @@ fun ProgressRing(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = subtitleColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -815,10 +817,10 @@ fun CompactEmptyState(
                     onClick = onAction,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .height(48.dp)
+                        .defaultMinSize(minHeight = 48.dp)
                         .then(if (actionTestTag != null) Modifier.testTag(actionTestTag) else Modifier)
                 ) {
-                    Text(text = actionLabel, fontWeight = FontWeight.SemiBold)
+                    Text(text = actionLabel, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }
